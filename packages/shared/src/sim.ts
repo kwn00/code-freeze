@@ -7,7 +7,6 @@ import {
   DEFAULT_MAP,
   ENEMIES,
   MAPS,
-  MAP_IDS,
   ROWS,
   SELL_RATE,
   START_LIVES,
@@ -197,27 +196,22 @@ export function mapGeo(map: MapId): MapGeo {
   return g;
 }
 
-/** 모든 맵 가운데 가장 긴 길 (화면이 서버에서 온 거리의 범위를 확인할 때) */
-export const MAX_PATH_LENGTH = Math.max(...MAP_IDS.map((m) => mapGeo(m).length));
-
-/** 길 위 거리 → 칸 좌표 (칸의 가운데가 정수 + 0.5) */
-export function pathPoint(map: MapId, dist: number): [number, number] {
-  const { path, seg, length } = mapGeo(map);
+/** 길 위 거리 → 칸 좌표 (칸의 가운데가 정수 + 0.5). 꺾임점이 몇 개뿐이라 앞에서부터 찾는다 (2.0.0 과 같은 계산) */
+function pointOn(g: MapGeo, dist: number): [number, number] {
+  const { path, seg, length } = g;
   const d = Math.max(0, Math.min(length, dist));
-  // 꺾임점 사이를 이분 탐색 (긴 길에서도 버그 하나에 몇 번이면 찾는다)
-  let lo = 1;
-  let hi = seg.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (seg[mid]! < d) lo = mid + 1;
-    else hi = mid;
-  }
-  const i = lo;
+  let i = 1;
+  while (i < seg.length - 1 && seg[i]! < d) i++;
   const [ax, ay] = path[i - 1]!;
   const [bx, by] = path[i]!;
   const len = seg[i]! - seg[i - 1]!;
   const k = len === 0 ? 0 : (d - seg[i - 1]!) / len;
   return [ax + (bx - ax) * k + 0.5, ay + (by - ay) * k + 0.5];
+}
+
+/** 길 위 거리 → 칸 좌표 (칸의 가운데가 정수 + 0.5) */
+export function pathPoint(map: MapId, dist: number): [number, number] {
+  return pointOn(mapGeo(map), dist);
 }
 
 // ── 만들기와 명령 ───────────────────────────────
@@ -404,11 +398,11 @@ function targetable(e: Enemy): boolean {
 }
 
 /** 사거리 안에서 prod 에 가장 가까운(가장 멀리 간) 버그 */
-function pickTarget(s: State, x: number, y: number, range: number): Enemy | undefined {
+function pickTarget(s: State, g: MapGeo, x: number, y: number, range: number): Enemy | undefined {
   let best: Enemy | undefined;
   for (const e of s.enemies) {
     if (!targetable(e)) continue;
-    const [ex, ey] = enemyPos(s, e);
+    const [ex, ey] = pointOn(g, e.dist);
     if ((ex - x) ** 2 + (ey - y) ** 2 > range * range) continue;
     if (!best || e.dist > best.dist) best = e;
   }
@@ -416,7 +410,9 @@ function pickTarget(s: State, x: number, y: number, range: number): Enemy | unde
 }
 
 export function step(s: State): void {
-  const pathLen = mapGeo(s.map).length;
+  // 버그 위치는 틱마다 여러 번 묻는다: 맵의 길 모양은 한 번만 찾아 둔다
+  const geo = mapGeo(s.map);
+  const pathLen = geo.length;
   if (s.status !== 'wave') return;
   const dt = STEP;
   s.time += dt;
@@ -440,7 +436,7 @@ export function step(s: State): void {
       let hitAny = false;
       for (const e of s.enemies) {
         if (e.hp <= 0 || e.dist < ENTER_DIST) continue;
-        const [ex, ey] = enemyPos(s, e);
+        const [ex, ey] = pointOn(geo, e.dist);
         if ((ex - x) ** 2 + (ey - y) ** 2 > lv.range * lv.range) continue;
         if (lv.slow) e.slow = Math.min(e.slow, lv.slow);
         if (hitNow) {
@@ -465,12 +461,12 @@ export function step(s: State): void {
     }
     t.cd -= dt;
     if (t.cd > 1e-9) continue;
-    const target = pickTarget(s, x, y, lv.range);
+    const target = pickTarget(s, geo, x, y, lv.range);
     if (!target) {
       t.cd = 0;
       continue;
     }
-    const [tx, ty] = enemyPos(s, target);
+    const [tx, ty] = pointOn(geo, target.dist);
     t.aim = Math.atan2(ty - y, tx - x);
     // 남은 몫을 이어 가서 평균 간격이 적힌 값과 같게
     t.cd += lv.cooldown;
@@ -484,7 +480,7 @@ export function step(s: State): void {
       const uy = (ty - y) / len;
       for (const e of s.enemies) {
         if (!targetable(e)) continue;
-        const [ex, ey] = enemyPos(s, e);
+        const [ex, ey] = pointOn(geo, e.dist);
         const along = (ex - x) * ux + (ey - y) * uy;
         if (along < 0 || along > lv.range) continue;
         const off = Math.abs((ex - x) * uy - (ey - y) * ux);
@@ -498,7 +494,7 @@ export function step(s: State): void {
       let from: [number, number] = [x, y];
       let dmg = lv.damage;
       for (let j = 0; j <= (lv.chain ?? 0); j++) {
-        const at = enemyPos(s, cur);
+        const at = pointOn(geo, cur.dist);
         damage(cur, dmg, !!lv.pierce);
         hit.add(cur.id);
         s.events.push({ t: 'beam', x1: from[0], y1: from[1], x2: at[0], y2: at[1], tower: t.kind });
@@ -506,7 +502,7 @@ export function step(s: State): void {
         let bestD = CHAIN_JUMP * CHAIN_JUMP;
         for (const e of s.enemies) {
           if (hit.has(e.id) || !targetable(e)) continue;
-          const [ex, ey] = enemyPos(s, e);
+          const [ex, ey] = pointOn(geo, e.dist);
           const d = (ex - at[0]) ** 2 + (ey - at[1]) ** 2;
           if (d <= bestD) {
             bestD = d;
@@ -527,7 +523,7 @@ export function step(s: State): void {
   const byId = new Map(s.enemies.map((e) => [e.id, e]));
   s.shots = s.shots.filter((sh) => {
     const tgt = byId.get(sh.target);
-    if (tgt && tgt.hp > 0) [sh.tx, sh.ty] = enemyPos(s, tgt);
+    if (tgt && tgt.hp > 0) [sh.tx, sh.ty] = pointOn(geo, tgt.dist);
     const dx = sh.tx - sh.x;
     const dy = sh.ty - sh.y;
     const d = Math.hypot(dx, dy);
@@ -541,7 +537,7 @@ export function step(s: State): void {
     if (sh.splash > 0) {
       for (const e of s.enemies) {
         if (e.dist < ENTER_DIST) continue;
-        const [ex, ey] = enemyPos(s, e);
+        const [ex, ey] = pointOn(geo, e.dist);
         if ((ex - sh.tx) ** 2 + (ey - sh.ty) ** 2 <= sh.splash * sh.splash) damage(e, sh.damage, sh.pierce);
       }
     } else if (tgt) {
@@ -565,7 +561,7 @@ export function step(s: State): void {
     if (e.hp > 0 && def.regen) e.hp = Math.min(e.maxHp, e.hp + def.regen * (e.maxHp / def.hp) * dt);
     e.flash = Math.max(0, e.flash - dt);
     if (e.hp <= 0) {
-      const [x, y] = enemyPos(s, e);
+      const [x, y] = pointOn(geo, e.dist);
       const bounty = Math.max(1, Math.round(def.bounty * bountyScale * (def.boss ? ECONOMY.boss : 1)));
       s.money += bounty;
       s.kills++;

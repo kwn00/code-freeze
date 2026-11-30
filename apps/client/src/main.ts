@@ -305,6 +305,13 @@ nameInput.addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter') startGame();
 });
 
+/** 타이틀의 연결 상태 줄. 작은 화면에서는 맵 고르기에 밀려 첫 화면 아래에 있을 수 있어서, 글이 생기면 보이게 굴린다 */
+function setTitleStatus(text: string): void {
+  const el = $('status-text');
+  el.textContent = text;
+  if (text) el.scrollIntoView({ block: 'nearest' });
+}
+
 function startGame(): void {
   audio.unlock();
   myName = sanitizeName(nameInput.value);
@@ -314,7 +321,7 @@ function startGame(): void {
   }
   store('cf-name', myName);
   nameInput.value = myName;
-  $('status-text').textContent = '서버에 연결하는 중… (잠든 서버는 깨는 데 1분쯤 걸려요)';
+  setTitleStatus('서버에 연결하는 중… (잠든 서버는 깨는 데 1분쯤 걸려요)');
   ($('btn-start') as HTMLButtonElement).disabled = true;
   rememberMap(titlePicker.value);
   net.start(myName, titlePicker.value);
@@ -492,7 +499,7 @@ net.onStatus = (st, why) => {
     return;
   }
   if (!playing) {
-    $('status-text').textContent = why ?? (st === 'connecting' ? '서버에 연결하는 중… (잠든 서버는 깨는 데 1분쯤 걸려요)' : '연결이 끊겼어요');
+    setTitleStatus(why ?? (st === 'connecting' ? '서버에 연결하는 중… (잠든 서버는 깨는 데 1분쯤 걸려요)' : '연결이 끊겼어요'));
     ($('btn-start') as HTMLButtonElement).disabled = st === 'connecting';
     return;
   }

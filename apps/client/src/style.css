@@ -936,7 +936,6 @@ body {
 }
 .field--map small {
   color: var(--muted);
-  opacity: 0.8;
 }
 .map-pick {
   display: grid;

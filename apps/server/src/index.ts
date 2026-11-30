@@ -14,7 +14,7 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
-import { APP_VERSION, DEFAULT_MAP, LEADERBOARD_SEASON, MAX_CLIENT_MSG_BYTES, PROTOCOL_VERSION, anonName, isMapId, parseClientMsg, type LeaderboardResponse, type ServerMsg } from '@code-freeze/shared';
+import { APP_VERSION, DEFAULT_MAP, LEADERBOARD_SEASON, MAX_CLIENT_MSG_BYTES, PROTOCOL_VERSION, anonName, isMapId, isOver, parseClientMsg, type LeaderboardResponse, type ServerMsg } from '@code-freeze/shared';
 import { Game, GameManager } from './game';
 import { Leaderboard, MemoryStore, type LeaderboardStore } from './leaderboard';
 import { IpLimiter, SECURITY_HEADERS, TokenBucket, clientIp, issueSession, originAllowed, pathnameOf, queryOf, verifySession } from './security';
@@ -286,9 +286,15 @@ function onConnection(ws: WebSocket, ip: string): void {
     bump(ip, -1);
     if (!game || sockets.get(game) !== ws) return;
     sockets.delete(game);
-    // 서버가 끊은 연결(규칙 위반·속도 제한)이거나 판이 끝났으면 지켜 두지 않는다
-    const st = game.state.status;
-    if (code === 4003 || code === 4029 || code === 4008 || st === 'won' || st === 'lost') {
+    // 서버가 끊은 연결(규칙 위반·속도 제한)이면 지켜 두지 않는다
+    if (code === 4003 || code === 4029 || code === 4008) {
+      games.remove(game);
+      return;
+    }
+    // 끝난 판(이김·장애·퇴근)도 지켜 두지 않는다: 이어 받으면 손댈 수 없는 판에 갇힌다.
+    // 퇴근한 바로 뒤라 아직 기록을 남기지 않았을 수 있으니 먼저 남긴다 (한 판에 한 번만 남는다)
+    if (isOver(game.state)) {
+      game.finish(Date.now(), true);
       games.remove(game);
       return;
     }
