@@ -844,3 +844,33 @@ body {
   image-rendering: pixelated;
   align-self: center;
 }
+
+/* ── 순위표: 사람별 / 모든 판, 버전 ── */
+.board__views {
+  flex: 1 1 100%;
+  display: flex;
+  gap: 6px;
+}
+.chip {
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--bg-2);
+  border: var(--px) solid var(--line);
+  border-radius: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.chip--on {
+  color: var(--text);
+  background: var(--panel);
+  border-color: var(--cyan);
+}
+.chip:focus-visible {
+  outline: var(--px) solid var(--yellow);
+  outline-offset: var(--px);
+}
+.row__ver {
+  color: var(--muted);
+}

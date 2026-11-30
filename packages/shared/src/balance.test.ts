@@ -3,6 +3,8 @@
  * - 잘하는 봇: 30 스프린트를 막고(프리즈 성공) 야근에 들어가지만, 야근은 결국 끝난다
  * - 대충 하는 봇(싼 타워, 2단계까지): 30 스프린트 전에 진다
  * - console.log() 만 짓는 봇: 30 스프린트 전에 진다 (새 타워와 섞어 써야 한다)
+ * - 판을 꽉 채우는 봇: 한 종(시즌 1 의 AI 에이전트)만 몰아 지어도 여러 종을 섞어 짓기보다 멀리 가지 못한다
+ * - 천장: 돈이 무한해서 빈칸을 모두 4단계로 채워도 야근은 끝난다 (판이 끝없이 길어지지 않게)
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -66,6 +68,61 @@ function play(rotation: TowerId[], maxLevel: number, towersPerWave: (w: number) 
   return clearedOf(s);
 }
 
+/** 판을 채우는 봇 (시즌 1 상위 기록처럼): 돌아가며 짓고, 남으면 낮은 단계부터 끝까지 올린다 */
+function fill(rotation: TowerId[], maxWave = 90): number {
+  const s = newGame();
+  let free = 0;
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) if (canBuildAt(s, c, r)) free++;
+  let rot = 0;
+  while (s.status === 'build' && s.wave < maxWave) {
+    for (let guard = 0; guard < 500; guard++) {
+      const kinds = rotation.filter((k) => isUnlocked(s, k));
+      const kind = kinds[rot % kinds.length]!;
+      const up = [...s.towers]
+        .sort((a, b) => a.level - b.level || b.row - a.row)
+        .find((t) => {
+          const c = TOWERS[t.kind].levels[t.level + 1]?.cost;
+          return c !== undefined && s.money >= c;
+        });
+      const canBuild = s.money >= TOWERS[kind].levels[0]!.cost && s.towers.length < free;
+      if (canBuild && (s.towers.length < 4 + s.wave * 1.5 || !up)) {
+        const spot = bestSpot(s, kind);
+        if (spot && build(s, kind, spot[0], spot[1])) {
+          rot++;
+          continue;
+        }
+      }
+      if (up) {
+        upgrade(s, up.id);
+        continue;
+      }
+      break;
+    }
+    startWave(s);
+    for (let k = 0; k < 30 * 3000 && (s.status as string) === 'wave'; k++) step(s);
+  }
+  return clearedOf(s);
+}
+
+/** 천장: 30 스프린트에 돈을 무한으로 주고 빈칸을 모두 4단계로 채운 판이 야근 며칠째에 지는가 */
+function ceilingDay(rotation: TowerId[], maxWave = WIN_WAVE + 60): number {
+  const s = newGame();
+  s.wave = WIN_WAVE;
+  s.money = 1e12;
+  for (let rot = 0; rot < 200; rot++) {
+    const kind = rotation[rot % rotation.length]!;
+    const spot = bestSpot(s, kind);
+    const t = spot && build(s, kind, spot[0], spot[1]);
+    if (!t) break;
+    while (upgrade(s, t.id));
+  }
+  while (s.status === 'build' && s.wave < maxWave) {
+    startWave(s);
+    for (let k = 0; k < 30 * 3000 && (s.status as string) === 'wave'; k++) step(s);
+  }
+  return s.wave - WIN_WAVE;
+}
+
 const EXPERT = (): number => play(['log', 'test', 'duck', 'ai', 'firewall', 'regex', 'freeze', 'lb'], 3, (w) => Math.min(40, 2 + Math.floor(w * 0.9)));
 
 test('잘하는 봇은 프리즈에 성공하고 야근에 들어가지만, 야근은 끝이 있다', () => {
@@ -92,4 +149,28 @@ test('돈: 잘하는 봇도 30 스프린트까지 모든 타워를 끝까지 올
   EXPERT();
   // 1.1.0 에서는 30 스프린트에 타워 29개의 단계 합계가 82 (거의 다 3단계 이상)였다
   assert.ok(levelsAt30 > 0 && levelsAt30 <= 70, `30 스프린트의 단계 합계 ${levelsAt30}`);
+});
+
+const ALL8: TowerId[] = ['log', 'test', 'duck', 'ai', 'firewall', 'regex', 'freeze', 'lb'];
+
+test('판을 채워도 한 종만 몰아 짓기가 여러 종 섞기를 이기지 않는다 (시즌 1: AI 위주 32, 섞기 19)', () => {
+  const mixed = fill(ALL8);
+  const aiHeavy = fill(['log', 'ai', 'ai', 'ai', 'ai']);
+  const noAi = fill(['log', 'duck', 'test', 'firewall', 'regex', 'freeze', 'lb']);
+  const testHeavy = fill(['log', 'test', 'test', 'test']);
+  const regexHeavy = fill(['log', 'regex', 'regex', 'test']);
+  const detail = `섞기 ${mixed}, AI 위주 ${aiHeavy}, AI 없이 ${noAi}, 테스트 위주 ${testHeavy}, 정규식 위주 ${regexHeavy}`;
+  assert.ok(mixed >= WIN_WAVE, detail);
+  assert.ok(Math.max(aiHeavy, testHeavy, regexHeavy) <= mixed + 2, detail);
+  assert.ok(noAi >= aiHeavy - 6, detail);
+});
+
+test('천장: 빈칸을 모두 4단계로 채워도 야근은 25일 안에 끝난다', () => {
+  // 시즌 1 상위 기록과 비슷한 AI 위주 + 프리즈, 그리고 8종 섞기
+  const meta = ceilingDay(['ai', 'ai', 'ai', 'ai', 'ai', 'freeze', 'ai', 'regex', 'ai', 'ai', 'ai', 'ai', 'freeze', 'regex', 'ai', 'ai', 'ai', 'firewall', 'ai', 'regex', 'lb']);
+  const mixed = ceilingDay(ALL8);
+  const slowLock = ceilingDay(['lb', 'regex', 'duck', 'freeze']);
+  const detail = `AI 위주 ${meta}일, 섞기 ${mixed}일, 느리게+얼리기 ${slowLock}일`;
+  for (const d of [meta, mixed, slowLock]) assert.ok(d >= 5 && d <= 25, detail);
+  assert.ok(meta <= mixed, detail);
 });

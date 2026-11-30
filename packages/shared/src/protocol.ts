@@ -103,8 +103,10 @@ export interface RunResult {
   cleared: number;
   lives: number;
   kills: number;
-  /** 순위표에 올랐으면 몇 등인지 (없으면 null) */
+  /** 모든 판 순위표에 올랐으면 몇 등인지 (없으면 null) */
   rank: number | null;
+  /** 내 최고 기록이 되었으면 사람별 순위표에서 몇 등인지 (최고 기록이 아니거나 순위 밖이면 null. 2.0.0) */
+  best?: number | null;
 }
 
 /** 판이 끝날 때 서 있던 타워 하나: [종류 번호(TOWER_IDS), 단계(0부터)] */
@@ -134,6 +136,8 @@ export interface LeaderboardEntry extends BoardEntry {
 export interface LeaderboardResponse {
   /** 보고 있는 시즌 */
   season: number;
+  /** 보기: 'best' = 사람(닉네임)마다 가장 좋은 기록 하나, 'all' = 모든 판 (2.0.0) */
+  view: 'best' | 'all';
   /** 지금 시즌 (새 기록이 쌓이는 곳). 지난 시즌은 읽기만 한다 */
   current: number;
   /** 기록이 있는 시즌들 (오름차순, 지금 시즌은 늘 들어 있다) */

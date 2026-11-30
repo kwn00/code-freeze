@@ -21,6 +21,18 @@ export interface ReleaseNote {
 /** 최신 버전이 맨 위 */
 export const RELEASES: readonly ReleaseNote[] = [
   {
+    version: '2.0.0',
+    date: '2026-11-30',
+    title: '시즌 2: 섞어 쓸수록 멀리 가요',
+    items: [
+      '시즌 2 시작! 시즌 1 기록은 순위표의 시즌 1 탭에 그대로 있어요.',
+      'AI 에이전트는 느려진 대신 한 방이 커요. 3·4단계는 비싸졌어요.',
+      '방화벽·테스트·정규식이 세졌어요. 러버덕은 더 멀리 닿지만 4단계는 덜 느리게 해요.',
+      '코드 프리즈로 얼었던 버그는 녹은 뒤 잠깐 다시 얼지 않아요.',
+      '순위표는 사람마다 최고 기록 하나씩 보여요. 모든 판도 볼 수 있어요.',
+    ],
+  },
+  {
     version: '1.2.1',
     date: '2026-11-25',
     title: '순위표에 클리어 시간',
@@ -92,7 +104,7 @@ export const RELEASES: readonly ReleaseNote[] = [
 export const APP_VERSION = RELEASES[0]!.version;
 
 /** 리더보드 시즌 = 게임 버전의 메이저. 시즌을 바꾸려면 메이저를 올린다 (사용자 승인 필요) */
-export const LEADERBOARD_SEASON = 1;
+export const LEADERBOARD_SEASON = 2;
 
 function parseVersion(v: unknown): [number, number, number] | null {
   if (typeof v !== 'string') return null;

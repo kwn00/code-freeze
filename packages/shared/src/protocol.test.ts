@@ -47,3 +47,12 @@ test('이름은 정리해서 쓴다 (보이지 않는 글자·태그·너무 긴
   assert.equal(sanitizeName(123), 'anonymous');
   assert.equal(sanitizeName('a​b'), 'ab');
 });
+
+test('익명 이름은 닉네임 규칙을 통과하고 12자 안이다', async () => {
+  const { anonName, isCleanName } = await import('./names');
+  for (const n of [0, 7, 1234, 9999]) {
+    assert.ok(isCleanName(anonName(n)), anonName(n));
+    assert.ok(Array.from(anonName(n)).length <= 12);
+  }
+  assert.equal(anonName(7), '익명 개발자 0007');
+});

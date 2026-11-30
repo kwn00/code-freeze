@@ -19,3 +19,8 @@ export function sanitizeName(raw: unknown): string {
 export function isCleanName(v: unknown): v is string {
   return typeof v === 'string' && v.length > 0 && sanitizeName(v) === v;
 }
+
+/** 닉네임을 비웠을 때 쓰는 이름 (2.0.0): 'anonymous' 하나로 뭉치지 않게 번호를 붙인다. n 은 0~9999 */
+export function anonName(n: number): string {
+  return `익명 개발자 ${String(Math.max(0, Math.min(9999, Math.floor(n)))).padStart(4, '0')}`;
+}

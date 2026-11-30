@@ -29,6 +29,8 @@ const BURN_TIME = 1.5;
 export const ENTER_DIST = 0.5;
 /** 탄 속도 (칸/초) */
 const SHOT_SPEED = 9;
+/** 얼림 규칙: 얼림이 풀린 뒤 immune 초 동안은 다시 얼지 않는다 (2.0.0) */
+export const STUN_RULES = { immune: 2.5 };
 /** 보스 체력이 난이도 곡선을 따라가는 몫 */
 export const BOSS_HP_SHARE = 0.5;
 /** 맵에 있을 수 있는 버그 수 (넘치면 더 나오지 않는다: 서버 계산량과 전송량을 지킨다) */
@@ -53,6 +55,8 @@ export interface Enemy {
   flash: number;
   /** 얼어 있는 남은 시간 (초) */
   stunLeft: number;
+  /** 얼림이 풀린 뒤 다시 얼지 않는 남은 시간 (초). 프리즈를 여러 개 엇갈려 영원히 묶어 두지 못하게 */
+  stunImmune: number;
   /** 나온 뒤 흐른 시간 (초): 깨지는 테스트의 사라짐, 보스의 낳기에 쓴다 */
   age: number;
 }
@@ -332,7 +336,7 @@ function spawn(s: State, kind: EnemyId, dist = 0): Enemy | null {
   // 보스가 아닌 버그: 이 웨이브의 체력 예산에 맞춘 배수 (startWave). 보스: 난이도 곡선의 절반 속도
   const scale = hpScale(s.wave);
   const hp = Math.max(1, Math.round(ENEMIES[kind].hp * (ENEMIES[kind].boss ? 1 + (scale - 1) * BOSS_HP_SHARE : s.waveHpScale || scale)));
-  const e: Enemy = { id: s.nextId++, kind, hp, maxHp: hp, dist, slow: 1, burnDps: 0, burnLeft: 0, flash: 0, stunLeft: 0, age: 0 };
+  const e: Enemy = { id: s.nextId++, kind, hp, maxHp: hp, dist, slow: 1, burnDps: 0, burnLeft: 0, flash: 0, stunLeft: 0, stunImmune: 0, age: 0 };
   s.enemies.push(e);
   if (ENEMIES[kind].boss) s.events.push({ t: 'boss', kind });
   return e;
@@ -409,7 +413,11 @@ export function step(s: State): void {
             e.burnDps = lv.burn;
             e.burnLeft = BURN_TIME;
           }
-          if (lv.stun) e.stunLeft = Math.max(e.stunLeft, ENEMIES[e.kind].boss ? lv.stun / 2 : lv.stun);
+          // 얼어 있지 않고, 얼림 면역도 끝났을 때만 언다 (얼림이 풀리면 STUN_RULES.immune 초 동안 다시 얼지 않는다)
+          if (lv.stun && e.stunLeft <= 0 && e.stunImmune <= 0) {
+            e.stunLeft = ENEMIES[e.kind].boss ? lv.stun / 2 : lv.stun;
+            e.stunImmune = e.stunLeft + STUN_RULES.immune;
+          }
         }
       }
       if (hitNow && hitAny && lv.stun) s.events.push({ t: 'stun', x, y, r: lv.range });
@@ -532,6 +540,7 @@ export function step(s: State): void {
     if (def.spawns && e.dist >= ENTER_DIST && Math.floor((e.age - dt) / def.spawns.every) < Math.floor(e.age / def.spawns.every)) born.push([def.spawns.kind, Math.max(0, e.dist - 0.3)]);
     let speed = def.speed * e.slow;
     if (def.enrage && e.hp < e.maxHp / 2) speed *= def.enrage;
+    if (e.stunImmune > 0) e.stunImmune = Math.max(0, e.stunImmune - dt);
     if (e.stunLeft > 0) {
       e.stunLeft = Math.max(0, e.stunLeft - dt);
       speed = 0;
