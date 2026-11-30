@@ -3,7 +3,7 @@
  * 끊기면 스스로 다시 붙는다: 이어받기 키(서버가 준 비밀 값)를 이 탭의 sessionStorage 에 두고, 다시 붙을 때 보낸다.
  * 서버가 보낸 값은 protocol.ts 의 모양대로 왔다고 믿지 않고, 화면에 쓰기 전에 main.ts 에서 확인한다.
  */
-import { PROTOCOL_VERSION, type ClientMsg, type ServerMsg } from '@code-freeze/shared';
+import { DEFAULT_MAP, PROTOCOL_VERSION, type ClientMsg, type MapId, type ServerMsg } from '@code-freeze/shared';
 
 const RESUME_KEY = 'cf-resume';
 /** 다시 붙지 않는 오류 (사용자가 새로고침하거나 다른 창에서 하는 중) */
@@ -42,8 +42,12 @@ export class Net {
     }
   }
 
-  start(name: string): void {
+  /** 새 판의 맵 (이어 하기에서는 보내지 않는다: 이어 하는 판의 맵 그대로) */
+  private map: MapId = DEFAULT_MAP;
+
+  start(name: string, map: MapId = DEFAULT_MAP): void {
     this.name = name;
+    this.map = map;
     this.stopped = false;
     void this.open();
   }
@@ -69,7 +73,7 @@ export class Net {
     this.ws = ws;
     ws.onopen = () => {
       const resume = this.resumeKey;
-      ws.send(JSON.stringify({ t: 'hello', v: PROTOCOL_VERSION, token, name: this.name, ...(resume ? { resume } : {}) }));
+      ws.send(JSON.stringify({ t: 'hello', v: PROTOCOL_VERSION, token, name: this.name, ...(resume ? { resume } : { map: this.map }) }));
     };
     ws.onmessage = (ev) => {
       if (typeof ev.data !== 'string' || ev.data.length > 1_000_000) return;

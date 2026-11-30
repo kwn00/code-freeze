@@ -24,6 +24,7 @@ async function freshSchema(): Promise<string> {
 
 const rec = (over: Partial<RunRecord>): RunRecord => ({
   id: `id-${Math.random()}`,
+  map: 'main',
   season: 0,
   version: '0.1.1',
   name: 'a',
@@ -117,5 +118,33 @@ test('2.0.0: 사람별 최고 기록 (DISTINCT ON) 이 compareRuns 와 같은 �
   const best = await store.top(2, 50, 'best');
   assert.deepEqual(best.map((r) => [r.name, r.cleared, r.time]), [['b', 12, undefined], ['a', 10, 700], ['c', 10, undefined]]);
   assert.equal((await store.top(2, 50)).length, 5);
+  await store.close();
+});
+
+test('2.1.0: 맵 열을 더하고(예전 기록은 그대로 두고 main 맵으로 읽는다), 맵마다 따로 읽는다', opts, async () => {
+  const url = await freshSchema();
+  const c = new pg.Client({ connectionString: url });
+  await c.connect();
+  // 2.0.0 의 표 (map 열 없음) 와 그 기록
+  await c.query(`CREATE TABLE runs (id text PRIMARY KEY, season integer NOT NULL, app_version text NOT NULL, name text NOT NULL,
+    cleared integer NOT NULL, lives integer NOT NULL, kills integer NOT NULL, won boolean NOT NULL, ended_at bigint NOT NULL, towers jsonb, play_seconds integer)`);
+  await c.query(`INSERT INTO runs VALUES ('old', 2, '2.0.0', '옛기록', 20, 5, 999, false, 1, null, 900)`);
+  await c.end();
+  const store = createPostgresStore(url);
+  await store.save(rec({ season: 2, name: '메인', cleared: 10, map: 'main' }));
+  await store.save(rec({ season: 2, name: '핫픽스', cleared: 30, won: true, map: 'hotfix' }));
+  await store.save(rec({ season: 2, name: '핫픽스', cleared: 12, map: 'hotfix' }));
+  assert.deepEqual((await store.top(2, 50)).map((r) => [r.name, r.map]), [['옛기록', 'main'], ['메인', 'main']], '기본은 main, 맵 없는 예전 기록 포함');
+  assert.deepEqual((await store.top(2, 50, 'all', 'main')).map((r) => r.name), ['옛기록', '메인']);
+  assert.deepEqual((await store.top(2, 50, 'all', 'hotfix')).map((r) => [r.name, r.cleared, r.map]), [['핫픽스', 30, 'hotfix'], ['핫픽스', 12, 'hotfix']]);
+  assert.deepEqual((await store.top(2, 50, 'best', 'hotfix')).map((r) => r.cleared), [30]);
+  assert.deepEqual(await store.top(2, 50, 'all', 'spaghetti'), []);
+  // 예전 행은 고치지 않았다 (map 은 NULL 그대로)
+  const c2 = new pg.Client({ connectionString: url });
+  await c2.connect();
+  const { rows } = await c2.query(`SELECT id, map FROM runs ORDER BY id`);
+  await c2.end();
+  assert.equal(rows.find((r) => r.id === 'old').map, null);
+  assert.equal(rows.length, 4, '지운 기록이 없다');
   await store.close();
 });

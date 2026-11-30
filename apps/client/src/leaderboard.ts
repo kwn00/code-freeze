@@ -3,6 +3,7 @@
  * 서버에서 온 값은 모양을 확인한 것만 쓰고, 문자열(닉네임)은 textContent 로만 넣는다 (innerHTML 금지).
  */
 import {
+  DEFAULT_MAP,
   LEADERBOARD_SIZE,
   TOWERS,
   TOWER_IDS,
@@ -10,6 +11,7 @@ import {
   WIN_WAVE,
   isBoardTowers,
   isCleanName,
+  isMapId,
   type BoardTower,
   type LeaderboardEntry,
   type LeaderboardResponse,
@@ -209,6 +211,7 @@ export class Leaderboard {
       const current = isInt(raw.current, 0, 9999) ? raw.current : season;
       const data: LeaderboardResponse = {
         season,
+        map: isMapId(raw.map) ? raw.map : DEFAULT_MAP,
         view: raw.view === 'all' ? 'all' : 'best',
         current,
         seasons: (Array.isArray(raw.seasons) ? raw.seasons : []).filter((n): n is number => isInt(n, 0, current)).slice(-50),

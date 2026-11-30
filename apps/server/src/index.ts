@@ -4,7 +4,7 @@
  * HTTP
  *   GET  /healthz          살아 있는지 + 버전 (배포 확인용)
  *   POST /api/session      1회용 세션 토큰 (IP 당 제한)
- *   GET  /api/leaderboard  읽기 전용 순위표 (메모리에서 답한다)
+ *   GET  /api/leaderboard  읽기 전용 순위표 (메모리에서 답한다. ?season=N&map=ID&view=best|all)
  *   GET  그 밖             apps/client/dist 의 화면 파일
  * WS /ws                   게임 (protocol.ts)
  */
@@ -14,7 +14,7 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
-import { APP_VERSION, LEADERBOARD_SEASON, MAX_CLIENT_MSG_BYTES, PROTOCOL_VERSION, anonName, parseClientMsg, type LeaderboardResponse, type ServerMsg } from '@code-freeze/shared';
+import { APP_VERSION, DEFAULT_MAP, LEADERBOARD_SEASON, MAX_CLIENT_MSG_BYTES, PROTOCOL_VERSION, anonName, isMapId, parseClientMsg, type LeaderboardResponse, type ServerMsg } from '@code-freeze/shared';
 import { Game, GameManager } from './game';
 import { Leaderboard, MemoryStore, type LeaderboardStore } from './leaderboard';
 import { IpLimiter, SECURITY_HEADERS, TokenBucket, clientIp, issueSession, originAllowed, pathnameOf, queryOf, verifySession } from './security';
@@ -152,11 +152,14 @@ function handleRequest(req: IncomingMessage, res: ServerResponse): void {
   if (!getLimiter.take(clientIp(req))) return json(res, 429, { error: 'rate_limited' }, { 'Retry-After': '10' });
   if (pathname === '/api/leaderboard') {
     // 읽기 전용 공개 정보. 지금 시즌은 메모리의 순위표를 그대로 (DB 를 기다리지 않는다).
-    // 지난 시즌(?season=N)은 있는 시즌일 때만 저장소에서 한 번 읽어 잠시 들고 있는다.
+    // 지난 시즌(?season=N)은 있는 시즌일 때만 저장소에서 한 번 읽어 잠시 들고 있는다. 맵(?map=ID)은 MAP_IDS 에 있는 것만 받는다
     const cors = { 'Access-Control-Allow-Origin': '*' };
     const rawView = queryOf(req.url, 'view');
     if (rawView !== null && rawView !== 'best' && rawView !== 'all') return json(res, 400, { error: 'bad_view' }, cors);
     const view = rawView ?? 'best';
+    const rawMap = queryOf(req.url, 'map');
+    if (rawMap !== null && !isMapId(rawMap)) return json(res, 400, { error: 'bad_map' }, cors);
+    const map = rawMap ?? DEFAULT_MAP;
     const raw = queryOf(req.url, 'season');
     if (raw !== null && !/^\d{1,6}$/.test(raw)) return json(res, 400, { error: 'bad_season' }, cors);
     const season = raw === null ? leaderboard.season : Number(raw);
@@ -164,12 +167,12 @@ function handleRequest(req: IncomingMessage, res: ServerResponse): void {
       const known = await leaderboard.seasons();
       const seasons = known ?? [leaderboard.season];
       if (season === leaderboard.season) {
-        const body: LeaderboardResponse = { season, view, current: leaderboard.season, seasons, persistent: leaderboard.persistent, loading: !leaderboard.ready, entries: leaderboard.top(view) };
+        const body: LeaderboardResponse = { season, map, view, current: leaderboard.season, seasons, persistent: leaderboard.persistent, loading: !leaderboard.ready, entries: leaderboard.top(view, map) };
         return json(res, 200, body, cors);
       }
       if (!known) return json(res, 503, { error: 'unavailable' }, { ...cors, 'Retry-After': '30' });
       if (!known.includes(season)) return json(res, 404, { error: 'unknown_season', seasons: known }, cors);
-      const body: LeaderboardResponse = { season, view, current: leaderboard.season, seasons, persistent: leaderboard.persistent, loading: false, entries: await leaderboard.pastTop(season, view) };
+      const body: LeaderboardResponse = { season, map, view, current: leaderboard.season, seasons, persistent: leaderboard.persistent, loading: false, entries: await leaderboard.pastTop(season, view, map) };
       json(res, 200, body, cors);
     })().catch((err) => {
       console.error('[error] leaderboard api', err instanceof Error ? err.message : err);
@@ -266,7 +269,8 @@ function onConnection(ws: WebSocket, ip: string): void {
       }
       if (games.count >= MAX_GAMES) return fail('server_full', '서버가 가득 찼어요. 잠시 뒤에 다시 와 주세요', 4013);
       // 닉네임을 비워 보냈으면(예전 화면 등) 서버가 익명 이름을 붙인다 ('anonymous' 하나로 뭉치지 않게)
-      const g = new Game(msg.name === 'anonymous' ? anonName(randomInt(10000)) : msg.name, send, async (r) => leaderboard.record(r));
+      // 맵은 parseClientMsg 가 MAP_IDS 에 있는 것만 남겼다 (없으면 DEFAULT_MAP)
+      const g = new Game(msg.name === 'anonymous' ? anonName(randomInt(10000)) : msg.name, send, async (r) => leaderboard.record(r), Date.now(), msg.map);
       game = g;
       sockets.set(g, ws);
       games.add(g);

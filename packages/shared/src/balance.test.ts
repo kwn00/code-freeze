@@ -9,18 +9,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { COLS, ROWS, TOWERS, WIN_WAVE, type TowerId } from './content';
-import { PATH_TILES, build, canBuildAt, clearedOf, isUnlocked, newGame, startWave, step, upgrade, type State } from './sim';
+import { build, canBuildAt, clearedOf, isUnlocked, mapGeo, newGame, startWave, step, upgrade, type State } from './sim';
 
-const pathCells = [...PATH_TILES].map((k) => k.split(',').map(Number) as [number, number]).filter(([, r]) => r >= 0);
+/** 맵 안에 있는 길 칸 (맵마다 한 번) */
+const cellsOf = new Map<string, [number, number][]>();
+function pathCells(s: State): [number, number][] {
+  let cells = cellsOf.get(s.map);
+  if (!cells) cellsOf.set(s.map, (cells = [...mapGeo(s.map).tiles].map((k) => k.split(',').map(Number) as [number, number]).filter(([c, r]) => r >= 0 && c >= 0 && c < COLS)));
+  return cells;
+}
 function bestSpot(s: State, kind: TowerId): [number, number] | null {
   const range = TOWERS[kind].levels[0]!.range;
+  const cells = pathCells(s);
   let best: [number, number] | null = null;
   let bestN = -1;
   for (let r = 0; r < ROWS; r++)
     for (let c = 0; c < COLS; c++) {
       if (!canBuildAt(s, c, r)) continue;
       let n = r * 0.05;
-      for (const [pc, pr] of pathCells) if ((pc - c) ** 2 + (pr - r) ** 2 <= range * range) n++;
+      for (const [pc, pr] of cells) if ((pc - c) ** 2 + (pr - r) ** 2 <= range * range) n++;
       if (n > bestN) {
         bestN = n;
         best = [c, r];

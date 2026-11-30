@@ -3,7 +3,7 @@
  * 논리 좌표: 칸 하나 = TILE(16) 픽셀. 화면 좌표 = 논리 × scale + 여백.
  */
 import { COLS, ENEMIES, ROWS, TILE, TOWERS, type TowerId } from '@code-freeze/shared';
-import { PATH_TILES, PROD_TILE, enemyPos, type GameEvent, type State } from '@code-freeze/shared';
+import { DEFAULT_MAP, enemyPos, mapGeo, type GameEvent, type MapId, type State } from '@code-freeze/shared';
 import type { Sprites } from './sprites';
 
 const C = {
@@ -22,6 +22,8 @@ const C = {
   hp: '#a6e3a1',
   hpLow: '#f38ba8',
   text: '#cdd6f4',
+  blocked: '#181825',
+  blockedMark: '#313244',
 };
 
 const GLYPHS = ['{ }', '</>', '//', ';', '=>', '0x', '[]', '&&', '()', '#!', '::', '!='];
@@ -59,6 +61,8 @@ export class Renderer {
   oy = 0;
   private fx: Fx[] = [];
   private floor: HTMLCanvasElement | null = null;
+  /** floor 를 구운 맵 (맵이 바뀌면 다시 굽는다) */
+  private floorMap: MapId | null = null;
   shake = 0;
 
   constructor(
@@ -99,8 +103,9 @@ export class Renderer {
     return (axis === 'x' ? this.ox : this.oy) + Math.round(v * TILE * this.scale);
   }
 
-  private bakeFloor(): HTMLCanvasElement {
+  private bakeFloor(map: MapId): HTMLCanvasElement {
     const s = this.scale;
+    const { tiles, blocked } = mapGeo(map);
     const c = document.createElement('canvas');
     c.width = COLS * TILE * s;
     c.height = ROWS * TILE * s;
@@ -116,9 +121,17 @@ export class Renderer {
         const x = col * TILE * s;
         const y = r * TILE * s;
         const h = hash(col, r);
-        if (PATH_TILES.has(`${col},${r}`)) {
+        if (tiles.has(`${col},${r}`)) {
           g.fillStyle = C.path;
           g.fillRect(x, y, TILE * s, TILE * s);
+          continue;
+        }
+        if (blocked.has(`${col},${r}`)) {
+          // 지을 수 없는 칸: 건드리면 안 되는 레거시 코드 (빗금)
+          g.fillStyle = C.blocked;
+          g.fillRect(x, y, TILE * s, TILE * s);
+          g.fillStyle = C.blockedMark;
+          for (let i = 0; i < TILE; i += 4) g.fillRect(x + i * s, y + (TILE - 1 - i) * s, 2 * s, s);
           continue;
         }
         if ((col + r) % 2 === 0) {
@@ -134,16 +147,17 @@ export class Renderer {
       }
     }
     // 길 가장자리 (픽셀 1줄) 와 가운데 점선: git log --graph 의 선처럼
-    for (const key of PATH_TILES) {
+    for (const key of tiles) {
       const [col, r] = key.split(',').map(Number) as [number, number];
-      if (r < 0) continue;
+      if (r < 0 || col < 0 || col >= COLS || r >= ROWS) continue;
       const x = col * TILE * s;
       const y = r * TILE * s;
       g.fillStyle = C.pathEdge;
-      if (!PATH_TILES.has(`${col},${r - 1}`) && r > 0) g.fillRect(x, y, TILE * s, s);
-      if (!PATH_TILES.has(`${col},${r + 1}`)) g.fillRect(x, y + (TILE - 1) * s, TILE * s, s);
-      if (!PATH_TILES.has(`${col - 1},${r}`)) g.fillRect(x, y, s, TILE * s);
-      if (!PATH_TILES.has(`${col + 1},${r}`)) g.fillRect(x + (TILE - 1) * s, y, s, TILE * s);
+      // 맵 가장자리로 들어오는 곳은 열어 둔다 (버그가 들어오는 입구)
+      if (!tiles.has(`${col},${r - 1}`) && r > 0) g.fillRect(x, y, TILE * s, s);
+      if (!tiles.has(`${col},${r + 1}`) && r < ROWS - 1) g.fillRect(x, y + (TILE - 1) * s, TILE * s, s);
+      if (!tiles.has(`${col - 1},${r}`) && col > 0) g.fillRect(x, y, s, TILE * s);
+      if (!tiles.has(`${col + 1},${r}`) && col < COLS - 1) g.fillRect(x + (TILE - 1) * s, y, s, TILE * s);
       g.fillStyle = C.pathMark;
       g.fillRect(x + 7 * s, y + 7 * s, 2 * s, 2 * s);
     }
@@ -175,7 +189,8 @@ export class Renderer {
         this.fx.push({ kind: 'text', x: e.x, y: e.y - 0.3, text: `+${e.bounty}`, color: '#f9e2af', born: now, life: 650 });
       } else if (e.t === 'leak') {
         this.shake = 6;
-        const [px, py] = PROD_TILE;
+        // 마지막으로 그린 맵의 prod 위에 (효과는 그 판의 상태와 함께 온다)
+        const [px, py] = mapGeo(this.floorMap ?? DEFAULT_MAP).prod;
         this.fx.push({ kind: 'text', x: px + 0.5, y: py, text: `-${e.amount}`, color: '#f38ba8', born: now, life: 800 });
       }
     }
@@ -192,11 +207,14 @@ export class Renderer {
       ctx.setTransform(1, 0, 0, 1, (Math.random() - 0.5) * this.shake * sc * 0.5, (Math.random() - 0.5) * this.shake * sc * 0.5);
       this.shake = Math.max(0, this.shake - 0.5);
     }
-    if (!this.floor) this.floor = this.bakeFloor();
+    if (!this.floor || this.floorMap !== s.map) {
+      this.floor = this.bakeFloor(s.map);
+      this.floorMap = s.map;
+    }
     ctx.drawImage(this.floor, this.ox, this.oy);
 
     // prod 서버
-    const [pc, pr] = PROD_TILE;
+    const [pc, pr] = mapGeo(s.map).prod;
     this.blit(this.spr.prod, pc + 0.5, pr + 0.5);
 
     // 고른 타워의 사거리
@@ -243,7 +261,7 @@ export class Renderer {
     // 버그 (멀리 간 것을 위에)
     const enemies = [...s.enemies].sort((a, b) => a.dist - b.dist);
     for (const e of enemies) {
-      const [x, y] = enemyPos(e);
+      const [x, y] = enemyPos(s, e);
       if (y < -0.2) continue;
       const def = ENEMIES[e.kind];
       const wobble = Math.round(Math.sin(now / 120 + e.id) * 1) / TILE;
