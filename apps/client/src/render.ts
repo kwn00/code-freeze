@@ -137,7 +137,6 @@ export class Renderer {
       }
     }
     // 길 가장자리 (픽셀 1줄) 와 가운데 점선: git log --graph 의 선처럼
-    const [prodCol, prodRow] = mapGeo(map).prod;
     for (const key of tiles) {
       const [col, r] = key.split(',').map(Number) as [number, number];
       if (r < 0 || col < 0 || col >= COLS || r >= ROWS) continue;
@@ -145,8 +144,8 @@ export class Renderer {
       const y = r * TILE * s;
       g.fillStyle = C.pathEdge;
       // 옆 칸도 길이면 열어 둔다. 맵 바깥의 첫 점(버그가 들어오는 입구)도 길에 들어 있어서 열린다.
-      // 길이 맵 가장자리를 따라가면 가장자리에도 선을 긋는다. prod 칸은 맵 가장자리 쪽을 열어 둔다 (2.0.0 의 main 과 같은 모양)
-      const open = (c: number, rr: number): boolean => tiles.has(`${c},${rr}`) || (col === prodCol && r === prodRow && (c < 0 || rr < 0 || c >= COLS || rr >= ROWS));
+      // 길이 맵 가장자리를 따라가면 가장자리에도 선을 긋는다 (prod 칸도 닫는다: 2.0.0 의 main 과 같은 모양)
+      const open = (c: number, rr: number): boolean => tiles.has(`${c},${rr}`);
       if (!open(col, r - 1)) g.fillRect(x, y, TILE * s, s);
       if (!open(col, r + 1)) g.fillRect(x, y + (TILE - 1) * s, TILE * s, s);
       if (!open(col - 1, r)) g.fillRect(x, y, s, TILE * s);

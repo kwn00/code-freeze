@@ -84,7 +84,7 @@ export type ShotRow = [number, number, number];
 
 export interface Snapshot {
   t: 'state';
-  /** 판의 맵. 지난 상태와 같으면 빠진다 (새 연결·새 판의 첫 상태에는 늘 들어 있다. 2.1.0) */
+  /** 판의 맵. 지난 상태와 같으면 빠진다 (새 연결의 첫 상태와 맵이 바뀐 뒤의 첫 상태에는 들어 있다. 같은 맵으로 다시 시작하면 빠진다. 2.1.0) */
   map?: MapId;
   money: number;
   lives: number;
