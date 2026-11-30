@@ -28,7 +28,7 @@
 | 세션 토큰 위조·재사용 | HMAC-SHA256 서명 (`SESSION_SECRET`, 프로덕션에서 없으면 기동 거부), 10분 만료, 한 번만 쓸 수 있다. 비교는 시간이 일정한 비교 | `security.ts` |
 | 다른 사이트에서 연결 (CSWSH) | WebSocket 과 세션 발급은 같은 출처(또는 `ALLOWED_ORIGINS`)만 받는다 | `security.ts` `originAllowed` |
 | 메시지 홍수·큰 메시지 | 연결마다 토큰 버킷(초당 15, 한 번에 30). 계속 넘치면 끊는다 (4029). 메시지는 256바이트까지 (넘으면 1009). 모양이 틀린 메시지 5번이면 끊는다. hello 는 5초 안에 | `index.ts`, `constants.ts` |
-| 서버 메모리 붙잡기 (판을 열고 버티기) | 동시 판 300개, 연결 400개, IP 당 연결 4개, IP 당 연결 없이 지켜 두는 판 3개(넘치면 오래된 것부터 닫는다). 15분 동안 아무 메시지가 없으면 닫고, 끊긴 판은 10분 뒤 닫는다 | `index.ts`, `game.ts` `expired` |
+| 서버 메모리 붙잡기 (판을 열고 버티기) | 동시 판 300개, 연결 400개, IP 당 연결 4개, IP 당 연결 없이 지켜 두는 판 3개(넘치면 오래된 것부터 닫는다). 15분 동안 아무 메시지가 없으면 닫고, 끊긴 판은 10분 뒤 닫는다. 끝난 판(이김·장애·퇴근)은 끊기면 기록을 남기고 바로 닫는다 (2.1.0) | `index.ts`, `game.ts` `expired` |
 | 끊어서 피해 피하기 | 끊기면 판이 멈춘다. 멈춤은 원래 언제든 할 수 있으므로 얻는 것이 없다. 다시 붙으면 멈춤 상태로 돌아온다 | `game.ts` `detach`·`attach` |
 | 클라이언트 IP 위조로 제한 피하기 | Render 앞단(Cloudflare)이 덮어쓰는 `cf-connecting-ip` 만 믿는다. X-Forwarded-For 맨 앞 값은 쓰지 않는다 | `security.ts` `clientIp` |
 | 경로 탈출로 서버 파일 읽기 | 정규화 뒤 `apps/client/dist` 밖이면 403. 화면 파일이 아니면 index.html | `index.ts` `serveStatic` |
