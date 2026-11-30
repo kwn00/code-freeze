@@ -22,8 +22,6 @@ const C = {
   hp: '#a6e3a1',
   hpLow: '#f38ba8',
   text: '#cdd6f4',
-  blocked: '#181825',
-  blockedMark: '#313244',
 };
 
 const GLYPHS = ['{ }', '</>', '//', ';', '=>', '0x', '[]', '&&', '()', '#!', '::', '!='];
@@ -105,7 +103,7 @@ export class Renderer {
 
   private bakeFloor(map: MapId): HTMLCanvasElement {
     const s = this.scale;
-    const { tiles, blocked } = mapGeo(map);
+    const { tiles } = mapGeo(map);
     const c = document.createElement('canvas');
     c.width = COLS * TILE * s;
     c.height = ROWS * TILE * s;
@@ -126,14 +124,6 @@ export class Renderer {
           g.fillRect(x, y, TILE * s, TILE * s);
           continue;
         }
-        if (blocked.has(`${col},${r}`)) {
-          // 지을 수 없는 칸: 건드리면 안 되는 레거시 코드 (빗금)
-          g.fillStyle = C.blocked;
-          g.fillRect(x, y, TILE * s, TILE * s);
-          g.fillStyle = C.blockedMark;
-          for (let i = 0; i < TILE; i += 4) g.fillRect(x + i * s, y + (TILE - 1 - i) * s, 2 * s, s);
-          continue;
-        }
         if ((col + r) % 2 === 0) {
           g.fillStyle = C.tile;
           g.fillRect(x, y, TILE * s, TILE * s);
@@ -147,17 +137,20 @@ export class Renderer {
       }
     }
     // 길 가장자리 (픽셀 1줄) 와 가운데 점선: git log --graph 의 선처럼
+    const [prodCol, prodRow] = mapGeo(map).prod;
     for (const key of tiles) {
       const [col, r] = key.split(',').map(Number) as [number, number];
       if (r < 0 || col < 0 || col >= COLS || r >= ROWS) continue;
       const x = col * TILE * s;
       const y = r * TILE * s;
       g.fillStyle = C.pathEdge;
-      // 맵 가장자리로 들어오는 곳은 열어 둔다 (버그가 들어오는 입구)
-      if (!tiles.has(`${col},${r - 1}`) && r > 0) g.fillRect(x, y, TILE * s, s);
-      if (!tiles.has(`${col},${r + 1}`) && r < ROWS - 1) g.fillRect(x, y + (TILE - 1) * s, TILE * s, s);
-      if (!tiles.has(`${col - 1},${r}`) && col > 0) g.fillRect(x, y, s, TILE * s);
-      if (!tiles.has(`${col + 1},${r}`) && col < COLS - 1) g.fillRect(x + (TILE - 1) * s, y, s, TILE * s);
+      // 옆 칸도 길이면 열어 둔다. 맵 바깥의 첫 점(버그가 들어오는 입구)도 길에 들어 있어서 열린다.
+      // 길이 맵 가장자리를 따라가면 가장자리에도 선을 긋는다. prod 칸은 맵 가장자리 쪽을 열어 둔다 (2.0.0 의 main 과 같은 모양)
+      const open = (c: number, rr: number): boolean => tiles.has(`${c},${rr}`) || (col === prodCol && r === prodRow && (c < 0 || rr < 0 || c >= COLS || rr >= ROWS));
+      if (!open(col, r - 1)) g.fillRect(x, y, TILE * s, s);
+      if (!open(col, r + 1)) g.fillRect(x, y + (TILE - 1) * s, TILE * s, s);
+      if (!open(col - 1, r)) g.fillRect(x, y, s, TILE * s);
+      if (!open(col + 1, r)) g.fillRect(x + (TILE - 1) * s, y, s, TILE * s);
       g.fillStyle = C.pathMark;
       g.fillRect(x + 7 * s, y + 7 * s, 2 * s, 2 * s);
     }
@@ -262,7 +255,8 @@ export class Renderer {
     const enemies = [...s.enemies].sort((a, b) => a.dist - b.dist);
     for (const e of enemies) {
       const [x, y] = enemyPos(s, e);
-      if (y < -0.2) continue;
+      // 맵 바깥(들어오는 곳)에 있는 동안은 그리지 않는다. 위에서도 옆에서도 들어온다
+      if (y < -0.2 || x < -0.2 || x > COLS + 0.2 || y > ROWS + 0.2) continue;
       const def = ENEMIES[e.kind];
       const wobble = Math.round(Math.sin(now / 120 + e.id) * 1) / TILE;
       const img = e.flash > 0 ? this.spr.enemyFlash[e.kind] : e.stunLeft > 0 ? this.spr.enemyFrozen[e.kind] : this.spr.enemy[e.kind];

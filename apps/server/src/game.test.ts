@@ -318,18 +318,18 @@ test('2.1.0 맵: 판은 고른 맵으로 시작하고, 첫 상태에만 맵을 �
   // 맵 없이 다시 시작하면 같은 맵, 고르면 그 맵
   g.handle({ t: 'restart' });
   assert.equal(g.state.map, 'hotfix');
-  g.handle({ t: 'restart', map: 'spaghetti' });
-  assert.equal(g.state.map, 'spaghetti');
+  g.handle({ t: 'restart', map: 'circular' });
+  assert.equal(g.state.map, 'circular');
   g.tick(0);
-  assert.equal(snaps().at(-1)!.map, 'spaghetti');
+  assert.equal(snaps().at(-1)!.map, 'circular');
   // 판이 끝나면 그 판의 맵으로 기록하고 결과에도 맵을 담는다
   g.state.wave = 3;
   g.handle({ t: 'retire' });
   g.tick(0);
   await new Promise((r) => setImmediate(r));
-  assert.equal(reports.at(-1)!.map, 'spaghetti');
+  assert.equal(reports.at(-1)!.map, 'circular');
   const result = out.find((m) => m.t === 'result');
-  assert.ok(result && result.t === 'result' && result.result.map === 'spaghetti');
+  assert.ok(result && result.t === 'result' && result.result.map === 'circular');
   assert.equal(new Game('기본', () => {}, async () => null, 0).state.map, 'main', '맵을 고르지 않으면 main');
 });
 
@@ -343,7 +343,7 @@ test('2.1.0 맵: 순위표는 맵마다 따로다 (순위·사람별 최고·지
   assert.deepEqual(lb.record({ ...base, map: 'hotfix', name: '메인', cleared: 7 }), { rank: 1, best: 1 }, '다른 맵의 내 최고 기록과 따로');
   assert.deepEqual(lb.top('all', 'main').map((e) => e.name), ['메인']);
   assert.deepEqual(lb.top('all', 'hotfix').map((e) => e.name), ['메인', '핫픽스']);
-  assert.deepEqual(lb.top('best', 'spaghetti'), []);
+  assert.deepEqual(lb.top('best', 'circular'), []);
   assert.deepEqual(lb.top(), lb.top('best', 'main'), '기본은 main 맵');
   assert.equal(lb.record({ ...base, map: 'nope' as never, name: 'x', cleared: 3 }), null, '모르는 맵은 남기지 않는다');
   await lb.flush();

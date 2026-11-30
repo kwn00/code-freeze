@@ -10,6 +10,7 @@ import {
   NAME_MAX_LEN,
   RELEASES,
   START_LIVES,
+  MAPS,
   TOWER_IDS,
   TOWERS,
   WIN_WAVE,
@@ -20,6 +21,7 @@ import {
   canBuildAt,
   newGame,
   isCleanName,
+  isMapId,
   sanitizeName,
   anonName,
   sellValue,
@@ -27,6 +29,7 @@ import {
   unseenReleases,
   upgradeCost,
   type ClientMsg,
+  type MapId,
   type ReleaseNote,
   type RunResult,
   type ServerMsg,
@@ -36,6 +39,9 @@ import {
 } from '@code-freeze/shared';
 import { Audio } from './audio';
 import { Leaderboard } from './leaderboard';
+import { mapName, storedMap } from './maps';
+import { MapPicker } from './picker';
+import { rankText } from './result';
 import { Net } from './net';
 import { Pending } from './pending';
 import { Renderer, type Preview } from './render';
@@ -73,9 +79,21 @@ audio.setMuted(muted);
 /** 누르고 서버의 확인을 기다리는 값 (빠르기, 멈춤) */
 const wantSpeed = new Pending<Speed>();
 const wantPaused = new Pending<boolean>();
-/** 연결 전에 그리는 빈 맵 */
-const EMPTY = newGame();
+/** 고른 맵 (이 브라우저에 남겨 둔다. 지금은 없는 맵이면 기본 맵) */
+const MAP_KEY = 'cf-map';
+/** 연결 전(타이틀 뒤)에 그리는 빈 맵: 고른 맵 */
+let EMPTY = newGame(storedMap(store(MAP_KEY)));
+/** 방금 끝난 판의 맵 (결과 화면과 순위표가 쓴다) */
+let lastMap: MapId = EMPTY.map;
+/** 다음 상태가 오면 맵 이름을 알린다: 맵은 서버가 보낸 상태의 것을 믿는다 (고른 값이 아니라) */
+let announce: '' | 'new' | 'resume' = '';
 const send = (m: ClientMsg): void => net.send(m);
+
+/** 고른 맵을 남기고, 타이틀 뒤의 빈 맵도 그 맵으로 */
+function rememberMap(map: MapId): void {
+  store(MAP_KEY, map);
+  if (EMPTY.map !== map) EMPTY = newGame(map);
+}
 
 // ── 타이틀 ──
 $('tagline').textContent = GAME_TAGLINE;
@@ -84,6 +102,12 @@ $('btn-version').textContent = `v${APP_VERSION} · 새 소식`;
 const nameInput = $<HTMLInputElement>('name-input');
 nameInput.maxLength = NAME_MAX_LEN;
 nameInput.value = store('cf-name') ?? '';
+const titlePicker = new MapPicker($('map-pick'), $('map-info'), 5, EMPTY.map);
+titlePicker.onChange = (map) => {
+  rememberMap(map);
+  // 잠든 서버에 연결하는 동안 바꿨으면, 다시 시도하는 연결은 바꾼 맵으로 새 판을 만든다
+  if (!playing) net.useMap(map);
+};
 
 // ── 타워 고르기 버튼 ──
 const towerBtns = new Map<TowerId, HTMLButtonElement>();
@@ -187,6 +211,10 @@ function refreshUi(): void {
     up.disabled = cost === null || money < cost;
     $('tp-sell').textContent = t.fresh >= t.spent ? `↩️ 되돌리기 +${sellValue(t)}` : `💸 팔기 +${sellValue(t)}`;
   }
+  // 멈춤 화면에 지금 하는 판의 맵 (HUD 와 독의 높이는 그대로 둔다)
+  const where = `🗺️ ${mapName(s?.map ?? EMPTY.map)}`;
+  const pm = $('pause-map');
+  if (pm.textContent !== where) pm.textContent = where;
   // 서버가 멈춤 상태면 멈춤 화면을 띄운다 (끊겼다 다시 붙었을 때 포함)
   if (playing && s) $('screen-pause').classList.toggle('hidden', !(paused && s.status !== 'won' && s.status !== 'lost' && s.status !== 'retired'));
 }
@@ -219,7 +247,7 @@ canvas.addEventListener('pointerdown', (ev) => {
     const def = TOWERS[buildKind];
     if (!canBuildAt(s, col, row)) {
       audio.play('deny');
-      showBanner('여기는 main 브랜치 (길) 예요. 길 옆 빈칸에 지으세요', 'bad', 1400);
+      showBanner('여기는 버그가 지나는 길이에요. 길 옆 빈칸에 지으세요', 'bad', 1400);
     } else if (s.money < def.levels[0]!.cost) {
       audio.play('deny');
       showBanner('SP 가 모자라요', 'bad', 1200);
@@ -258,7 +286,7 @@ $('btn-wave').addEventListener('click', () => tryStartWave());
 $('btn-speed').addEventListener('click', () => toggleSpeed());
 $('btn-pause').addEventListener('click', () => setPaused(true));
 $('btn-resume').addEventListener('click', () => setPaused(false));
-$('btn-quit').addEventListener('click', () => restart());
+$('btn-quit').addEventListener('click', () => restart()); // 같은 맵으로 처음부터
 $('btn-freeze-retire').addEventListener('click', () => {
   send({ t: 'retire' });
   $('screen-freeze').classList.add('hidden');
@@ -271,7 +299,7 @@ $('btn-retire').addEventListener('click', () => {
   send({ t: 'retire' });
   $('screen-pause').classList.add('hidden');
 });
-$('btn-retry').addEventListener('click', () => restart());
+$('btn-retry').addEventListener('click', () => restart(resultPicker.value));
 $('btn-start').addEventListener('click', () => startGame());
 nameInput.addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter') startGame();
@@ -288,7 +316,8 @@ function startGame(): void {
   nameInput.value = myName;
   $('status-text').textContent = '서버에 연결하는 중… (잠든 서버는 깨는 데 1분쯤 걸려요)';
   ($('btn-start') as HTMLButtonElement).disabled = true;
-  net.start(myName);
+  rememberMap(titlePicker.value);
+  net.start(myName, titlePicker.value);
 }
 
 function refreshSoundBtn(): void {
@@ -333,8 +362,15 @@ function setPaused(p: boolean): void {
   send({ t: 'pause', on: p });
   refreshUi();
 }
-function restart(): void {
-  send({ t: 'restart' });
+/** 새 판. map 이 없으면 하던 판과 같은 맵 (서버가 정한다) */
+function restart(map?: MapId): void {
+  send(map ? { t: 'restart', map } : { t: 'restart' });
+  if (map) {
+    rememberMap(map);
+    titlePicker.set(map);
+    net.useMap(map); // 연결이 끊겨 이어 하기에 실패하면 새로 만들 판도 이 맵으로
+  }
+  showBanner(`🗺️ ${mapName(map ?? view.map)}`, '', 1800);
   wantSpeed.clear();
   wantPaused.clear();
   $('screen-freeze').classList.add('hidden');
@@ -375,8 +411,9 @@ document.addEventListener('visibilitychange', () => {
 
 // ── 순위표 ──
 const board = new Leaderboard([$('app'), $('screen-title'), $('screen-result'), $('screen-pause')], (k) => spr.tower[k]);
-$('btn-board').addEventListener('click', () => board.open());
-$('btn-board2').addEventListener('click', () => board.open());
+// 타이틀에서는 고른 맵, 결과 화면에서는 방금 한 판의 맵 순위표부터
+$('btn-board').addEventListener('click', () => board.open(titlePicker.value));
+$('btn-board2').addEventListener('click', () => board.open(lastMap));
 
 // ── 새 소식 ──
 function openNews(notes: readonly ReleaseNote[]): void {
@@ -407,6 +444,16 @@ $('btn-news-close').addEventListener('click', () => $('screen-news').classList.a
 }
 
 // ── 결과 ──
+const resultPicker = new MapPicker($('map-pick2'), $('map-info2'), 3, EMPTY.map);
+resultPicker.onChange = () => refreshRetry();
+/** 다시 하기 버튼에 다음 판의 맵을 적는다 */
+function refreshRetry(): void {
+  const small = document.createElement('small');
+  small.textContent = MAPS[resultPicker.value].short;
+  $('btn-retry').replaceChildren('↻ 다시 하기 ', small);
+}
+refreshRetry();
+
 function showResult(r: RunResult): void {
   if (typeof r !== 'object' || r === null || typeof r.won !== 'boolean') return;
   const code = $('result-code');
@@ -426,15 +473,14 @@ function showResult(r: RunResult): void {
   }
   const best = typeof r.best === 'number' ? r.best : null;
   const rank = typeof r.rank === 'number' ? r.rank : null;
-  board.setMine(best !== null || rank !== null ? { rank: best ?? rank ?? 1, name: myName, cleared: r.cleared, lives: r.lives, kills: r.kills } : null);
-  $('result-rank').textContent =
-    best !== null
-      ? `🏆 내 최고 기록! 순위표 ${best}등이에요.`
-      : rank !== null
-        ? `모든 판 순위 ${rank}등 · 내 최고 기록은 그대로예요.`
-        : r.cleared < 1
-          ? '스프린트를 하나 이상 막으면 순위표에 올라요.'
-          : '';
+  // 순위는 그 판의 맵 순위표 기준 (서버가 알려 준 맵. 모양이 틀리면 화면이 그리던 맵)
+  const map = isMapId(r.map) ? r.map : view.map;
+  lastMap = map;
+  board.setMine(best !== null || rank !== null ? { map, rank: best ?? rank ?? 1, name: myName, cleared: r.cleared, lives: r.lives, kills: r.kills } : null);
+  $('result-rank').textContent = rankText({ map, best, rank, cleared: r.cleared });
+  // 다음 판의 맵: 기본은 방금 한 맵
+  resultPicker.set(map);
+  refreshRetry();
   $('screen-result').classList.remove('hidden');
 }
 
@@ -464,13 +510,19 @@ net.onMessage = (m: ServerMsg) => {
         playing = true;
         $('screen-title').classList.add('hidden');
         $('status-text').textContent = '';
-        showBanner(m.resumed ? '↩️ 하던 판을 이어 가요' : '🛠️ 길 옆에 타워를 깔고 git push 로 웨이브를 시작하세요', m.resumed ? 'good' : '', m.resumed ? 1600 : 3200);
+        // 맵 이름은 첫 상태가 오면 알린다 (이어 하는 판은 그 판의 맵, 새 판도 서버가 만든 맵)
+        announce = m.resumed ? 'resume' : 'new';
       }
       break;
     case 'state': {
       const snap = checkSnapshot(m);
       if (!snap) return;
       view.push(snap, now);
+      // 이어 하기에 실패해 새 판을 만들게 되면 하던 판의 맵으로 (타이틀에서 고른 값이 아니라)
+      if (snap.map) net.useMap(snap.map);
+      if (announce === 'resume') showBanner(`↩️ 하던 판을 이어 가요\n🗺️ ${mapName(view.map)}`, 'good', 2000);
+      else if (announce === 'new') showBanner(`🗺️ ${mapName(view.map)}\n🛠️ 길 옆에 타워를 깔고 git push 로 웨이브를 시작하세요`, '', 3200);
+      announce = '';
       refreshUi();
       break;
     }

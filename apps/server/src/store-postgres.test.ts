@@ -138,7 +138,7 @@ test('2.1.0: 맵 열을 더하고(예전 기록은 그대로 두고 main 맵으�
   assert.deepEqual((await store.top(2, 50, 'all', 'main')).map((r) => r.name), ['옛기록', '메인']);
   assert.deepEqual((await store.top(2, 50, 'all', 'hotfix')).map((r) => [r.name, r.cleared, r.map]), [['핫픽스', 30, 'hotfix'], ['핫픽스', 12, 'hotfix']]);
   assert.deepEqual((await store.top(2, 50, 'best', 'hotfix')).map((r) => r.cleared), [30]);
-  assert.deepEqual(await store.top(2, 50, 'all', 'spaghetti'), []);
+  assert.deepEqual(await store.top(2, 50, 'all', 'circular'), []);
   // 예전 행은 고치지 않았다 (map 은 NULL 그대로)
   const c2 = new pg.Client({ connectionString: url });
   await c2.connect();

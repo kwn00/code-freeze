@@ -9,8 +9,9 @@ function runWave(s: State, maxSteps = 30 * 600): void {
 
 test('모든 맵: 길은 꺾임점마다 가로나 세로로만 움직이고, 맵 바로 바깥에서 들어와 맵 안에서 끝난다', () => {
   for (const id of MAP_IDS) {
-    const { path, blocked } = MAPS[id];
+    const { path } = MAPS[id];
     assert.equal(MAPS[id].id, id);
+    assert.match(id, /^[a-z]{1,16}$/, '순위표 저장소에 남는 id');
     assert.ok(path.length >= 2, id);
     for (let i = 1; i < path.length; i++) {
       const [ax, ay] = path[i - 1]!;
@@ -27,9 +28,29 @@ test('모든 맵: 길은 꺾임점마다 가로나 세로로만 움직이고, �
     assert.deepEqual(pathPoint(id, 0), [sx + 0.5, sy + 0.5]);
     assert.deepEqual(pathPoint(id, g.length), [ex + 0.5, ey + 0.5]);
     assert.deepEqual(g.prod, [ex, ey]);
-    for (const [c, r] of blocked ?? []) {
-      assert.ok(inside([c, r]), `${id}: 막힌 칸 ${c},${r} 이 맵 밖`);
-      assert.ok(!g.tiles.has(`${c},${r}`), `${id}: 막힌 칸 ${c},${r} 이 길 위`);
+  }
+});
+
+test('모든 맵: 길은 겹쳐 달리지 않는다 (한 칸에서 수직으로 엇갈려 지나는 것만 된다)', () => {
+  for (const id of MAP_IDS) {
+    const { path } = MAPS[id];
+    /** 칸 → 지난 방향들 ('h' 가로, 'v' 세로). 꺾임점은 'c' */
+    const seen = new Map<string, string[]>();
+    const mark = (k: string, how: string): void => void seen.set(k, [...(seen.get(k) ?? []), how]);
+    for (let i = 1; i < path.length; i++) {
+      const [ax, ay] = path[i - 1]!;
+      const [bx, by] = path[i]!;
+      const how = ay === by ? 'h' : 'v';
+      let [x, y] = [ax, ay];
+      while (x !== bx || y !== by) {
+        x += Math.sign(bx - x);
+        y += Math.sign(by - y);
+        mark(`${x},${y}`, x === bx && y === by && i < path.length - 1 ? 'c' : how);
+      }
+    }
+    for (const [k, ways] of seen) {
+      if (ways.length === 1) continue;
+      assert.deepEqual([...ways].sort(), ['h', 'v'], `${id}: ${k} 에서 길이 겹친다 (${ways.join(',')})`);
     }
   }
 });
@@ -46,12 +67,12 @@ test('길 위 거리 → 좌표: 꺾임점 사이를 고르게 걷는다', () =>
   }
 });
 
-test('길 위와 막힌 칸에는 지을 수 없고, 같은 칸에 두 번 지을 수 없다', () => {
+test('길 위에는 지을 수 없고, 같은 칸에 두 번 지을 수 없다', () => {
   for (const id of MAP_IDS) {
     const s = newGame(id);
     assert.equal(s.map, id);
     const g = mapGeo(id);
-    for (const key of [...g.tiles, ...g.blocked]) {
+    for (const key of g.tiles) {
       const [c, r] = key.split(',').map(Number) as [number, number];
       assert.equal(canBuildAt(s, c, r), false, `${id}: ${key}`);
     }
@@ -67,7 +88,6 @@ test('길 위와 막힌 칸에는 지을 수 없고, 같은 칸에 두 번 지�
 test('main 맵의 길은 2.0.0 과 같다 (예전 기록과 같은 맵)', () => {
   assert.equal(DEFAULT_MAP, 'main');
   assert.deepEqual(MAPS.main.path, [[1, -1], [1, 2], [7, 2], [7, 5], [1, 5], [1, 8], [7, 8], [7, 10], [4, 10], [4, 12]]);
-  assert.equal(MAPS.main.blocked, undefined);
 });
 
 test('돈이 모자라면 짓지도 올리지도 못하고, 웨이브가 시작된 뒤에 팔면 70% 를 돌려받는다', () => {

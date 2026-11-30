@@ -52,6 +52,14 @@ export class Net {
     void this.open();
   }
 
+  /**
+   * 다음에 새 판을 만들 때의 맵. 이어 하기가 실패해 새 판이 될 때 쓴다.
+   * main.ts 가 늘 맞춰 둔다: 연결을 기다리는 동안 타이틀에서 바꾼 맵, 다시 하기에서 고른 맵, 서버 상태가 알려 준 지금 판의 맵
+   */
+  useMap(map: MapId): void {
+    this.map = map;
+  }
+
   send(m: ClientMsg): void {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
   }

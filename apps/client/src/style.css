@@ -784,6 +784,61 @@ body {
   .panel--title .title-art {
     display: none;
   }
+  /* 타이틀은 두 칸: 왼쪽에 이름, 오른쪽에 맵 고르기와 시작 버튼 (낮은 화면에서도 스크롤 없이 시작할 수 있게) */
+  .panel.panel--title {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: 'intro play' 'foot play';
+    align-items: start;
+    column-gap: 18px;
+    width: min(100%, 720px);
+  }
+  .title__intro {
+    grid-area: intro;
+  }
+  .title__play {
+    grid-area: play;
+  }
+  .title__foot {
+    grid-area: foot;
+  }
+  .panel--title .field:last-child {
+    margin-bottom: 0;
+  }
+  /* 결과도 두 칸: 왼쪽에 결과, 오른쪽에 다음 판의 맵과 버튼 */
+  .panel.panel--result {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    column-gap: 18px;
+    width: min(100%, 720px);
+  }
+  .panel--result .rank {
+    margin-bottom: 0;
+  }
+}
+/* 낮은 세로 화면 (작은 폰): 꾸밈 그림을 빼고 여백을 줄여 시작 버튼이 첫 화면에 들어오게 */
+@media (orientation: portrait) and (max-height: 640px) {
+  .panel--title {
+    padding: 12px 12px 14px;
+  }
+  .panel--title .title-art {
+    display: none;
+  }
+  .panel--title .logo {
+    font-size: 26px;
+  }
+  .panel--title .tagline {
+    margin-bottom: 8px;
+  }
+  .panel--title .story {
+    margin-bottom: 10px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .panel--title .field {
+    margin-bottom: 8px;
+  }
 }
 
 /* 좁은 화면: 두 줄이 되므로 버튼을 가로로 눕혀 높이를 아낀다 (그림 왼쪽, 이름과 값 오른쪽) */
@@ -873,4 +928,131 @@ body {
 }
 .row__ver {
   color: var(--muted);
+}
+
+/* ── 맵 고르기 (2.1.0): 타이틀, 결과 화면. git branch 처럼 고른 맵에 '*' ── */
+.field--map {
+  gap: 6px;
+}
+.field--map small {
+  color: var(--muted);
+  opacity: 0.8;
+}
+.map-pick {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+  gap: 6px;
+  padding: var(--px);
+}
+.map-pick__opt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 4px 4px;
+  font: inherit;
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--bg-2);
+  border: 0;
+  box-shadow: 0 0 0 var(--px) var(--line), inset 0 calc(var(--px) * -2) 0 rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.map-pick__opt:active {
+  transform: translateY(1px);
+}
+.map-pick__opt.is-on {
+  color: var(--text);
+  background: #3d4a3f;
+  box-shadow: 0 0 0 var(--px) var(--line), 0 0 0 calc(var(--px) * 2) var(--green);
+}
+.map-pick__opt:focus-visible {
+  outline: var(--px) solid var(--yellow);
+  outline-offset: calc(var(--px) * 3);
+}
+.map-pick__art {
+  display: block;
+  image-rendering: pixelated;
+  background: var(--bg);
+  box-shadow: 0 0 0 var(--px) var(--line);
+}
+.map-pick__name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map-pick__opt.is-on .map-pick__name::before {
+  content: '* ';
+  color: var(--green);
+}
+.map-info {
+  min-height: 3em;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.map-info b {
+  display: block;
+  font-weight: normal;
+  color: var(--yellow);
+}
+/* 결과 화면: 그림을 작게 */
+.field--next {
+  margin: 0 0 12px;
+}
+.map-pick--small {
+  grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+}
+.map-pick--small .map-pick__opt {
+  gap: 3px;
+  padding: 5px 4px 3px;
+}
+.field--next .map-info {
+  min-height: 0;
+}
+.field--next .map-info b {
+  display: inline;
+}
+.field--next .map-info b::after {
+  content: ' · ';
+  color: var(--muted);
+}
+/* 멈춤 화면: 지금 하는 판의 맵 */
+.map-now {
+  margin: -6px 0 12px;
+  font-size: 12px;
+  color: var(--yellow);
+}
+
+/* ── 순위표: 맵 칩 ── */
+.board__maps {
+  flex: 1 1 100%;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  /* 칩의 초점 테두리가 잘리지 않게 */
+  padding: 4px;
+  margin: -4px;
+}
+.chip {
+  min-height: 32px;
+}
+.chip--map {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px 2px 4px;
+}
+.chip__art {
+  display: block;
+  image-rendering: pixelated;
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--line);
 }

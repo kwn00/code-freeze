@@ -159,15 +159,13 @@ export interface MapGeo {
   seg: readonly number[];
   /** 길의 전체 길이 (칸) */
   length: number;
-  /** 길이 지나는 칸 ("col,row"). 여기에는 지을 수 없다 */
+  /** 길이 지나는 칸 ("col,row"). 여기에는 지을 수 없다. 맵 바로 바깥의 첫 점(들어오는 곳)도 든다 */
   tiles: ReadonlySet<string>;
-  /** 길이 아닌데 지을 수 없는 칸 ("col,row") */
-  blocked: ReadonlySet<string>;
   /** prod 서버가 놓인 칸 (길의 끝) */
   prod: Cell;
 }
 
-function makeGeo(path: readonly Cell[], blocked: readonly Cell[] = []): MapGeo {
+function makeGeo(path: readonly Cell[]): MapGeo {
   const seg: number[] = [0];
   const tiles = new Set<string>();
   for (let i = 1; i < path.length; i++) {
@@ -183,7 +181,7 @@ function makeGeo(path: readonly Cell[], blocked: readonly Cell[] = []): MapGeo {
       tiles.add(`${x},${y}`);
     }
   }
-  return { path, seg, length: seg[seg.length - 1]!, tiles, blocked: new Set(blocked.map(([c, r]) => `${c},${r}`)), prod: path[path.length - 1]! };
+  return { path, seg, length: seg[seg.length - 1]!, tiles, prod: path[path.length - 1]! };
 }
 
 const GEO = new Map<MapId, MapGeo>();
@@ -193,7 +191,7 @@ export function mapGeo(map: MapId): MapGeo {
   if (!g) {
     const def = MAPS[map];
     if (!def) throw new Error(`unknown map: ${map}`);
-    g = makeGeo(def.path, def.blocked);
+    g = makeGeo(def.path);
     GEO.set(map, g);
   }
   return g;
@@ -255,8 +253,7 @@ export function towerAt(s: State, col: number, row: number): Tower | undefined {
 export function canBuildAt(s: State, col: number, row: number): boolean {
   if (!Number.isInteger(col) || !Number.isInteger(row)) return false;
   if (col < 0 || row < 0 || col >= COLS || row >= ROWS) return false;
-  const g = mapGeo(s.map);
-  if (g.tiles.has(`${col},${row}`) || g.blocked.has(`${col},${row}`)) return false;
+  if (mapGeo(s.map).tiles.has(`${col},${row}`)) return false;
   return !towerAt(s, col, row);
 }
 

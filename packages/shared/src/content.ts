@@ -15,9 +15,9 @@ export const TILE = 16;
 export type Cell = readonly [number, number];
 
 /**
- * 맵 (2.1.0). 맵마다 다른 것은 버그가 걷는 길과 지을 수 없는 칸뿐이다: 타워·버그·웨이브·돈은 모든 맵이 같다.
+ * 맵 (2.1.0). 맵마다 다른 것은 버그가 걷는 길뿐이다: 타워·버그·웨이브·돈은 모든 맵이 같다.
  * - path: 꺾임점. 가로나 세로로만 꺾는다. 첫 점은 맵 바로 바깥(한 칸)에서 들어오고, 마지막 점이 prod 서버 (맵 안)
- * - blocked: 길이 아닌데 지을 수 없는 칸 (없어도 된다)
+ * - 길은 한 칸에서 수직으로 엇갈려 지나갈 수 있다 (circular). 나란히 겹쳐 달리지는 않는다
  * - id 는 순위표 저장소(DB)에 그대로 남는다. 한 번 내보낸 id 는 바꾸지 않는다
  */
 export interface MapDef {
@@ -29,16 +29,16 @@ export interface MapDef {
   /** 한 줄 설명 (쉬운 말) */
   desc: string;
   path: readonly Cell[];
-  blocked?: readonly Cell[];
 }
 
-export type MapId = 'main' | 'hotfix' | 'spaghetti';
+export type MapId = 'main' | 'circular' | 'hotfix';
 /** 고르는 화면에 나오는 순서 */
-export const MAP_IDS: readonly MapId[] = ['main', 'hotfix', 'spaghetti'];
+export const MAP_IDS: readonly MapId[] = ['main', 'circular', 'hotfix'];
 /** 2.1.0 전의 모든 판은 이 맵이었다 (저장소에 맵이 없는 예전 기록도 이 맵으로 읽는다) */
 export const DEFAULT_MAP: MapId = 'main';
 
 export const MAPS: Record<MapId, MapDef> = {
+  /** 처음부터 있던 맵. 2.0.0 과 똑같다 (바꾸면 예전 기록과 견줄 수 없다) */
   main: {
     id: 'main',
     name: 'main 브랜치',
@@ -57,42 +57,36 @@ export const MAPS: Record<MapId, MapDef> = {
       [4, 12],
     ],
   },
-  // (임시) 아래 두 맵은 모양을 정하는 중이다
+  /** 오른쪽 옆에서 들어와 한 바퀴 돌며 자기 길을 한 번 엇갈려 지난다. 고리 안 칸은 네 쪽이 다 길이다 */
+  circular: {
+    id: 'circular',
+    name: '순환 참조',
+    short: '순환 참조',
+    desc: '옆에서 들어온 길이 한 번 겹쳐요',
+    path: [
+      [9, 2],
+      [4, 2],
+      [4, 10],
+      [7, 10],
+      [7, 6],
+      [1, 6],
+      [1, 12],
+    ],
+  },
+  /** 길이 가장 짧다 (22칸). main 보다 어렵다: 초반에 버그를 놓치면 돈이 모자라기 쉽다 */
   hotfix: {
     id: 'hotfix',
     name: 'hotfix 브랜치',
     short: 'hotfix',
-    desc: '길이 짧아요. 버그가 금방 prod 에 닿아요',
+    desc: '길이 짧아 어려워요. 버그가 금방 prod 에 닿아요',
     path: [
       [4, -1],
-      [4, 3],
-      [1, 3],
-      [1, 7],
-      [7, 7],
+      [4, 4],
+      [2, 4],
+      [2, 8],
+      [7, 8],
       [7, 11],
       [4, 11],
-    ],
-  },
-  spaghetti: {
-    id: 'spaghetti',
-    name: '스파게티 코드',
-    short: '스파게티',
-    desc: '길이 꼬여서 서로 겹쳐요',
-    path: [
-      [0, -1],
-      [0, 3],
-      [6, 3],
-      [6, 1],
-      [3, 1],
-      [3, 7],
-      [8, 7],
-      [8, 10],
-      [1, 10],
-      [1, 12],
-    ],
-    blocked: [
-      [4, 5],
-      [5, 5],
     ],
   },
 };
