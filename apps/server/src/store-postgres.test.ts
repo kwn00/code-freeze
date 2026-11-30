@@ -106,3 +106,16 @@ test('1.2.1: 클리어 시간 열을 더하고(예전 기록은 그대로), 같�
   assert.deepEqual(rows.map((r) => [r.name, r.time]), [['빠름', 600], ['느림', 900], ['옛기록', undefined]]);
   await store.close();
 });
+
+test('2.0.0: 사람별 최고 기록 (DISTINCT ON) 이 compareRuns 와 같은 순서', opts, async () => {
+  const store = createPostgresStore(await freshSchema());
+  await store.save(rec({ season: 2, name: 'a', cleared: 10, lives: 5, time: 900 }));
+  await store.save(rec({ season: 2, name: 'a', cleared: 10, lives: 5, time: 700 }));
+  await store.save(rec({ season: 2, name: 'a', cleared: 9 }));
+  await store.save(rec({ season: 2, name: 'b', cleared: 12 }));
+  await store.save(rec({ season: 2, name: 'c', cleared: 10, lives: 5 }));
+  const best = await store.top(2, 50, 'best');
+  assert.deepEqual(best.map((r) => [r.name, r.cleared, r.time]), [['b', 12, undefined], ['a', 10, 700], ['c', 10, undefined]]);
+  assert.equal((await store.top(2, 50)).length, 5);
+  await store.close();
+});

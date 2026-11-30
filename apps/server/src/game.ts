@@ -53,7 +53,7 @@ export interface RunReport {
 
 export type Send = (msg: ServerMsg) => void;
 /** 결과를 남기고 순위를 알려 준다 (순위표에 못 오르면 null) */
-export type Recorder = (r: RunReport) => Promise<number | null>;
+export type Recorder = (r: RunReport) => Promise<{ rank: number | null; best: number | null } | null>;
 
 const TICKS_PER_SNAPSHOT = Math.round(TICK_HZ / SNAPSHOT_HZ);
 
@@ -184,13 +184,12 @@ export class Game {
     const kills = recordedKills(s);
     const report: RunReport = { name: this.name, won, cleared, lives: s.lives, kills, towers: boardTowersOf(s), time: Math.round(recordedTime(s)), simSeconds: s.time, wallSeconds: (now - this.startedAt) / 1000 };
     const reason = s.status === 'lost' ? 'lost' : 'retired';
-    const result = (rank: number | null): RunResult => ({ won, reason, cleared, lives: s.lives, kills, rank });
     const state = this.state;
     this.record(report)
       .catch(() => null)
-      .then((rank) => {
+      .then((r) => {
         // 그사이 다시 시작했으면 옛 판의 결과는 보내지 않는다
-        if (!quiet && this.state === state) this.send?.({ t: 'result', result: result(rank) });
+        if (!quiet && this.state === state) this.send?.({ t: 'result', result: { won, reason, cleared, lives: s.lives, kills, rank: r?.rank ?? null, best: r?.best ?? null } });
       });
   }
 

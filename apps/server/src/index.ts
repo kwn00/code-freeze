@@ -8,12 +8,13 @@
  *   GET  그 밖             apps/client/dist 의 화면 파일
  * WS /ws                   게임 (protocol.ts)
  */
+import { randomInt } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
-import { APP_VERSION, LEADERBOARD_SEASON, MAX_CLIENT_MSG_BYTES, PROTOCOL_VERSION, parseClientMsg, type LeaderboardResponse, type ServerMsg } from '@code-freeze/shared';
+import { APP_VERSION, LEADERBOARD_SEASON, MAX_CLIENT_MSG_BYTES, PROTOCOL_VERSION, anonName, parseClientMsg, type LeaderboardResponse, type ServerMsg } from '@code-freeze/shared';
 import { Game, GameManager } from './game';
 import { Leaderboard, MemoryStore, type LeaderboardStore } from './leaderboard';
 import { IpLimiter, SECURITY_HEADERS, TokenBucket, clientIp, issueSession, originAllowed, pathnameOf, queryOf, verifySession } from './security';
@@ -153,6 +154,9 @@ function handleRequest(req: IncomingMessage, res: ServerResponse): void {
     // 읽기 전용 공개 정보. 지금 시즌은 메모리의 순위표를 그대로 (DB 를 기다리지 않는다).
     // 지난 시즌(?season=N)은 있는 시즌일 때만 저장소에서 한 번 읽어 잠시 들고 있는다.
     const cors = { 'Access-Control-Allow-Origin': '*' };
+    const rawView = queryOf(req.url, 'view');
+    if (rawView !== null && rawView !== 'best' && rawView !== 'all') return json(res, 400, { error: 'bad_view' }, cors);
+    const view = rawView ?? 'best';
     const raw = queryOf(req.url, 'season');
     if (raw !== null && !/^\d{1,6}$/.test(raw)) return json(res, 400, { error: 'bad_season' }, cors);
     const season = raw === null ? leaderboard.season : Number(raw);
@@ -160,12 +164,12 @@ function handleRequest(req: IncomingMessage, res: ServerResponse): void {
       const known = await leaderboard.seasons();
       const seasons = known ?? [leaderboard.season];
       if (season === leaderboard.season) {
-        const body: LeaderboardResponse = { season, current: leaderboard.season, seasons, persistent: leaderboard.persistent, loading: !leaderboard.ready, entries: leaderboard.top() };
+        const body: LeaderboardResponse = { season, view, current: leaderboard.season, seasons, persistent: leaderboard.persistent, loading: !leaderboard.ready, entries: leaderboard.top(view) };
         return json(res, 200, body, cors);
       }
       if (!known) return json(res, 503, { error: 'unavailable' }, { ...cors, 'Retry-After': '30' });
       if (!known.includes(season)) return json(res, 404, { error: 'unknown_season', seasons: known }, cors);
-      const body: LeaderboardResponse = { season, current: leaderboard.season, seasons, persistent: leaderboard.persistent, loading: false, entries: await leaderboard.pastTop(season) };
+      const body: LeaderboardResponse = { season, view, current: leaderboard.season, seasons, persistent: leaderboard.persistent, loading: false, entries: await leaderboard.pastTop(season, view) };
       json(res, 200, body, cors);
     })().catch((err) => {
       console.error('[error] leaderboard api', err instanceof Error ? err.message : err);
@@ -261,7 +265,8 @@ function onConnection(ws: WebSocket, ip: string): void {
         return;
       }
       if (games.count >= MAX_GAMES) return fail('server_full', '서버가 가득 찼어요. 잠시 뒤에 다시 와 주세요', 4013);
-      const g = new Game(msg.name, send, async (r) => leaderboard.record(r));
+      // 닉네임을 비워 보냈으면(예전 화면 등) 서버가 익명 이름을 붙인다 ('anonymous' 하나로 뭉치지 않게)
+      const g = new Game(msg.name === 'anonymous' ? anonName(randomInt(10000)) : msg.name, send, async (r) => leaderboard.record(r));
       game = g;
       sockets.set(g, ws);
       games.add(g);

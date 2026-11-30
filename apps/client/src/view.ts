@@ -72,6 +72,7 @@ export class View {
         burnLeft: bits & 2 ? 1 : 0,
         flash: bits & 4 ? 1 : 0,
         stunLeft: bits & 16 ? 1 : 0,
+        stunImmune: 0,
         // 사라져 있는 것은 화면에서 반투명하게 (isPhased 를 쓰지 않고 서버가 알려 준 대로)
         age: bits & 8 ? -1 : 0,
       });

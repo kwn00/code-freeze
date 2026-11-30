@@ -99,11 +99,15 @@ export function createPostgresStore(url: string): LeaderboardStore {
 
   return {
     persistent: true,
-    async top(season, limit) {
+    async top(season, limit, view = 'all') {
       await ensureSchema();
-      const { rows } = await tx((c) =>
-        c.query<Row>(`SELECT id, season, app_version, name, cleared, lives, kills, won, ended_at, towers, play_seconds FROM runs WHERE season = $1 ORDER BY ${ORDER} LIMIT $2`, [season, limit]),
-      );
+      const cols = 'id, season, app_version, name, cleared, lives, kills, won, ended_at, towers, play_seconds';
+      // 'best': 닉네임마다 순위가 가장 높은 기록 하나 (DISTINCT ON 은 같은 name 안에서 ORDER 의 첫 줄을 남긴다)
+      const sql =
+        view === 'best'
+          ? `SELECT ${cols} FROM (SELECT DISTINCT ON (name) ${cols} FROM runs WHERE season = $1 ORDER BY name, ${ORDER}) b ORDER BY ${ORDER} LIMIT $2`
+          : `SELECT ${cols} FROM runs WHERE season = $1 ORDER BY ${ORDER} LIMIT $2`;
+      const { rows } = await tx((c) => c.query<Row>(sql, [season, limit]));
       return rows.map(
         (r): RunRecord => ({
           id: r.id,

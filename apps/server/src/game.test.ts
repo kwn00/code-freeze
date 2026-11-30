@@ -4,7 +4,8 @@ import { IDLE_LIMIT_MS, RESUME_WINDOW_MS, START_MONEY, TOWERS, type ServerMsg, t
 import { Game, GameManager, type RunReport } from './game';
 import { Leaderboard, MemoryStore, compareRuns, isValidEntry } from './leaderboard';
 
-function setup(record: (r: RunReport) => Promise<number | null> = async () => null) {
+type Ranked = { rank: number | null; best: number | null } | null;
+function setup(record: (r: RunReport) => Promise<Ranked> = async () => null) {
   const out: ServerMsg[] = [];
   const g = new Game('tester', (m) => out.push(m), record, 0);
   const snaps = (): Snapshot[] => out.filter((m): m is Snapshot => m.t === 'state');
@@ -78,7 +79,7 @@ test('판이 끝나면 결과를 한 번만 남기고 보낸다', async () => {
   const reports: RunReport[] = [];
   const { g, out } = setup(async (r) => {
     reports.push(r);
-    return 1;
+    return { rank: 1, best: 1 };
   });
   g.handle({ t: 'wave' });
   for (let i = 0; i < 30 * 600 && g.state.status !== 'build'; i++) g.tick(i * 33);
@@ -99,15 +100,15 @@ test('리더보드: 서버가 만든 기록만, 순위대로, 스프린트 0 은
   const lb = new Leaderboard(new MemoryStore(), 0);
   const base = { name: 'a', won: false, lives: 5, kills: 10, time: 100, simSeconds: 100, wallSeconds: 100, towers: [[0, 2], [1, 0]] as [number, number][] };
   assert.equal(lb.record({ ...base, cleared: 0 }), null);
-  assert.equal(lb.record({ ...base, cleared: 3 }), 1);
-  assert.equal(lb.record({ ...base, name: 'b', cleared: 5 }), 1);
-  assert.equal(lb.record({ ...base, name: 'c', cleared: 5, lives: 1 }), 2);
+  assert.equal(lb.record({ ...base, cleared: 3 })?.rank, 1);
+  assert.equal(lb.record({ ...base, name: 'b', cleared: 5 })?.rank, 1);
+  assert.equal(lb.record({ ...base, name: 'c', cleared: 5, lives: 1 })?.rank, 2);
   // 서버 시간보다 빠른 판(빨리 감기 ×5 초과)은 버린다
   assert.equal(lb.record({ ...base, cleared: 9, simSeconds: 1000, wallSeconds: 10 }), null);
   // 이기지 않았는데 이겼다고 적힌 판, 이상한 이름은 버린다
   assert.equal(lb.record({ ...base, cleared: 3, won: true }), null);
   assert.equal(lb.record({ ...base, cleared: 3, name: '<b>' }), null);
-  assert.deepEqual(lb.top().map((e) => e.name), ['b', 'c', 'a']);
+  assert.deepEqual(lb.top('all').map((e) => e.name), ['b', 'c', 'a']);
 });
 
 test('리더보드: 종료할 때 돌고 있던 저장을 기다리고 남은 기록까지 쓴 뒤 저장소를 닫는다', async () => {
@@ -151,7 +152,7 @@ test('0.2.0: 퇴근하면 막은 스프린트로 결과를 남긴다', async () 
   const reports: RunReport[] = [];
   const { g, out } = setup(async (r) => {
     reports.push(r);
-    return 3;
+    return { rank: 3, best: 2 };
   });
   g.state.wave = 33;
   g.handle({ t: 'retire' });
@@ -161,12 +162,12 @@ test('0.2.0: 퇴근하면 막은 스프린트로 결과를 남긴다', async () 
   assert.equal(reports[0]!.cleared, 33);
   assert.equal(reports[0]!.won, true, '30 스프린트를 넘겼으면 프리즈 성공');
   const res = out.find((m) => m.t === 'result');
-  assert.ok(res && res.t === 'result' && res.result.reason === 'retired' && res.result.rank === 3);
+  assert.ok(res && res.t === 'result' && res.result.reason === 'retired' && res.result.rank === 3 && res.result.best === 2);
 });
 
 test('0.2.0: 다시 시작하거나 판이 닫혀도 막은 스프린트는 기록된다 (결과 메시지는 보내지 않는다)', async () => {
   const reports: RunReport[] = [];
-  const rec = async (r: RunReport): Promise<number | null> => {
+  const rec = async (r: RunReport): Promise<Ranked> => {
     reports.push(r);
     return null;
   };
@@ -193,7 +194,7 @@ test('리더보드: 0.1.x 의 프리즈 성공 기록(10 스프린트)은 그대
   const lb = new Leaderboard(new MemoryStore(), 0);
   const base = { name: 'a', lives: 5, kills: 10, time: 100, simSeconds: 100, wallSeconds: 100, towers: [] as [number, number][] };
   assert.equal(lb.record({ ...base, cleared: 30, won: false }), null, '30 인데 성공이 아니면 버린다');
-  assert.equal(lb.record({ ...base, cleared: 31, won: true }), 1);
+  assert.equal(lb.record({ ...base, cleared: 31, won: true })?.rank, 1);
   assert.ok(lb.record({ ...base, cleared: 10, won: false }));
 });
 
@@ -268,4 +269,33 @@ test('1.2.1: 결과에 클리어 시간을 남긴다 (웨이브 중에 끝나면
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(reports[0]!.cleared, 4);
   assert.equal(reports[0]!.time, 321);
+});
+
+test('2.0.0: 사람별 최고 기록 — 같은 닉네임은 가장 좋은 판 하나만, 모든 판 보기에는 다 나온다', async () => {
+  const lb = new Leaderboard(new MemoryStore(), 2);
+  const base = { won: false, lives: 5, kills: 10, time: 100, simSeconds: 100, wallSeconds: 100, towers: [] as [number, number][] };
+  const r1 = lb.record({ ...base, name: '두아이', cleared: 12 });
+  assert.deepEqual(r1, { rank: 1, best: 1 });
+  const r2 = lb.record({ ...base, name: '두아이', cleared: 8 });
+  assert.equal(r2?.best, null, '최고 기록이 아니면 사람별 순위는 그대로');
+  assert.equal(r2?.rank, 2);
+  lb.record({ ...base, name: '불닭', cleared: 10 });
+  const r4 = lb.record({ ...base, name: '두아이', cleared: 15 });
+  assert.deepEqual(r4, { rank: 1, best: 1 }, '새 최고 기록');
+  assert.deepEqual(lb.top('best').map((e) => [e.rank, e.name, e.cleared]), [[1, '두아이', 15], [2, '불닭', 10]]);
+  assert.deepEqual(lb.top('all').map((e) => e.cleared), [15, 12, 10, 8]);
+  assert.deepEqual(lb.top(), lb.top('best'), '기본은 사람별');
+});
+
+test('2.0.0: 서버가 뜰 때 사람별 최고 기록을 저장소에서 읽는다 (모든 판 상위 50 밖의 사람도)', async () => {
+  const store = new MemoryStore();
+  const base = { lives: 3, kills: 5, won: false, endedAt: 1, version: '2.0.0', season: 2 };
+  for (let i = 0; i < 60; i++) await store.save({ ...base, id: `a${i}`, name: '많이함', cleared: 20 + (i % 5) });
+  await store.save({ ...base, id: 'z', name: '한번', cleared: 10 });
+  const lb = new Leaderboard(store, 2);
+  await lb.init();
+  assert.deepEqual(lb.top('best').map((e) => e.name), ['많이함', '한번']);
+  assert.equal(lb.top('all').length, 50);
+  assert.ok(!lb.top('all').some((e) => e.name === '한번'), '모든 판 상위 50 에는 없다');
+  assert.deepEqual((await lb.pastTop(2, 'best')).map((e) => e.name), ['많이함', '한번']);
 });

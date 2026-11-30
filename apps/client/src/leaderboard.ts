@@ -125,7 +125,10 @@ export class Leaderboard {
   private readonly tabs = document.getElementById('board-tabs') as HTMLElement;
   private mine: MyPlace | null = null;
   /** 시즌별로 받은 것 (짧게 보관) */
-  private cache = new Map<number, { at: number; data: LeaderboardResponse }>();
+  private cache = new Map<string, { at: number; data: LeaderboardResponse }>();
+  /** 보기: 사람별 최고 기록(기본) / 모든 판 */
+  private view: 'best' | 'all' = 'best';
+  private readonly viewBtns = document.getElementById('board-views') as HTMLElement;
   /** 보고 있는 시즌 (null = 지금 시즌) */
   private season: number | null = null;
   /** 마지막으로 안 시즌 목록 (탭) */
@@ -159,7 +162,7 @@ export class Leaderboard {
   /** 방금 끝난 판이 순위표에 올랐으면 알려 둔다. 열 때 그 줄을 강조한다 */
   setMine(place: MyPlace | null): void {
     this.mine = place;
-    if (place) this.cache.delete(this.current); // 새 기록이 올라갔으니 지금 시즌의 보관해 둔 목록은 낡았다
+    if (place) for (const v of ['best', 'all']) this.cache.delete(`${this.current}:${v}`); // 새 기록이 올라갔으니 지금 시즌의 보관해 둔 목록은 낡았다
   }
 
   open(): void {
@@ -168,7 +171,8 @@ export class Leaderboard {
       this.root.classList.remove('hidden');
       for (const b of this.behind) b.inert = true;
     }
-    this.season = null; // 열 때는 지금 시즌부터
+    this.season = null; // 열 때는 지금 시즌의 사람별 최고 기록부터
+    this.view = 'best';
     void this.load(false);
     this.closeBtn.focus({ preventScroll: true });
   }
@@ -187,7 +191,7 @@ export class Leaderboard {
   private async load(force: boolean): Promise<void> {
     this.abort?.abort();
     const seq = ++this.seq;
-    const key = this.season ?? this.current;
+    const key = `${this.season ?? this.current}:${this.view}`;
     const hit = this.cache.get(key);
     if (!force && hit && Date.now() - hit.at < CACHE_MS) return this.render(hit.data);
     this.abort = new AbortController();
@@ -195,7 +199,9 @@ export class Leaderboard {
     this.body.setAttribute('aria-busy', 'true');
     this.body.replaceChildren(node('p', 'board__msg', '불러오는 중… 서버가 잠들어 있었다면 1분쯤 걸릴 수 있어요.'));
     try {
-      const res = await fetch(this.season === null ? '/api/leaderboard' : `/api/leaderboard?season=${this.season}`, { signal: this.abort.signal });
+      const q = new URLSearchParams({ view: this.view });
+      if (this.season !== null) q.set('season', String(this.season));
+      const res = await fetch(`/api/leaderboard?${q}`, { signal: this.abort.signal });
       if (res.status === 429) throw new Error('잠시 뒤에 다시 열어 주세요 (요청이 너무 많아요).');
       if (!res.ok) throw new Error('순위표를 불러오지 못했어요.');
       const raw = (await res.json()) as Partial<LeaderboardResponse>;
@@ -203,6 +209,7 @@ export class Leaderboard {
       const current = isInt(raw.current, 0, 9999) ? raw.current : season;
       const data: LeaderboardResponse = {
         season,
+        view: raw.view === 'all' ? 'all' : 'best',
         current,
         seasons: (Array.isArray(raw.seasons) ? raw.seasons : []).filter((n): n is number => isInt(n, 0, current)).slice(-50),
         persistent: raw.persistent === true,
@@ -211,8 +218,9 @@ export class Leaderboard {
       };
       if (seq !== this.seq) return; // 그 사이 닫았다
       // 서버가 저장된 기록을 아직 불러오는 중이면 곧 바뀌므로 보관하지 않는다
-      if (data.loading) this.cache.delete(data.season);
-      else this.cache.set(data.season, { at: Date.now(), data });
+      const k = `${data.season}:${data.view}`;
+      if (data.loading) this.cache.delete(k);
+      else this.cache.set(k, { at: Date.now(), data });
       this.render(data);
     } catch (err) {
       if (seq !== this.seq) return;
@@ -250,6 +258,22 @@ export class Leaderboard {
     this.tabs.classList.toggle('hidden', list.length < 2);
   }
 
+  /** 사람별 / 모든 판 */
+  private renderViews(data: LeaderboardResponse): void {
+    const btns = (['best', 'all'] as const).map((v) => {
+      const b = node('button', `chip${v === data.view ? ' chip--on' : ''}`, v === 'best' ? '사람별 최고' : '모든 판');
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(v === data.view));
+      b.addEventListener('click', () => {
+        if (this.view === v) return;
+        this.view = v;
+        void this.load(false);
+      });
+      return b;
+    });
+    this.viewBtns.replaceChildren(...btns);
+  }
+
   private select(season: number): void {
     this.season = season === this.current ? null : season;
     void this.load(false).then(() => (this.tabs.querySelector('.tab--on') as HTMLElement | null)?.focus({ preventScroll: true }));
@@ -258,6 +282,7 @@ export class Leaderboard {
   private render(data: LeaderboardResponse): void {
     this.body.removeAttribute('aria-busy');
     this.renderTabs(data);
+    this.renderViews(data);
     const note = data.season !== data.current
       ? `지난 시즌(시즌 ${data.season})의 기록이에요. 지금은 시즌 ${data.current} 이에요.`
       : !data.persistent
@@ -288,6 +313,8 @@ export class Leaderboard {
       name.append(e.name);
       const meta = node('span', 'row__meta');
       for (const t of [e.won ? (e.cleared > WIN_WAVE ? `🎉 프리즈 · 야근 ${e.cleared - WIN_WAVE}일` : '🎉 프리즈 성공') : `Sprint ${e.cleared}`, `🖥️ ${e.lives}`, `⏱ ${e.time === undefined ? '—' : clock(e.time)}`, `🐞 ${e.kills}`, shortDate(e.endedAt)]) if (t) meta.append(node('span', '', t));
+      // 기록을 세운 버전 (메이저.마이너): 같은 시즌 안에서도 밸런스가 바뀌었을 수 있다
+      if (e.version) meta.append(node('span', 'row__ver', `v${e.version.split('.').slice(0, 2).join('.')}`));
       li.append(rank, name);
       if (e.towers && e.towers.length > 0) {
         hasTowers = true;

@@ -21,6 +21,7 @@ import {
   newGame,
   isCleanName,
   sanitizeName,
+  anonName,
   sellValue,
   towerAt,
   unseenReleases,
@@ -279,8 +280,12 @@ nameInput.addEventListener('keydown', (ev) => {
 function startGame(): void {
   audio.unlock();
   myName = sanitizeName(nameInput.value);
-  if (myName !== 'anonymous') store('cf-name', myName);
-  nameInput.value = myName === 'anonymous' ? '' : myName;
+  if (myName === 'anonymous') {
+    // 비워 두면 이 브라우저만의 익명 이름 (한 번 정하면 계속 같은 이름: 사람별 순위표에서 내 기록이 하나로 모이게)
+    myName = store('cf-anon') ?? store('cf-anon', anonName(crypto.getRandomValues(new Uint16Array(1))[0]! % 10000)) ?? anonName(0);
+  }
+  store('cf-name', myName);
+  nameInput.value = myName;
   $('status-text').textContent = '서버에 연결하는 중… (잠든 서버는 깨는 데 1분쯤 걸려요)';
   ($('btn-start') as HTMLButtonElement).disabled = true;
   net.start(myName);
@@ -419,8 +424,17 @@ function showResult(r: RunResult): void {
       ? `프리즈를 지키고 야근 ${overtime}일을 더 버텼어요. 버그 ${r.kills}마리를 잡았어요.`
       : `스프린트 ${r.cleared}개를 막고 버그 ${r.kills}마리를 잡았지만 prod 가 내려갔어요.`;
   }
-  board.setMine(typeof r.rank === 'number' ? { rank: r.rank, name: myName, cleared: r.cleared, lives: r.lives, kills: r.kills } : null);
-  $('result-rank').textContent = typeof r.rank === 'number' ? `🏆 순위표 ${r.rank}등에 올랐어요!` : r.cleared < 1 ? '스프린트를 하나 이상 막으면 순위표에 올라요.' : '';
+  const best = typeof r.best === 'number' ? r.best : null;
+  const rank = typeof r.rank === 'number' ? r.rank : null;
+  board.setMine(best !== null || rank !== null ? { rank: best ?? rank ?? 1, name: myName, cleared: r.cleared, lives: r.lives, kills: r.kills } : null);
+  $('result-rank').textContent =
+    best !== null
+      ? `🏆 내 최고 기록! 순위표 ${best}등이에요.`
+      : rank !== null
+        ? `모든 판 순위 ${rank}등 · 내 최고 기록은 그대로예요.`
+        : r.cleared < 1
+          ? '스프린트를 하나 이상 막으면 순위표에 올라요.'
+          : '';
   $('screen-result').classList.remove('hidden');
 }
 
