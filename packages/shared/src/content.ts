@@ -99,8 +99,9 @@ export const TOWERS: Record<TowerId, TowerDef> = {
     levels: [
       { cost: 60, damage: 2, range: 1.9, cooldown: 0.5, slow: 0.5 },
       { cost: 55, damage: 3, range: 2.2, cooldown: 0.5, slow: 0.42 },
-      { cost: 90, damage: 5, range: 2.5, cooldown: 0.5, slow: 0.35 },
-      { cost: 200, damage: 9, range: 2.8, cooldown: 0.5, slow: 0.3 },
+      // 3·4단계는 둔화가 거의 늘지 않는다 (사거리·피해만). 0.35 · 0.3 으로 하면 러버덕으로 길을 덮는 판이 너무 쉬웠다 (잘하는 봇 39)
+      { cost: 90, damage: 5, range: 2.5, cooldown: 0.5, slow: 0.42 },
+      { cost: 200, damage: 9, range: 2.8, cooldown: 0.5, slow: 0.4 },
     ],
   },
   test: {
