@@ -30,6 +30,7 @@ import {
   type BoardTower,
   type ClientMsg,
   type GameEvent,
+  type MapId,
   type RunResult,
   type ServerMsg,
   type Speed,
@@ -39,6 +40,8 @@ import {
 /** 판이 끝날 때 리더보드에 남길 것 */
 export interface RunReport {
   name: string;
+  /** 판의 맵 (서버가 돌린 판의 맵. 클라이언트가 따로 보내지 않는다) */
+  map: MapId;
   won: boolean;
   cleared: number;
   lives: number;
@@ -58,7 +61,7 @@ export type Recorder = (r: RunReport) => Promise<{ rank: number | null; best: nu
 const TICKS_PER_SNAPSHOT = Math.round(TICK_HZ / SNAPSHOT_HZ);
 
 export class Game {
-  state: State = newGame();
+  state: State;
   speed: Speed = 1;
   paused = false;
   /** 연결이 끊겨 멈춘 것 (사용자가 멈춘 것과 따로 센다) */
@@ -79,7 +82,9 @@ export class Game {
     send: Send,
     private readonly record: Recorder,
     now = Date.now(),
+    map?: MapId,
   ) {
+    this.state = newGame(map);
     this.send = send;
     this.startedAt = now;
     this.lastActive = now;
@@ -118,7 +123,8 @@ export class Game {
       case 'restart':
         // 하던 판이 있으면 그만둔 것으로 기록을 남기고 새 판 (스프린트를 하나도 막지 못했으면 남지 않는다)
         this.finish(now, true);
-        this.state = newGame();
+        // 맵을 고르지 않았으면 하던 판과 같은 맵 (맵 이름은 parseClientMsg 가 확인했다)
+        this.state = newGame(msg.map ?? s.map);
         this.speed = 1;
         this.paused = false;
         this.reported = false;
@@ -160,12 +166,16 @@ export class Game {
 
   /** 마지막으로 보낸 타워 목록 (같으면 다시 보내지 않는다). null 이면 다음에 반드시 보낸다 */
   private sentTowers: string | null = null;
+  /** 마지막으로 보낸 맵 (같으면 다시 보내지 않는다). null 이면 다음에 반드시 보낸다 */
+  private sentMap: MapId | null = null;
 
   private flush(): void {
     const snap = snapshotOf(this.state, this.speed, this.paused || this.away, this.pending);
     const towers = JSON.stringify(snap.towers);
     if (towers === this.sentTowers) delete snap.towers;
     else this.sentTowers = towers;
+    if (snap.map === this.sentMap) delete snap.map;
+    else this.sentMap = snap.map ?? null;
     this.send?.(snap);
     this.pending = [];
     this.dirty = false;
@@ -182,14 +192,14 @@ export class Game {
     const cleared = clearedOf(s);
     const won = cleared >= WIN_WAVE;
     const kills = recordedKills(s);
-    const report: RunReport = { name: this.name, won, cleared, lives: s.lives, kills, towers: boardTowersOf(s), time: Math.round(recordedTime(s)), simSeconds: s.time, wallSeconds: (now - this.startedAt) / 1000 };
+    const report: RunReport = { name: this.name, map: s.map, won, cleared, lives: s.lives, kills, towers: boardTowersOf(s), time: Math.round(recordedTime(s)), simSeconds: s.time, wallSeconds: (now - this.startedAt) / 1000 };
     const reason = s.status === 'lost' ? 'lost' : 'retired';
     const state = this.state;
     this.record(report)
       .catch(() => null)
       .then((r) => {
         // 그사이 다시 시작했으면 옛 판의 결과는 보내지 않는다
-        if (!quiet && this.state === state) this.send?.({ t: 'result', result: { won, reason, cleared, lives: s.lives, kills, rank: r?.rank ?? null, best: r?.best ?? null } });
+        if (!quiet && this.state === state) this.send?.({ t: 'result', result: { map: s.map, won, reason, cleared, lives: s.lives, kills, rank: r?.rank ?? null, best: r?.best ?? null } });
       });
   }
 
@@ -207,7 +217,8 @@ export class Game {
     this.away = false;
     this.lastActive = now;
     this.dirty = true;
-    this.sentTowers = null; // 새 연결의 화면은 타워를 모른다
+    this.sentTowers = null; // 새 연결의 화면은 타워도 맵도 모른다
+    this.sentMap = null;
     this.flush();
   }
 

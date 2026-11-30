@@ -98,7 +98,7 @@ test('판이 끝나면 결과를 한 번만 남기고 보낸다', async () => {
 
 test('리더보드: 서버가 만든 기록만, 순위대로, 스프린트 0 은 제외', () => {
   const lb = new Leaderboard(new MemoryStore(), 0);
-  const base = { name: 'a', won: false, lives: 5, kills: 10, time: 100, simSeconds: 100, wallSeconds: 100, towers: [[0, 2], [1, 0]] as [number, number][] };
+  const base = { map: 'main' as const, name: 'a', won: false, lives: 5, kills: 10, time: 100, simSeconds: 100, wallSeconds: 100, towers: [[0, 2], [1, 0]] as [number, number][] };
   assert.equal(lb.record({ ...base, cleared: 0 }), null);
   assert.equal(lb.record({ ...base, cleared: 3 })?.rank, 1);
   assert.equal(lb.record({ ...base, name: 'b', cleared: 5 })?.rank, 1);
@@ -127,7 +127,7 @@ test('리더보드: 종료할 때 돌고 있던 저장을 기다리고 남은 �
     },
   };
   const lb = new Leaderboard(store as never, 0);
-  const base = { won: false, lives: 5, kills: 10, time: 100, simSeconds: 100, wallSeconds: 100, cleared: 2, towers: [] as [number, number][] };
+  const base = { map: 'main' as const, won: false, lives: 5, kills: 10, time: 100, simSeconds: 100, wallSeconds: 100, cleared: 2, towers: [] as [number, number][] };
   for (const name of ['a', 'b', 'c']) lb.record({ ...base, name });
   await lb.close();
   assert.deepEqual(saved, ['a', 'b', 'c']);
@@ -192,7 +192,7 @@ test('0.2.0: 다시 시작하거나 판이 닫혀도 막은 스프린트는 기�
 
 test('리더보드: 0.1.x 의 프리즈 성공 기록(10 스프린트)은 그대로 읽고, 30 스프린트부터는 반드시 성공', () => {
   const lb = new Leaderboard(new MemoryStore(), 0);
-  const base = { name: 'a', lives: 5, kills: 10, time: 100, simSeconds: 100, wallSeconds: 100, towers: [] as [number, number][] };
+  const base = { map: 'main' as const, name: 'a', lives: 5, kills: 10, time: 100, simSeconds: 100, wallSeconds: 100, towers: [] as [number, number][] };
   assert.equal(lb.record({ ...base, cleared: 30, won: false }), null, '30 인데 성공이 아니면 버린다');
   assert.equal(lb.record({ ...base, cleared: 31, won: true })?.rank, 1);
   assert.ok(lb.record({ ...base, cleared: 10, won: false }));
@@ -221,7 +221,7 @@ test('서버가 꺼질 때 진행 중인 판도 기록한다', async () => {
 
 test('시즌: 지난 시즌 순위표는 저장소에서 읽고, 시즌 목록에는 지금 시즌이 늘 들어 있다', async () => {
   const store = new MemoryStore();
-  const base = { lives: 3, kills: 5, won: false, endedAt: 1, version: '0.1.1' };
+  const base = { map: 'main' as const, lives: 3, kills: 5, won: false, endedAt: 1, version: '0.1.1' };
   await store.save({ ...base, id: 'a', season: 0, name: '옛1', cleared: 5 });
   await store.save({ ...base, id: 'b', season: 0, name: '옛2', cleared: 9 });
   await store.save({ ...base, id: 'c', season: 0, name: '<x>', cleared: 9 });
@@ -232,7 +232,7 @@ test('시즌: 지난 시즌 순위표는 저장소에서 읽고, 시즌 목록�
   const past = await lb.pastTop(0);
   assert.deepEqual(past.map((e) => [e.rank, e.name]), [[1, '옛2'], [2, '옛1']], '모양이 틀린 기록은 빼고 순위대로');
   // 지난 시즌을 읽는 동안 지금 시즌 기록은 섞이지 않는다
-  lb.record({ name: '새', won: false, cleared: 2, lives: 5, kills: 1, time: 10, simSeconds: 10, wallSeconds: 10, towers: [] });
+  lb.record({ map: 'main', name: '새', won: false, cleared: 2, lives: 5, kills: 1, time: 10, simSeconds: 10, wallSeconds: 10, towers: [] });
   assert.deepEqual(lb.top().map((e) => e.name), ['새']);
   assert.equal((await lb.pastTop(0)).length, 2);
 });
@@ -273,7 +273,7 @@ test('1.2.1: 결과에 클리어 시간을 남긴다 (웨이브 중에 끝나면
 
 test('2.0.0: 사람별 최고 기록 — 같은 닉네임은 가장 좋은 판 하나만, 모든 판 보기에는 다 나온다', async () => {
   const lb = new Leaderboard(new MemoryStore(), 2);
-  const base = { won: false, lives: 5, kills: 10, time: 100, simSeconds: 100, wallSeconds: 100, towers: [] as [number, number][] };
+  const base = { map: 'main' as const, won: false, lives: 5, kills: 10, time: 100, simSeconds: 100, wallSeconds: 100, towers: [] as [number, number][] };
   const r1 = lb.record({ ...base, name: '두아이', cleared: 12 });
   assert.deepEqual(r1, { rank: 1, best: 1 });
   const r2 = lb.record({ ...base, name: '두아이', cleared: 8 });
@@ -289,7 +289,7 @@ test('2.0.0: 사람별 최고 기록 — 같은 닉네임은 가장 좋은 판 �
 
 test('2.0.0: 서버가 뜰 때 사람별 최고 기록을 저장소에서 읽는다 (모든 판 상위 50 밖의 사람도)', async () => {
   const store = new MemoryStore();
-  const base = { lives: 3, kills: 5, won: false, endedAt: 1, version: '2.0.0', season: 2 };
+  const base = { map: 'main' as const, lives: 3, kills: 5, won: false, endedAt: 1, version: '2.0.0', season: 2 };
   for (let i = 0; i < 60; i++) await store.save({ ...base, id: `a${i}`, name: '많이함', cleared: 20 + (i % 5) });
   await store.save({ ...base, id: 'z', name: '한번', cleared: 10 });
   const lb = new Leaderboard(store, 2);
@@ -298,4 +298,62 @@ test('2.0.0: 서버가 뜰 때 사람별 최고 기록을 저장소에서 읽는
   assert.equal(lb.top('all').length, 50);
   assert.ok(!lb.top('all').some((e) => e.name === '한번'), '모든 판 상위 50 에는 없다');
   assert.deepEqual((await lb.pastTop(2, 'best')).map((e) => e.name), ['많이함', '한번']);
+});
+
+test('2.1.0 맵: 판은 고른 맵으로 시작하고, 첫 상태에만 맵을 보내며, 다시 시작하면 고른 맵(없으면 같은 맵)으로', async () => {
+  const out: ServerMsg[] = [];
+  const reports: RunReport[] = [];
+  const g = new Game('맵', (m) => out.push(m), async (r) => (reports.push(r), { rank: 1, best: 1 }), 0, 'hotfix');
+  assert.equal(g.state.map, 'hotfix');
+  g.tick(0);
+  const snaps = (): Snapshot[] => out.filter((m): m is Snapshot => m.t === 'state');
+  assert.equal(snaps()[0]!.map, 'hotfix');
+  g.handle({ t: 'build', kind: 'log', col: 0, row: 0 });
+  g.tick(0);
+  assert.equal(snaps().at(-1)!.map, undefined, '같은 맵이면 다시 보내지 않는다');
+  // 새 연결은 맵을 모른다: 다시 붙으면 맵을 보낸다
+  g.detach(0);
+  g.attach((m) => out.push(m), 0);
+  assert.equal(snaps().at(-1)!.map, 'hotfix');
+  // 맵 없이 다시 시작하면 같은 맵, 고르면 그 맵
+  g.handle({ t: 'restart' });
+  assert.equal(g.state.map, 'hotfix');
+  g.handle({ t: 'restart', map: 'circular' });
+  assert.equal(g.state.map, 'circular');
+  g.tick(0);
+  assert.equal(snaps().at(-1)!.map, 'circular');
+  // 판이 끝나면 그 판의 맵으로 기록하고 결과에도 맵을 담는다
+  g.state.wave = 3;
+  g.handle({ t: 'retire' });
+  g.tick(0);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(reports.at(-1)!.map, 'circular');
+  const result = out.find((m) => m.t === 'result');
+  assert.ok(result && result.t === 'result' && result.result.map === 'circular');
+  assert.equal(new Game('기본', () => {}, async () => null, 0).state.map, 'main', '맵을 고르지 않으면 main');
+});
+
+test('2.1.0 맵: 순위표는 맵마다 따로다 (순위·사람별 최고·지난 시즌)', async () => {
+  const store = new MemoryStore();
+  const lb = new Leaderboard(store, 2);
+  await lb.init();
+  const base = { won: false, lives: 5, kills: 10, time: 100, simSeconds: 100, wallSeconds: 100, towers: [] as [number, number][] };
+  assert.equal(lb.record({ ...base, map: 'main', name: '메인', cleared: 10 })?.rank, 1);
+  assert.equal(lb.record({ ...base, map: 'hotfix', name: '핫픽스', cleared: 5 })?.rank, 1, '다른 맵의 더 좋은 기록과 견주지 않는다');
+  assert.deepEqual(lb.record({ ...base, map: 'hotfix', name: '메인', cleared: 7 }), { rank: 1, best: 1 }, '다른 맵의 내 최고 기록과 따로');
+  assert.deepEqual(lb.top('all', 'main').map((e) => e.name), ['메인']);
+  assert.deepEqual(lb.top('all', 'hotfix').map((e) => e.name), ['메인', '핫픽스']);
+  assert.deepEqual(lb.top('best', 'circular'), []);
+  assert.deepEqual(lb.top(), lb.top('best', 'main'), '기본은 main 맵');
+  assert.equal(lb.record({ ...base, map: 'nope' as never, name: 'x', cleared: 3 }), null, '모르는 맵은 남기지 않는다');
+  await lb.flush();
+  // 지난 시즌(저장소)도 맵마다
+  const next = new Leaderboard(store, 3);
+  assert.deepEqual((await next.pastTop(2, 'all', 'hotfix')).map((e) => e.name), ['메인', '핫픽스']);
+  assert.deepEqual((await next.pastTop(2, 'all', 'main')).map((e) => e.name), ['메인']);
+  // 다시 떠도 맵별로 읽는다
+  const again = new Leaderboard(store, 2);
+  await again.init();
+  assert.deepEqual(again.top('all', 'hotfix').map((e) => e.name), ['메인', '핫픽스']);
+  assert.deepEqual(again.top('all', 'main').map((e) => e.name), ['메인']);
 });

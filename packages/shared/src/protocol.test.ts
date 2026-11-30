@@ -56,3 +56,30 @@ test('익명 이름은 닉네임 규칙을 통과하고 12자 안이다', async 
   }
   assert.equal(anonName(7), '익명 개발자 0007');
 });
+
+test('2.1.0 맵: 새 판(hello)·다시 시작(restart)에 맵 이름만 받는다 (모르는 맵은 버린다)', async () => {
+  const { MAP_IDS } = await import('./content');
+  for (const map of MAP_IDS) {
+    assert.deepEqual(parseClientMsg(JSON.stringify({ t: 'hello', v: 4, token: TOKEN, name: 'a', map })), { t: 'hello', v: 4, token: TOKEN, name: 'a', map });
+    assert.deepEqual(parseClientMsg(JSON.stringify({ t: 'restart', map })), { t: 'restart', map });
+  }
+  assert.deepEqual(parseClientMsg('{"t":"restart"}'), { t: 'restart' });
+  for (const map of ['nope', '', 'MAIN', '__proto__', 'constructor', 1, null, ['main'], { id: 'main' }]) {
+    assert.equal(parseClientMsg(JSON.stringify({ t: 'hello', v: 4, token: TOKEN, name: 'a', map })), null, JSON.stringify(map));
+    assert.equal(parseClientMsg(JSON.stringify({ t: 'restart', map })), null, JSON.stringify(map));
+  }
+});
+
+test('2.1.0 맵: 가장 긴 hello (토큰·12자 이름에 이어 하기 키 또는 가장 긴 맵 이름)도 메시지 크기 한도 안이다', async () => {
+  const { MAP_IDS } = await import('./content');
+  const { MAX_CLIENT_MSG_BYTES } = await import('./constants');
+  // 서버 토큰: uuid.만료시각.서명(base64url 43자). 이름은 4바이트 글자 12자
+  const token = `${'0'.repeat(8)}-${'0'.repeat(4)}-${'0'.repeat(4)}-${'0'.repeat(4)}-${'0'.repeat(12)}.${'9'.repeat(13)}.${'A'.repeat(43)}`;
+  const longest = [...MAP_IDS].sort((a, b) => b.length - a.length)[0]!;
+  const name = '𠀀'.repeat(12);
+  // 화면은 이어 하기(resume)일 때 맵을 보내지 않는다 (이어 하는 판의 맵 그대로라 쓰지 않는다)
+  for (const msg of [{ t: 'hello', v: 4, token, name, resume: 'A'.repeat(32) }, { t: 'hello', v: 4, token, name, map: longest }]) {
+    const raw = JSON.stringify(msg);
+    assert.ok(Buffer.byteLength(raw) <= MAX_CLIENT_MSG_BYTES - 24, `${Buffer.byteLength(raw)} 바이트`);
+  }
+});

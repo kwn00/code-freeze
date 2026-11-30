@@ -3,7 +3,7 @@
  * 논리 좌표: 칸 하나 = TILE(16) 픽셀. 화면 좌표 = 논리 × scale + 여백.
  */
 import { COLS, ENEMIES, ROWS, TILE, TOWERS, type TowerId } from '@code-freeze/shared';
-import { PATH_TILES, PROD_TILE, enemyPos, type GameEvent, type State } from '@code-freeze/shared';
+import { DEFAULT_MAP, enemyPos, mapGeo, type GameEvent, type MapId, type State } from '@code-freeze/shared';
 import type { Sprites } from './sprites';
 
 const C = {
@@ -59,6 +59,8 @@ export class Renderer {
   oy = 0;
   private fx: Fx[] = [];
   private floor: HTMLCanvasElement | null = null;
+  /** floor 를 구운 맵 (맵이 바뀌면 다시 굽는다) */
+  private floorMap: MapId | null = null;
   shake = 0;
 
   constructor(
@@ -99,8 +101,9 @@ export class Renderer {
     return (axis === 'x' ? this.ox : this.oy) + Math.round(v * TILE * this.scale);
   }
 
-  private bakeFloor(): HTMLCanvasElement {
+  private bakeFloor(map: MapId): HTMLCanvasElement {
     const s = this.scale;
+    const { tiles } = mapGeo(map);
     const c = document.createElement('canvas');
     c.width = COLS * TILE * s;
     c.height = ROWS * TILE * s;
@@ -116,7 +119,7 @@ export class Renderer {
         const x = col * TILE * s;
         const y = r * TILE * s;
         const h = hash(col, r);
-        if (PATH_TILES.has(`${col},${r}`)) {
+        if (tiles.has(`${col},${r}`)) {
           g.fillStyle = C.path;
           g.fillRect(x, y, TILE * s, TILE * s);
           continue;
@@ -134,16 +137,19 @@ export class Renderer {
       }
     }
     // 길 가장자리 (픽셀 1줄) 와 가운데 점선: git log --graph 의 선처럼
-    for (const key of PATH_TILES) {
+    for (const key of tiles) {
       const [col, r] = key.split(',').map(Number) as [number, number];
-      if (r < 0) continue;
+      if (r < 0 || col < 0 || col >= COLS || r >= ROWS) continue;
       const x = col * TILE * s;
       const y = r * TILE * s;
       g.fillStyle = C.pathEdge;
-      if (!PATH_TILES.has(`${col},${r - 1}`) && r > 0) g.fillRect(x, y, TILE * s, s);
-      if (!PATH_TILES.has(`${col},${r + 1}`)) g.fillRect(x, y + (TILE - 1) * s, TILE * s, s);
-      if (!PATH_TILES.has(`${col - 1},${r}`)) g.fillRect(x, y, s, TILE * s);
-      if (!PATH_TILES.has(`${col + 1},${r}`)) g.fillRect(x + (TILE - 1) * s, y, s, TILE * s);
+      // 옆 칸도 길이면 열어 둔다. 맵 바깥의 첫 점(버그가 들어오는 입구)도 길에 들어 있어서 열린다.
+      // 길이 맵 가장자리를 따라가면 가장자리에도 선을 긋는다 (prod 칸도 닫는다: 2.0.0 의 main 과 같은 모양)
+      const open = (c: number, rr: number): boolean => tiles.has(`${c},${rr}`);
+      if (!open(col, r - 1)) g.fillRect(x, y, TILE * s, s);
+      if (!open(col, r + 1)) g.fillRect(x, y + (TILE - 1) * s, TILE * s, s);
+      if (!open(col - 1, r)) g.fillRect(x, y, s, TILE * s);
+      if (!open(col + 1, r)) g.fillRect(x + (TILE - 1) * s, y, s, TILE * s);
       g.fillStyle = C.pathMark;
       g.fillRect(x + 7 * s, y + 7 * s, 2 * s, 2 * s);
     }
@@ -175,7 +181,8 @@ export class Renderer {
         this.fx.push({ kind: 'text', x: e.x, y: e.y - 0.3, text: `+${e.bounty}`, color: '#f9e2af', born: now, life: 650 });
       } else if (e.t === 'leak') {
         this.shake = 6;
-        const [px, py] = PROD_TILE;
+        // 마지막으로 그린 맵의 prod 위에 (효과는 그 판의 상태와 함께 온다)
+        const [px, py] = mapGeo(this.floorMap ?? DEFAULT_MAP).prod;
         this.fx.push({ kind: 'text', x: px + 0.5, y: py, text: `-${e.amount}`, color: '#f38ba8', born: now, life: 800 });
       }
     }
@@ -192,11 +199,14 @@ export class Renderer {
       ctx.setTransform(1, 0, 0, 1, (Math.random() - 0.5) * this.shake * sc * 0.5, (Math.random() - 0.5) * this.shake * sc * 0.5);
       this.shake = Math.max(0, this.shake - 0.5);
     }
-    if (!this.floor) this.floor = this.bakeFloor();
+    if (!this.floor || this.floorMap !== s.map) {
+      this.floor = this.bakeFloor(s.map);
+      this.floorMap = s.map;
+    }
     ctx.drawImage(this.floor, this.ox, this.oy);
 
     // prod 서버
-    const [pc, pr] = PROD_TILE;
+    const [pc, pr] = mapGeo(s.map).prod;
     this.blit(this.spr.prod, pc + 0.5, pr + 0.5);
 
     // 고른 타워의 사거리
@@ -243,8 +253,9 @@ export class Renderer {
     // 버그 (멀리 간 것을 위에)
     const enemies = [...s.enemies].sort((a, b) => a.dist - b.dist);
     for (const e of enemies) {
-      const [x, y] = enemyPos(e);
-      if (y < -0.2) continue;
+      const [x, y] = enemyPos(s, e);
+      // 맵 바깥(들어오는 곳)에 있는 동안은 그리지 않는다. 위에서도 옆에서도 들어온다
+      if (y < -0.2 || x < -0.2 || x > COLS + 0.2 || y > ROWS + 0.2) continue;
       const def = ENEMIES[e.kind];
       const wobble = Math.round(Math.sin(now / 120 + e.id) * 1) / TILE;
       const img = e.flash > 0 ? this.spr.enemyFlash[e.kind] : e.stunLeft > 0 ? this.spr.enemyFrozen[e.kind] : this.spr.enemy[e.kind];

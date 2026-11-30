@@ -7,20 +7,22 @@
  */
 import { SPEEDS, type Speed } from './constants';
 import { sanitizeName } from './names';
-import { COLS, ENEMY_IDS, ROWS, TOWERS, TOWER_IDS, type EnemyId, type TowerId } from './content';
+import { COLS, ENEMY_IDS, ROWS, TOWERS, TOWER_IDS, isMapId, type EnemyId, type MapId, type TowerId } from './content';
 import { isPhased, type GameEvent, type State, type Status } from './sim';
 
 // ── 클라이언트 → 서버 ──
 
 export type ClientMsg =
-  | { t: 'hello'; v: number; token: string; name: string; resume?: string }
+  /** map: 새 판의 맵 (2.1.0. 없으면 DEFAULT_MAP). 이어 하기(resume)에서는 쓰지 않는다: 이어 하는 판의 맵 그대로 */
+  | { t: 'hello'; v: number; token: string; name: string; resume?: string; map?: MapId }
   | { t: 'build'; kind: TowerId; col: number; row: number }
   | { t: 'upgrade'; id: number }
   | { t: 'sell'; id: number }
   | { t: 'wave' }
   | { t: 'speed'; s: Speed }
   | { t: 'pause'; on: boolean }
-  | { t: 'restart' }
+  /** map: 새 판의 맵 (없으면 하던 판과 같은 맵) */
+  | { t: 'restart'; map?: MapId }
   | { t: 'retire' }
   | { t: 'ping' };
 
@@ -43,7 +45,8 @@ export function parseClientMsg(raw: string): ClientMsg | null {
     case 'hello':
       if (!isInt(m.v, 0, 1e6) || typeof m.token !== 'string' || !TOKEN_RE.test(m.token)) return null;
       if (m.resume !== undefined && (typeof m.resume !== 'string' || !RESUME_KEY_RE.test(m.resume))) return null;
-      return { t: 'hello', v: m.v, token: m.token, name: sanitizeName(m.name), ...(m.resume ? { resume: m.resume } : {}) };
+      if (m.map !== undefined && !isMapId(m.map)) return null;
+      return { t: 'hello', v: m.v, token: m.token, name: sanitizeName(m.name), ...(m.resume ? { resume: m.resume } : {}), ...(m.map !== undefined ? { map: m.map } : {}) };
     case 'build':
       return typeof m.kind === 'string' && (TOWER_IDS as readonly string[]).includes(m.kind) && isInt(m.col, 0, COLS - 1) && isInt(m.row, 0, ROWS - 1)
         ? { t: 'build', kind: m.kind as TowerId, col: m.col, row: m.row }
@@ -55,8 +58,10 @@ export function parseClientMsg(raw: string): ClientMsg | null {
       return (SPEEDS as readonly unknown[]).includes(m.s) ? { t: 'speed', s: m.s as Speed } : null;
     case 'pause':
       return typeof m.on === 'boolean' ? { t: 'pause', on: m.on } : null;
-    case 'wave':
     case 'restart':
+      if (m.map === undefined) return { t: 'restart' };
+      return isMapId(m.map) ? { t: 'restart', map: m.map } : null;
+    case 'wave':
     case 'retire':
     case 'ping':
       return { t: m.t };
@@ -79,6 +84,8 @@ export type ShotRow = [number, number, number];
 
 export interface Snapshot {
   t: 'state';
+  /** 판의 맵. 지난 상태와 같으면 빠진다 (새 연결의 첫 상태와 맵이 바뀐 뒤의 첫 상태에는 들어 있다. 같은 맵으로 다시 시작하면 빠진다. 2.1.0) */
+  map?: MapId;
   money: number;
   lives: number;
   wave: number;
@@ -95,6 +102,8 @@ export interface Snapshot {
 }
 
 export interface RunResult {
+  /** 이 판의 맵 (순위는 이 맵의 순위표 기준. 2.1.0) */
+  map: MapId;
   /** 프리즈 성공 (WIN_WAVE 스프린트를 막았다) */
   won: boolean;
   /** 어떻게 끝났나: prod 가 내려갔다 / 스스로 퇴근했다 */
@@ -136,6 +145,8 @@ export interface LeaderboardEntry extends BoardEntry {
 export interface LeaderboardResponse {
   /** 보고 있는 시즌 */
   season: number;
+  /** 보고 있는 맵 (순위표는 시즌·맵마다 따로다. 2.1.0) */
+  map: MapId;
   /** 보기: 'best' = 사람(닉네임)마다 가장 좋은 기록 하나, 'all' = 모든 판 (2.0.0) */
   view: 'best' | 'all';
   /** 지금 시즌 (새 기록이 쌓이는 곳). 지난 시즌은 읽기만 한다 */
@@ -201,6 +212,7 @@ export function towerRowsOf(s: State): TowerRow[] {
 export function snapshotOf(s: State, speed: Speed, paused: boolean, events: GameEvent[]): Snapshot {
   return {
     t: 'state',
+    map: s.map,
     money: s.money,
     lives: s.lives,
     wave: s.wave,

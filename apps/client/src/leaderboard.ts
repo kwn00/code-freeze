@@ -3,24 +3,32 @@
  * 서버에서 온 값은 모양을 확인한 것만 쓰고, 문자열(닉네임)은 textContent 로만 넣는다 (innerHTML 금지).
  */
 import {
+  DEFAULT_MAP,
   LEADERBOARD_SIZE,
+  MAP_IDS,
+  MAPS,
   TOWERS,
   TOWER_IDS,
   MAX_CLEARED,
   WIN_WAVE,
   isBoardTowers,
   isCleanName,
+  isMapId,
   type BoardTower,
   type LeaderboardEntry,
   type LeaderboardResponse,
+  type MapId,
   type TowerId,
 } from '@code-freeze/shared';
+import { mapThumb } from './maps';
+import { bake } from './sprites';
 
 /** 같은 순위표를 짧은 시간에 반복해서 받지 않게 (열고 닫기만으로 서버 한도에 걸리지 않도록) */
 const CACHE_MS = 15_000;
 
-/** 이번 탭에서 방금 순위표에 오른 기록 (그 줄을 강조한다) */
+/** 이번 탭에서 방금 순위표에 오른 기록 (그 줄을 강조한다. 그 판의 맵 순위표에서만) */
 export interface MyPlace {
+  map: MapId;
   rank: number;
   name: string;
   cleared: number;
@@ -80,6 +88,49 @@ export function findMine(entries: readonly LeaderboardEntry[], m: MyPlace): numb
   return same[0]?.rank ?? -1;
 }
 
+/**
+ * 서버가 보낸 순위표 응답을 확인한다 (틀린 값은 버리거나 기본값으로). map: 요청한 맵.
+ * 응답의 맵이 빠졌거나 이상하면 요청한 맵으로 둔다 (기본 맵으로 두면 다른 맵의 자리에 보관되어 섞인다)
+ */
+export function checkBoard(body: unknown, map: MapId): LeaderboardResponse {
+  const raw = (typeof body === 'object' && body !== null ? body : {}) as Partial<LeaderboardResponse>;
+  const season = isInt(raw.season, 0, 9999) ? raw.season : 0;
+  const current = isInt(raw.current, 0, 9999) ? raw.current : season;
+  return {
+    season,
+    map: isMapId(raw.map) ? raw.map : map,
+    view: raw.view === 'all' ? 'all' : 'best',
+    current,
+    seasons: (Array.isArray(raw.seasons) ? raw.seasons : []).filter((n): n is number => isInt(n, 0, current)).slice(-50),
+    persistent: raw.persistent === true,
+    loading: raw.loading === true,
+    entries: (Array.isArray(raw.entries) ? raw.entries : []).slice(0, LEADERBOARD_SIZE).map(checkEntry).filter((e): e is LeaderboardEntry => e !== null),
+  };
+}
+
+/** 보관해 둔 순위표를 찾는 열쇠: 시즌 · 맵 · 보기마다 따로 */
+export function boardKey(season: number, map: MapId, view: 'best' | 'all'): string {
+  return `${season}:${map}:${view}`;
+}
+
+/** 이 순위표에서 강조할 내 기록의 순위 (-1 = 없음). 내 기록은 지금 시즌의, 그 판을 한 맵의 순위표에만 있다 */
+export function mineRankOn(mine: MyPlace | null, data: Pick<LeaderboardResponse, 'season' | 'current' | 'map' | 'entries'>): number {
+  if (!mine || data.season !== data.current || data.map !== mine.map) return -1;
+  return findMine(data.entries, mine);
+}
+
+/** 기록이 하나도 없을 때의 글 (어느 시즌의 어느 맵인지 함께) */
+export function emptyText(data: Pick<LeaderboardResponse, 'season' | 'current' | 'map' | 'loading'>): string {
+  if (data.loading) return '저장된 기록을 불러오는 중이에요. 잠시 뒤 다시 열어 주세요.';
+  const where = `시즌 ${data.season} · ${MAPS[data.map].name}`;
+  return data.season === data.current ? `${where}에는 아직 기록이 없어요. 첫 번째 프리즈의 주인공이 되어 보세요!` : `${where}에는 기록이 없어요.`;
+}
+
+/** 순위 목록의 이름 (화면 읽기 프로그램용) */
+export function listLabel(data: Pick<LeaderboardResponse, 'season' | 'current' | 'map'>): string {
+  return `시즌 ${data.season} · ${MAPS[data.map].name} 순위표${data.season === data.current ? '' : ' (지난 시즌)'}`;
+}
+
 /** 타워 그림 (픽셀). 없으면 이모지 */
 export type TowerIcon = (kind: TowerId) => HTMLCanvasElement | null;
 
@@ -123,8 +174,12 @@ export class Leaderboard {
   private readonly note = document.getElementById('board-note') as HTMLElement;
   private readonly closeBtn = document.getElementById('btn-board-close') as HTMLButtonElement;
   private readonly tabs = document.getElementById('board-tabs') as HTMLElement;
+  private readonly mapBox = document.getElementById('board-maps') as HTMLElement;
+  private readonly mapBtns = new Map<MapId, HTMLButtonElement>();
   private mine: MyPlace | null = null;
-  /** 시즌별로 받은 것 (짧게 보관) */
+  /** 보고 있는 맵 (순위표는 시즌·맵마다 따로다) */
+  private map: MapId = DEFAULT_MAP;
+  /** 시즌·맵·보기별로 받은 것 (짧게 보관) */
   private cache = new Map<string, { at: number; data: LeaderboardResponse }>();
   /** 보기: 사람별 최고 기록(기본) / 모든 판 */
   private view: 'best' | 'all' = 'best';
@@ -144,6 +199,27 @@ export class Leaderboard {
     private readonly icon: TowerIcon = () => null,
   ) {
     this.closeBtn.addEventListener('click', () => this.close());
+    // 맵 칩은 한 번만 만든다 (맵 목록은 바뀌지 않는다. 다시 만들지 않아야 누른 칩에서 포커스가 사라지지 않는다)
+    for (const id of MAP_IDS) {
+      const def = MAPS[id];
+      const b = node('button', 'chip chip--map');
+      b.type = 'button';
+      b.title = def.name;
+      const art = bake(mapThumb(id, 2));
+      art.className = 'chip__art';
+      art.setAttribute('aria-hidden', 'true');
+      b.append(art, node('span', '', def.short));
+      b.setAttribute('aria-label', def.name);
+      b.addEventListener('click', () => {
+        if (this.map === id) return;
+        this.map = id;
+        this.paintMaps(id);
+        void this.load(false);
+      });
+      this.mapBox.append(b);
+      this.mapBtns.set(id, b);
+    }
+    this.mapBox.classList.toggle('hidden', MAP_IDS.length < 2);
     this.root.addEventListener('click', (e) => {
       if (e.target === this.root) this.close(); // 패널 바깥을 눌러도 닫는다
     });
@@ -162,10 +238,12 @@ export class Leaderboard {
   /** 방금 끝난 판이 순위표에 올랐으면 알려 둔다. 열 때 그 줄을 강조한다 */
   setMine(place: MyPlace | null): void {
     this.mine = place;
-    if (place) for (const v of ['best', 'all']) this.cache.delete(`${this.current}:${v}`); // 새 기록이 올라갔으니 지금 시즌의 보관해 둔 목록은 낡았다
+    // 새 기록이 올라갔으니 지금 시즌의 그 맵의 보관해 둔 목록은 낡았다
+    if (place) for (const v of ['best', 'all'] as const) this.cache.delete(boardKey(this.current, place.map, v));
   }
 
-  open(): void {
+  /** map: 처음 보여 줄 맵의 순위표 (방금 한 판의 맵, 또는 고른 맵) */
+  open(map: MapId = DEFAULT_MAP): void {
     if (!this.isOpen) {
       this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       this.root.classList.remove('hidden');
@@ -173,6 +251,8 @@ export class Leaderboard {
     }
     this.season = null; // 열 때는 지금 시즌의 사람별 최고 기록부터
     this.view = 'best';
+    this.map = map;
+    this.paintMaps(map);
     void this.load(false);
     this.closeBtn.focus({ preventScroll: true });
   }
@@ -191,7 +271,8 @@ export class Leaderboard {
   private async load(force: boolean): Promise<void> {
     this.abort?.abort();
     const seq = ++this.seq;
-    const key = `${this.season ?? this.current}:${this.view}`;
+    const map = this.map;
+    const key = boardKey(this.season ?? this.current, map, this.view);
     const hit = this.cache.get(key);
     if (!force && hit && Date.now() - hit.at < CACHE_MS) return this.render(hit.data);
     this.abort = new AbortController();
@@ -199,26 +280,15 @@ export class Leaderboard {
     this.body.setAttribute('aria-busy', 'true');
     this.body.replaceChildren(node('p', 'board__msg', '불러오는 중… 서버가 잠들어 있었다면 1분쯤 걸릴 수 있어요.'));
     try {
-      const q = new URLSearchParams({ view: this.view });
+      const q = new URLSearchParams({ map, view: this.view });
       if (this.season !== null) q.set('season', String(this.season));
       const res = await fetch(`/api/leaderboard?${q}`, { signal: this.abort.signal });
       if (res.status === 429) throw new Error('잠시 뒤에 다시 열어 주세요 (요청이 너무 많아요).');
       if (!res.ok) throw new Error('순위표를 불러오지 못했어요.');
-      const raw = (await res.json()) as Partial<LeaderboardResponse>;
-      const season = isInt(raw.season, 0, 9999) ? raw.season : 0;
-      const current = isInt(raw.current, 0, 9999) ? raw.current : season;
-      const data: LeaderboardResponse = {
-        season,
-        view: raw.view === 'all' ? 'all' : 'best',
-        current,
-        seasons: (Array.isArray(raw.seasons) ? raw.seasons : []).filter((n): n is number => isInt(n, 0, current)).slice(-50),
-        persistent: raw.persistent === true,
-        loading: raw.loading === true,
-        entries: (Array.isArray(raw.entries) ? raw.entries : []).slice(0, LEADERBOARD_SIZE).map(checkEntry).filter((e): e is LeaderboardEntry => e !== null),
-      };
+      const data = checkBoard(await res.json(), map);
       if (seq !== this.seq) return; // 그 사이 닫았다
       // 서버가 저장된 기록을 아직 불러오는 중이면 곧 바뀌므로 보관하지 않는다
-      const k = `${data.season}:${data.view}`;
+      const k = boardKey(data.season, data.map, data.view);
       if (data.loading) this.cache.delete(k);
       else this.cache.set(k, { at: Date.now(), data });
       this.render(data);
@@ -274,6 +344,14 @@ export class Leaderboard {
     this.viewBtns.replaceChildren(...btns);
   }
 
+  /** 맵 칩: 보고 있는 맵만 눌린 모양 */
+  private paintMaps(map: MapId): void {
+    for (const [id, b] of this.mapBtns) {
+      b.classList.toggle('chip--on', id === map);
+      b.setAttribute('aria-pressed', String(id === map));
+    }
+  }
+
   private select(season: number): void {
     this.season = season === this.current ? null : season;
     void this.load(false).then(() => (this.tabs.querySelector('.tab--on') as HTMLElement | null)?.focus({ preventScroll: true }));
@@ -283,6 +361,8 @@ export class Leaderboard {
     this.body.removeAttribute('aria-busy');
     this.renderTabs(data);
     this.renderViews(data);
+    this.map = data.map; // 눌린 칩과 보고 있는 맵이 늘 같게
+    this.paintMaps(data.map);
     const note = data.season !== data.current
       ? `지난 시즌(시즌 ${data.season})의 기록이에요. 지금은 시즌 ${data.current} 이에요.`
       : !data.persistent
@@ -293,17 +373,12 @@ export class Leaderboard {
     this.note.classList.toggle('hidden', !note);
     this.note.textContent = note;
     if (data.entries.length === 0) {
-        const empty = data.loading
-        ? '저장된 기록을 불러오는 중이에요. 잠시 뒤 다시 열어 주세요.'
-        : data.season === data.current
-          ? `시즌 ${data.season} 에는 아직 기록이 없어요. 첫 번째 프리즈의 주인공이 되어 보세요!`
-          : `시즌 ${data.season} 에는 기록이 없어요.`;
-      this.body.replaceChildren(node('p', 'board__msg', empty));
+      this.body.replaceChildren(node('p', 'board__msg', emptyText(data)));
       return;
     }
-    const mineRank = this.mine && data.season === data.current ? findMine(data.entries, this.mine) : -1;
+    const mineRank = mineRankOn(this.mine, data);
     const list = node('ol', 'rows');
-    list.setAttribute('aria-label', `시즌 ${data.season} 순위표${data.season === data.current ? '' : ' (지난 시즌)'}`);
+    list.setAttribute('aria-label', listLabel(data));
     let mineRow: HTMLElement | null = null;
     let hasTowers = false;
     for (const e of data.entries) {

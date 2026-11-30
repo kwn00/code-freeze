@@ -11,19 +11,90 @@ export const COLS = 9;
 export const ROWS = 13;
 export const TILE = 16;
 
-/** 버그가 걷는 길 (main 브랜치). 칸 좌표 꺾임점. 첫 점은 맵 위쪽 바깥에서 들어오고, 마지막 점이 prod 서버 */
-export const PATH: readonly (readonly [number, number])[] = [
-  [1, -1],
-  [1, 2],
-  [7, 2],
-  [7, 5],
-  [1, 5],
-  [1, 8],
-  [7, 8],
-  [7, 10],
-  [4, 10],
-  [4, 12],
-];
+/** 칸 좌표 [col, row] */
+export type Cell = readonly [number, number];
+
+/**
+ * 맵 (2.1.0). 맵마다 다른 것은 버그가 걷는 길뿐이다: 타워·버그·웨이브·돈은 모든 맵이 같다.
+ * - path: 꺾임점. 가로나 세로로만 꺾는다. 첫 점은 맵 바로 바깥(한 칸)에서 들어오고, 마지막 점이 prod 서버 (맵 안)
+ * - 길은 한 칸에서 수직으로 엇갈려 지나갈 수 있다 (circular). 나란히 겹쳐 달리지는 않는다
+ * - id 는 순위표 저장소(DB)에 그대로 남는다. 한 번 내보낸 id 는 바꾸지 않는다
+ */
+export interface MapDef {
+  id: MapId;
+  /** 화면 이름 */
+  name: string;
+  /** 고르기 버튼에 쓰는 짧은 이름 */
+  short: string;
+  /** 한 줄 설명 (쉬운 말) */
+  desc: string;
+  path: readonly Cell[];
+}
+
+export type MapId = 'main' | 'circular' | 'hotfix';
+/** 고르는 화면에 나오는 순서 */
+export const MAP_IDS: readonly MapId[] = ['main', 'circular', 'hotfix'];
+/** 2.1.0 전의 모든 판은 이 맵이었다 (저장소에 맵이 없는 예전 기록도 이 맵으로 읽는다) */
+export const DEFAULT_MAP: MapId = 'main';
+
+export const MAPS: Record<MapId, MapDef> = {
+  /** 처음부터 있던 맵. 2.0.0 과 똑같다 (바꾸면 예전 기록과 견줄 수 없다) */
+  main: {
+    id: 'main',
+    name: 'main 브랜치',
+    short: 'main',
+    desc: '길이 지그재그로 내려와요. 처음 맵이에요',
+    path: [
+      [1, -1],
+      [1, 2],
+      [7, 2],
+      [7, 5],
+      [1, 5],
+      [1, 8],
+      [7, 8],
+      [7, 10],
+      [4, 10],
+      [4, 12],
+    ],
+  },
+  /** 오른쪽 옆에서 들어와 한 바퀴 돌며 자기 길을 한 번 엇갈려 지난다. 고리 안 칸은 네 쪽이 다 길이다 */
+  circular: {
+    id: 'circular',
+    name: '순환 참조',
+    short: '순환 참조',
+    desc: '옆에서 들어온 길이 한 번 겹쳐요',
+    path: [
+      [9, 2],
+      [4, 2],
+      [4, 10],
+      [7, 10],
+      [7, 6],
+      [1, 6],
+      [1, 12],
+    ],
+  },
+  /** 길이 가장 짧다 (22칸). main 보다 어렵다: 초반에 버그를 놓치면 돈이 모자라기 쉽다 */
+  hotfix: {
+    id: 'hotfix',
+    name: 'hotfix 브랜치',
+    short: 'hotfix',
+    desc: '길이 짧아 어려워요. 버그가 금방 prod 에 닿아요',
+    path: [
+      [4, -1],
+      [4, 4],
+      [2, 4],
+      [2, 8],
+      [7, 8],
+      [7, 11],
+      [4, 11],
+    ],
+  },
+};
+
+/** 이름이 맵 id 인지 (클라이언트·저장소에서 온 값을 확인할 때) */
+export function isMapId(v: unknown): v is MapId {
+  return typeof v === 'string' && (MAP_IDS as readonly string[]).includes(v);
+}
 
 export const START_MONEY = 150;
 /** prod 서버 가용성. 버그가 prod 에 닿을 때마다 그 버그의 피해만큼 줄고, 0 이 되면 장애 */

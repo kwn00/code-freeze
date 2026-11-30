@@ -6,16 +6,19 @@
  *   닉네임은 계정이 아니라서 같은 이름이면 같은 사람으로 본다.
  * - 지금 시즌의 상위 기록은 메모리에 들고 답한다. DB 가 느리거나 죽어도 게임과 조회는 멈추지 않는다.
  *   저장은 뒤에서 하고, 실패하면 다시 시도한다.
+ * - 순위표는 시즌·맵마다 따로다 (2.1.0). 2.1.0 전의 기록은 맵이 없고, 모두 main 맵(DEFAULT_MAP)에서 한 판이다.
  * - 기록은 지우지 않는다 (CLAUDE.md). 시즌(LEADERBOARD_SEASON = 메이저 버전)이 바뀌면 기본 순위표에서만 빠진다.
  */
 import { randomUUID } from 'node:crypto';
-import { APP_VERSION, LEADERBOARD_SIZE, MAX_CLEARED, MAX_SPEED, OLD_WIN_WAVE, WIN_WAVE, isBoardTowers, isCleanName, type BoardEntry, type LeaderboardEntry } from '@code-freeze/shared';
+import { APP_VERSION, DEFAULT_MAP, LEADERBOARD_SIZE, MAP_IDS, MAX_CLEARED, MAX_SPEED, OLD_WIN_WAVE, WIN_WAVE, isBoardTowers, isCleanName, isMapId, type BoardEntry, type LeaderboardEntry, type MapId } from '@code-freeze/shared';
 import type { RunReport } from './game';
 
 export interface RunRecord extends BoardEntry {
   id: string;
   season: number;
   version: string;
+  /** 판의 맵 (저장소에 맵이 없는 2.1.0 전의 기록은 DEFAULT_MAP 으로 읽는다) */
+  map: MapId;
 }
 
 export type BoardView = 'best' | 'all';
@@ -23,8 +26,8 @@ export const BOARD_VIEWS: readonly BoardView[] = ['best', 'all'];
 
 export interface LeaderboardStore {
   readonly persistent: boolean;
-  /** 그 시즌의 상위 limit 개 (순위대로). view 'best' 면 닉네임마다 가장 좋은 기록 하나씩 */
-  top(season: number, limit: number, view?: BoardView): Promise<RunRecord[]>;
+  /** 그 시즌·맵의 상위 limit 개 (순위대로). view 'best' 면 닉네임마다 가장 좋은 기록 하나씩. map 이 없으면 DEFAULT_MAP */
+  top(season: number, limit: number, view?: BoardView, map?: MapId): Promise<RunRecord[]>;
   /** 기록이 있는 시즌들 */
   seasons(): Promise<number[]>;
   save(r: RunRecord): Promise<void>;
@@ -72,8 +75,8 @@ export function isValidEntry(e: BoardEntry): boolean {
 export class MemoryStore implements LeaderboardStore {
   readonly persistent = false;
   private rows: RunRecord[] = [];
-  async top(season: number, limit: number, view: BoardView = 'all'): Promise<RunRecord[]> {
-    const rows = this.rows.filter((r) => r.season === season).sort(compareRuns);
+  async top(season: number, limit: number, view: BoardView = 'all', map: MapId = DEFAULT_MAP): Promise<RunRecord[]> {
+    const rows = this.rows.filter((r) => r.season === season && r.map === map).sort(compareRuns);
     return (view === 'best' ? bestPerName(rows) : rows).slice(0, limit);
   }
   async save(r: RunRecord): Promise<void> {
@@ -97,11 +100,17 @@ export interface RecordedRank {
   best: number | null;
 }
 
+/** 지금 시즌의 맵 하나의 순위표 (메모리) */
+interface Board {
+  /** 모든 판 상위 BOARD_SIZE 개 */
+  entries: RunRecord[];
+  /** 닉네임별 최고 기록 (모든 닉네임. 사람 수만큼이라 작다) */
+  bests: Map<string, RunRecord>;
+}
+
 export class Leaderboard {
-  /** 지금 시즌의 모든 판 상위 BOARD_SIZE 개 */
-  private entries: RunRecord[] = [];
-  /** 지금 시즌의 닉네임별 최고 기록 (모든 닉네임. 사람 수만큼이라 작다) */
-  private bests = new Map<string, RunRecord>();
+  /** 지금 시즌의 맵별 순위표 */
+  private readonly boards = new Map<MapId, Board>(MAP_IDS.map((m) => [m, { entries: [], bests: new Map() }]));
   private pending: RunRecord[] = [];
   private retry: NodeJS.Timeout | null = null;
   ready = false;
@@ -115,14 +124,21 @@ export class Leaderboard {
     return this.store.persistent;
   }
 
-  /** 저장소에서 지금 시즌의 상위 기록을 읽는다. 실패하면 잠시 뒤 다시 (그동안 새 기록은 메모리에 쌓인다) */
+  private board(map: MapId): Board {
+    return this.boards.get(map)!;
+  }
+
+  /** 저장소에서 지금 시즌의 맵별 상위 기록을 읽는다. 실패하면 잠시 뒤 다시 (그동안 새 기록은 메모리에 쌓인다) */
   async init(): Promise<void> {
     try {
-      const rows = (await this.store.top(this.season, BOARD_SIZE)).filter(isValidEntry);
-      const ids = new Set(this.entries.map((e) => e.id));
-      this.entries = [...this.entries, ...rows.filter((r) => !ids.has(r.id))].sort(compareRuns).slice(0, BOARD_SIZE);
-      // 사람별 최고 기록은 순위표에 보이는 것보다 넓게 읽는다 (모든 판 상위 50 밖에 있는 사람도 사람별 순위에는 들 수 있다)
-      for (const r of (await this.store.top(this.season, BEST_LOAD, 'best')).filter(isValidEntry)) this.keepBest(r);
+      for (const map of MAP_IDS) {
+        const b = this.board(map);
+        const rows = (await this.store.top(this.season, BOARD_SIZE, 'all', map)).filter(isValidEntry);
+        const ids = new Set(b.entries.map((e) => e.id));
+        b.entries = [...b.entries, ...rows.filter((r) => !ids.has(r.id))].sort(compareRuns).slice(0, BOARD_SIZE);
+        // 사람별 최고 기록은 순위표에 보이는 것보다 넓게 읽는다 (모든 판 상위 50 밖에 있는 사람도 사람별 순위에는 들 수 있다)
+        for (const r of (await this.store.top(this.season, BEST_LOAD, 'best', map)).filter(isValidEntry)) this.keepBest(b, r);
+      }
       this.ready = true;
     } catch (err) {
       console.error('[leaderboard] 불러오기 실패, 다시 시도합니다', err instanceof Error ? err.message : err);
@@ -130,20 +146,21 @@ export class Leaderboard {
     }
   }
 
-  private keepBest(r: RunRecord): boolean {
-    const cur = this.bests.get(r.name);
+  private keepBest(b: Board, r: RunRecord): boolean {
+    const cur = b.bests.get(r.name);
     if (cur && (cur.id === r.id || compareRuns(cur, r) <= 0)) return false;
-    this.bests.set(r.name, r);
+    b.bests.set(r.name, r);
     return true;
   }
 
-  private bestList(): RunRecord[] {
-    return [...this.bests.values()].sort(compareRuns).slice(0, BOARD_SIZE);
+  private bestList(b: Board): RunRecord[] {
+    return [...b.bests.values()].sort(compareRuns).slice(0, BOARD_SIZE);
   }
 
-  /** 순위표 응답의 줄들 (순위를 붙여서). 저장소 id·시즌은 내보내지 않는다 */
-  top(view: BoardView = 'best'): LeaderboardEntry[] {
-    return toEntries(view === 'best' ? this.bestList() : this.entries);
+  /** 지금 시즌·맵의 순위표 응답 줄들 (순위를 붙여서). 저장소 id·시즌·맵은 내보내지 않는다 */
+  top(view: BoardView = 'best', map: MapId = DEFAULT_MAP): LeaderboardEntry[] {
+    const b = this.board(map);
+    return toEntries(view === 'best' ? this.bestList(b) : b.entries);
   }
 
   private seasonCache: { at: number; list: number[] } | null = null;
@@ -174,13 +191,13 @@ export class Leaderboard {
 
   private past = new Map<string, { at: number; entries: LeaderboardEntry[] } | Promise<LeaderboardEntry[]>>();
   /** 지난 시즌의 순위표: 저장소에서 한 번 읽어 10분 동안 들고 있는다 (같은 것을 동시에 물어도 한 번만 읽는다) */
-  async pastTop(season: number, view: BoardView = 'best', now = Date.now()): Promise<LeaderboardEntry[]> {
-    const key = `${season}:${view}`;
+  async pastTop(season: number, view: BoardView = 'best', map: MapId = DEFAULT_MAP, now = Date.now()): Promise<LeaderboardEntry[]> {
+    const key = `${season}:${map}:${view}`;
     const hit = this.past.get(key);
     if (hit && !(hit instanceof Promise) && now - hit.at < 10 * 60_000) return hit.entries;
     if (hit instanceof Promise) return hit;
     const load = this.store
-      .top(season, BOARD_SIZE, view)
+      .top(season, BOARD_SIZE, view, map)
       .then((rows) => {
         const valid = rows.filter(isValidEntry).sort(compareRuns);
         const entries = toEntries(view === 'best' ? bestPerName(valid) : valid);
@@ -197,10 +214,10 @@ export class Leaderboard {
 
   /**
    * 판 하나를 남긴다. 스프린트를 하나도 막지 못한 판, 서버 시간으로 말이 안 되는 판(빨리 감기 상한 MAX_SPEED 를 넘는 판)은 남기지 않는다.
-   * 모든 판 순위표에 들면 몇 등인지, 내 최고 기록이 되었다면 사람별 순위표에서 몇 등인지 돌려준다.
+   * 모든 판 순위표에 들면 몇 등인지, 내 최고 기록이 되었다면 사람별 순위표에서 몇 등인지 돌려준다 (그 판의 맵 순위표에서).
    */
   record(r: RunReport, now = Date.now()): RecordedRank | null {
-    if (r.cleared < 1) return null;
+    if (r.cleared < 1 || !isMapId(r.map)) return null;
     if (r.simSeconds > r.wallSeconds * MAX_SPEED + 5) {
       console.warn('[leaderboard] 서버 시간보다 빠른 판을 버렸습니다', r.simSeconds, r.wallSeconds);
       return null;
@@ -209,6 +226,7 @@ export class Leaderboard {
       id: randomUUID(),
       season: this.season,
       version: APP_VERSION,
+      map: r.map,
       name: r.name,
       cleared: r.cleared,
       lives: r.lives,
@@ -222,13 +240,14 @@ export class Leaderboard {
     this.pending.push(rec);
     if (this.pending.length > MAX_PENDING) this.pending.splice(0, this.pending.length - MAX_PENDING);
     void this.flush();
-    this.entries.push(rec);
-    this.entries.sort(compareRuns);
-    const rank = this.entries.indexOf(rec);
-    this.entries = this.entries.slice(0, BOARD_SIZE);
+    const b = this.board(rec.map);
+    b.entries.push(rec);
+    b.entries.sort(compareRuns);
+    const rank = b.entries.indexOf(rec);
+    b.entries = b.entries.slice(0, BOARD_SIZE);
     let best: number | null = null;
-    if (this.keepBest(rec)) {
-      const i = this.bestList().indexOf(rec);
+    if (this.keepBest(b, rec)) {
+      const i = this.bestList(b).indexOf(rec);
       best = i >= 0 ? i + 1 : null;
     }
     return { rank: rank >= 0 && rank < BOARD_SIZE ? rank + 1 : null, best };

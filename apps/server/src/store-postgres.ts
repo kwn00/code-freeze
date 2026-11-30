@@ -8,9 +8,10 @@
  *   그래서 모든 작업을 트랜잭션으로 감싸 그 안에서만 SET LOCAL 로 시간 제한을 건다 (Friday Deploy 와 같은 방식).
  * - TLS: 주소에 sslmode=require 가 있으면 pg 가 인증서 검증을 켠 채로 접속한다. 검증을 끄는 옵션은 쓰지 않는다.
  * - 기록은 지우지 않는다 (CLAUDE.md). DELETE·TRUNCATE·DROP 을 쓰지 않는다.
+ * - 맵(2.1.0): 2.1.0 전의 기록은 map 이 NULL 이고 main 맵(DEFAULT_MAP)으로 읽는다. 예전 행은 고치지 않는다.
  */
 import pg from 'pg';
-import { isBoardTowers } from '@code-freeze/shared';
+import { DEFAULT_MAP, isBoardTowers } from '@code-freeze/shared';
 import type { LeaderboardStore, RunRecord } from './leaderboard';
 
 const POOL_MAX = 2;
@@ -38,6 +39,8 @@ const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS runs (
 const ADD_TOWERS = `ALTER TABLE runs ADD COLUMN IF NOT EXISTS towers jsonb`;
 /** 클리어 시간 (1.2.1 에 더한 열, 게임 안 초). 예전 기록은 NULL 로 남는다: 기존 행은 건드리지 않는다 */
 const ADD_TIME = `ALTER TABLE runs ADD COLUMN IF NOT EXISTS play_seconds integer`;
+/** 판의 맵 (2.1.0 에 더한 열). 예전 기록은 NULL 로 남고 DEFAULT_MAP 으로 읽는다: 기존 행은 건드리지 않는다 */
+const ADD_MAP = `ALTER TABLE runs ADD COLUMN IF NOT EXISTS map text`;
 const CREATE_INDEX = `CREATE INDEX IF NOT EXISTS runs_top ON runs (season, cleared DESC, lives DESC, kills DESC, ended_at ASC)`;
 
 interface Row {
@@ -89,6 +92,7 @@ export function createPostgresStore(url: string): LeaderboardStore {
       await c.query(CREATE_TABLE);
       await c.query(ADD_TOWERS);
       await c.query(ADD_TIME);
+      await c.query(ADD_MAP);
       await c.query(CREATE_INDEX);
     }).catch((err) => {
       schema = null; // 다음 사용 때 다시
@@ -99,20 +103,23 @@ export function createPostgresStore(url: string): LeaderboardStore {
 
   return {
     persistent: true,
-    async top(season, limit, view = 'all') {
+    async top(season, limit, view = 'all', map = DEFAULT_MAP) {
       await ensureSchema();
       const cols = 'id, season, app_version, name, cleared, lives, kills, won, ended_at, towers, play_seconds';
+      // 맵이 없는(NULL) 예전 기록은 DEFAULT_MAP 의 기록이다
+      const where = 'season = $1 AND COALESCE(map, $2) = $3';
       // 'best': 닉네임마다 순위가 가장 높은 기록 하나 (DISTINCT ON 은 같은 name 안에서 ORDER 의 첫 줄을 남긴다)
       const sql =
         view === 'best'
-          ? `SELECT ${cols} FROM (SELECT DISTINCT ON (name) ${cols} FROM runs WHERE season = $1 ORDER BY name, ${ORDER}) b ORDER BY ${ORDER} LIMIT $2`
-          : `SELECT ${cols} FROM runs WHERE season = $1 ORDER BY ${ORDER} LIMIT $2`;
-      const { rows } = await tx((c) => c.query<Row>(sql, [season, limit]));
+          ? `SELECT ${cols} FROM (SELECT DISTINCT ON (name) ${cols} FROM runs WHERE ${where} ORDER BY name, ${ORDER}) b ORDER BY ${ORDER} LIMIT $4`
+          : `SELECT ${cols} FROM runs WHERE ${where} ORDER BY ${ORDER} LIMIT $4`;
+      const { rows } = await tx((c) => c.query<Row>(sql, [season, DEFAULT_MAP, map, limit]));
       return rows.map(
         (r): RunRecord => ({
           id: r.id,
           season: r.season,
           version: r.app_version,
+          map,
           name: r.name,
           cleared: r.cleared,
           lives: r.lives,
@@ -129,9 +136,9 @@ export function createPostgresStore(url: string): LeaderboardStore {
       await ensureSchema();
       await tx((c) =>
         c.query(
-          `INSERT INTO runs (id, season, app_version, name, cleared, lives, kills, won, ended_at, towers, play_seconds)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (id) DO NOTHING`,
-          [r.id, r.season, r.version, r.name, r.cleared, r.lives, r.kills, r.won, r.endedAt, r.towers ? JSON.stringify(r.towers) : null, r.time ?? null],
+          `INSERT INTO runs (id, season, app_version, name, cleared, lives, kills, won, ended_at, towers, play_seconds, map)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (id) DO NOTHING`,
+          [r.id, r.season, r.version, r.name, r.cleared, r.lives, r.kills, r.won, r.endedAt, r.towers ? JSON.stringify(r.towers) : null, r.time ?? null, r.map],
         ),
       );
     },

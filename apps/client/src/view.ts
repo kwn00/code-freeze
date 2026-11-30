@@ -3,7 +3,7 @@
  * 서버 상태는 초당 15번 온다. 그 사이는 버그의 "간 거리"를 앞뒤 두 상태 사이로 이어 그려 부드럽게 보이게 한다 (한 칸 늦게 그린다).
  * 이 파일은 DOM 을 쓰지 않는다. 서버에서 온 값은 여기서 모양과 범위를 확인한 것만 남긴다.
  */
-import { COLS, ENEMIES, PATH_LENGTH, ROWS, SNAPSHOT_HZ, SPEEDS, TOWERS, enemyKindAt, towerKindAt, type Enemy, type GameEvent, type Shot, type Snapshot, type State, type Status, type Tower } from '@code-freeze/shared';
+import { COLS, DEFAULT_MAP, ENEMIES, ROWS, SNAPSHOT_HZ, SPEEDS, TOWERS, enemyKindAt, isMapId, mapGeo, towerKindAt, type Enemy, type GameEvent, type MapId, type Shot, type Snapshot, type State, type Status, type Tower } from '@code-freeze/shared';
 
 const STATUSES: readonly Status[] = ['build', 'wave', 'won', 'lost', 'retired'];
 const INTERVAL = 1000 / SNAPSHOT_HZ;
@@ -20,6 +20,7 @@ export function checkSnapshot(m: Snapshot): Snapshot | null {
   if (num(m.money, 0, 1e9) === null || num(m.lives, 0, 1e6) === null || num(m.wave, 0, 1000) === null || num(m.kills, 0, 1e9) === null) return null;
   if (!STATUSES.includes(m.status) || !(SPEEDS as readonly unknown[]).includes(m.speed) || typeof m.paused !== 'boolean') return null;
   if (!Array.isArray(m.enemies) || (m.towers !== undefined && !Array.isArray(m.towers)) || !Array.isArray(m.shots) || !Array.isArray(m.events)) return null;
+  if (m.map !== undefined && !isMapId(m.map)) return null;
   if (m.enemies.length > 2000 || (m.towers?.length ?? 0) > COLS * ROWS || m.shots.length > 2000 || m.events.length > 5000) return null;
   return m;
 }
@@ -27,6 +28,11 @@ export function checkSnapshot(m: Snapshot): Snapshot | null {
 export class View {
   private prev = new Map<number, number>();
   private cur: Snapshot | null = null;
+  /** 판의 맵: 서버가 알려 준 마지막 값 (상태에 맵이 빠져 있으면 "지난번과 같다"는 뜻) */
+  map: MapId;
+  constructor(map: MapId = DEFAULT_MAP) {
+    this.map = map;
+  }
   private at = 0;
   readonly events: GameEvent[] = [];
 
@@ -35,6 +41,11 @@ export class View {
     this.prev = new Map(this.cur ? this.enemies(now).map((e) => [e.id, e.dist]) : []);
     // 타워가 빠진 상태는 "지난번과 같다"는 뜻이다
     if (!m.towers) m = { ...m, towers: this.cur?.towers ?? [] };
+    if (m.map && m.map !== this.map) {
+      // 맵이 바뀌었다 (다른 맵으로 다시 시작): 이전 맵의 거리로 이어 그리지 않는다
+      this.map = m.map;
+      this.prev = new Map();
+    }
     this.cur = m;
     this.at = now;
     this.events.push(...m.events);
@@ -57,7 +68,7 @@ export class View {
       if (!Array.isArray(row)) continue;
       const [id, kindIdx, dist100, hpPct, bits] = row;
       const kind = enemyKindAt(kindIdx);
-      const d = num(dist100, 0, PATH_LENGTH * 100 + 100);
+      const d = num(dist100, 0, mapGeo(this.map).length * 100 + 100);
       if (!kind || d === null || num(id, 0, 2 ** 31) === null) continue;
       const to = d / 100;
       const from = this.prev.get(id) ?? to;
@@ -102,6 +113,7 @@ export class View {
       shots.push({ id: 0, tower, x: x / 100, y: y / 100, target: 0, tx: 0, ty: 0, damage: 0, splash: 0, pierce: false });
     }
     return {
+      map: this.map,
       time: 0,
       money: m.money,
       lives: m.lives,
