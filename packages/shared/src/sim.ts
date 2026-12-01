@@ -42,6 +42,17 @@ export const MAX_ENEMIES = 400;
 const LINE_HALF_WIDTH = 0.45;
 /** 로드 밸런서가 튕겨 갈 수 있는 거리 (칸) */
 const CHAIN_JUMP = 1.8;
+/**
+ * 뒤로 밀기 규칙 (git revert, 2.2.0): 밀린 버그는 immune 초 동안 다시 밀리지 않는다 (여러 개로 영원히 묶어 두지 못하게).
+ * 무거운 버그·보스는 heavy 배만큼만 밀린다
+ */
+export const KNOCK_RULES = { immune: 2.0, heavy: 0.5 };
+/**
+ * 옆으로 밀치기 규칙 (git push --force, 2.2.0): 가시에 부딪히면 피해 × spike (갑옷 무시).
+ * 낭떠러지로 떨어진 버그는 쓰러진 것으로 치고 SP 를 준다. splitOnFall 이 false 면 쓰러질 때 나오는 것(Merge Conflict 의 버그 등)이 나오지 않는다.
+ * 타워와 버그가 길 방향으로 일직선이면(옆으로 inLine 칸 안) 옆이 아니라 길 쪽으로 밀쳐 벽에 부딪힌다
+ */
+export const SHOVE_RULES = { spike: 3, splitOnFall: false, inLine: 0.3 };
 
 export interface Enemy {
   id: number;
@@ -62,6 +73,10 @@ export interface Enemy {
   stunImmune: number;
   /** 나온 뒤 흐른 시간 (초): 깨지는 테스트의 사라짐, 보스의 낳기에 쓴다 */
   age: number;
+  /** 뒤로 밀린 뒤 다시 밀리지 않는 남은 시간 (초). 2.2.0 */
+  knockImmune: number;
+  /** 낭떠러지로 떨어졌다: 밀쳐진 방향 (쓰러짐을 처리할 때 'fall' 로 알린다). 2.2.0 */
+  fell?: [number, number];
 }
 
 export interface Tower {
@@ -107,6 +122,14 @@ export type GameEvent =
   | { t: 'wave_start'; wave: number }
   | { t: 'wave_clear'; wave: number; bonus: number }
   | { t: 'boss'; kind: EnemyId }
+  /** 뒤로 밀렸다 (git revert): 밀리기 전 자리 → 밀린 자리. 2.2.0 */
+  | { t: 'knock'; x1: number; y1: number; x2: number; y2: number }
+  /** 옆으로 밀치는 타워가 밀쳤다 (둘레 r 칸). 2.2.0 */
+  | { t: 'shove'; x: number; y: number; r: number }
+  /** 밀쳐져 부딪혔다: 벽(보통 땅·타워·길), 가시, 또는 낭떠러지에서 버텼다(무거운 버그). (dx, dy) 는 밀쳐진 방향. 2.2.0 */
+  | { t: 'slam'; x: number; y: number; dx: number; dy: number; hazard: 'wall' | 'spike' | 'pit' }
+  /** 낭떠러지로 떨어졌다 (쓰러진 것으로 친다). 2.2.0 */
+  | { t: 'fall'; x: number; y: number; dx: number; dy: number; kind: EnemyId; bounty: number }
   /** WIN_WAVE 스프린트를 막았다 (판은 야근으로 이어진다) */
   | { t: 'freeze_done'; wave: number }
   | { t: 'lost' }
@@ -162,9 +185,16 @@ export interface MapGeo {
   tiles: ReadonlySet<string>;
   /** prod 서버가 놓인 칸 (길의 끝) */
   prod: Cell;
+  /** 낭떠러지 칸 ("col,row"). 지을 수 없다 (2.2.0) */
+  pits: ReadonlySet<string>;
+  /** 가시 칸 ("col,row"). 지을 수 없다 (2.2.0) */
+  spikes: ReadonlySet<string>;
 }
 
-function makeGeo(path: readonly Cell[]): MapGeo {
+const cellKeys = (cells: readonly Cell[] | undefined): ReadonlySet<string> => new Set((cells ?? []).map(([c, r]) => `${c},${r}`));
+
+function makeGeo(def: { path: readonly Cell[]; pits?: readonly Cell[]; spikes?: readonly Cell[] }): MapGeo {
+  const { path } = def;
   const seg: number[] = [0];
   const tiles = new Set<string>();
   for (let i = 1; i < path.length; i++) {
@@ -180,7 +210,7 @@ function makeGeo(path: readonly Cell[]): MapGeo {
       tiles.add(`${x},${y}`);
     }
   }
-  return { path, seg, length: seg[seg.length - 1]!, tiles, prod: path[path.length - 1]! };
+  return { path, seg, length: seg[seg.length - 1]!, tiles, prod: path[path.length - 1]!, pits: cellKeys(def.pits), spikes: cellKeys(def.spikes) };
 }
 
 const GEO = new Map<MapId, MapGeo>();
@@ -190,7 +220,7 @@ export function mapGeo(map: MapId): MapGeo {
   if (!g) {
     const def = MAPS[map];
     if (!def) throw new Error(`unknown map: ${map}`);
-    g = makeGeo(def.path);
+    g = makeGeo(def);
     GEO.set(map, g);
   }
   return g;
@@ -207,6 +237,17 @@ function pointOn(g: MapGeo, dist: number): [number, number] {
   const len = seg[i]! - seg[i - 1]!;
   const k = len === 0 ? 0 : (d - seg[i - 1]!) / len;
   return [ax + (bx - ax) * k + 0.5, ay + (by - ay) * k + 0.5];
+}
+
+/** 길 위 거리에서 걷는 방향 (가로나 세로의 단위 벡터). pointOn 과 같은 구간을 고른다 */
+function dirOn(g: MapGeo, dist: number): [number, number] {
+  const { path, seg, length } = g;
+  const d = Math.max(0, Math.min(length, dist));
+  let i = 1;
+  while (i < seg.length - 1 && seg[i]! < d) i++;
+  const [ax, ay] = path[i - 1]!;
+  const [bx, by] = path[i]!;
+  return [Math.sign(bx - ax), Math.sign(by - ay)];
 }
 
 /** 길 위 거리 → 칸 좌표 (칸의 가운데가 정수 + 0.5) */
@@ -247,7 +288,9 @@ export function towerAt(s: State, col: number, row: number): Tower | undefined {
 export function canBuildAt(s: State, col: number, row: number): boolean {
   if (!Number.isInteger(col) || !Number.isInteger(row)) return false;
   if (col < 0 || row < 0 || col >= COLS || row >= ROWS) return false;
-  if (mapGeo(s.map).tiles.has(`${col},${row}`)) return false;
+  const g = mapGeo(s.map);
+  const key = `${col},${row}`;
+  if (g.tiles.has(key) || g.pits.has(key) || g.spikes.has(key)) return false;
   return !towerAt(s, col, row);
 }
 
@@ -366,7 +409,7 @@ function spawn(s: State, kind: EnemyId, dist = 0): Enemy | null {
   // 보스가 아닌 버그: 이 웨이브의 체력 예산에 맞춘 배수 (startWave). 보스: 난이도 곡선의 절반 속도
   const scale = hpScale(s.wave);
   const hp = Math.max(1, Math.round(ENEMIES[kind].hp * (ENEMIES[kind].boss ? 1 + (scale - 1) * BOSS_HP_SHARE : s.waveHpScale || scale)));
-  const e: Enemy = { id: s.nextId++, kind, hp, maxHp: hp, dist, slow: 1, burnDps: 0, burnLeft: 0, flash: 0, stunLeft: 0, stunImmune: 0, age: 0 };
+  const e: Enemy = { id: s.nextId++, kind, hp, maxHp: hp, dist, slow: 1, burnDps: 0, burnLeft: 0, flash: 0, stunLeft: 0, stunImmune: 0, age: 0, knockImmune: 0 };
   s.enemies.push(e);
   if (ENEMIES[kind].boss) s.events.push({ t: 'boss', kind });
   return e;
@@ -397,16 +440,65 @@ function targetable(e: Enemy): boolean {
   return e.hp > 0 && e.dist >= ENTER_DIST && !isPhased(e);
 }
 
-/** 사거리 안에서 prod 에 가장 가까운(가장 멀리 간) 버그 */
-function pickTarget(s: State, g: MapGeo, x: number, y: number, range: number): Enemy | undefined {
+/** 사거리 안에서 prod 에 가장 가까운(가장 멀리 간) 버그. knock 이면 지금 밀 수 있는 버그를 먼저 고른다 */
+function pickTarget(s: State, g: MapGeo, x: number, y: number, range: number, knock = false): Enemy | undefined {
   let best: Enemy | undefined;
+  let bestFree: Enemy | undefined;
   for (const e of s.enemies) {
     if (!targetable(e)) continue;
     const [ex, ey] = pointOn(g, e.dist);
     if ((ex - x) ** 2 + (ey - y) ** 2 > range * range) continue;
     if (!best || e.dist > best.dist) best = e;
+    if (knock && e.knockImmune <= 0 && (!bestFree || e.dist > bestFree.dist)) bestFree = e;
   }
-  return best;
+  return bestFree ?? best;
+}
+
+/** 무거운 버그 (낭떠러지로 떨어지지 않고, 덜 밀린다) */
+export function isHeavy(e: Enemy): boolean {
+  const def = ENEMIES[e.kind];
+  return !!(def.boss || def.heavy);
+}
+
+/**
+ * 버그 하나를 (x, y) 에 선 타워 반대쪽 옆으로 밀친다 (git push --force).
+ * 밀쳐진 쪽 칸이 낭떠러지면 떨어지고(무거우면 버틴다), 가시면 크게 다치고, 그 밖(땅·타워·길·맵 밖)이면 벽에 부딪힌다.
+ * 버그는 길에서 벗어나지 않는다: 부딪힌 뒤 그 자리에 그대로 있다 (떨어지면 사라진다)
+ */
+function shoveOne(s: State, g: MapGeo, e: Enemy, ex: number, ey: number, x: number, y: number, dmg: number): void {
+  const [ux, uy] = dirOn(g, e.dist);
+  const vx = ex - x;
+  const vy = ey - y;
+  const along = vx * ux + vy * uy;
+  const nx = vx - along * ux;
+  const ny = vy - along * uy;
+  let dx: number;
+  let dy: number;
+  if (Math.hypot(nx, ny) >= SHOVE_RULES.inLine) {
+    // 길에 수직으로, 타워 반대쪽
+    dx = ux === 0 ? Math.sign(nx) : 0;
+    dy = uy === 0 ? Math.sign(ny) : 0;
+  } else {
+    // 타워가 길 방향으로 일직선 위에 있다: 길 쪽으로 밀쳐 앞뒤 길에 부딪힌다 (움직이지는 않는다)
+    dx = Math.sign(along) * ux;
+    dy = Math.sign(along) * uy;
+  }
+  const key = `${Math.floor(ex) + dx},${Math.floor(ey) + dy}`;
+  if (g.pits.has(key)) {
+    if (!isHeavy(e)) {
+      e.hp = 0;
+      e.fell = [dx, dy];
+      return;
+    }
+    damage(e, dmg, false);
+    s.events.push({ t: 'slam', x: ex, y: ey, dx, dy, hazard: 'pit' });
+  } else if (g.spikes.has(key)) {
+    damage(e, dmg * SHOVE_RULES.spike, true);
+    s.events.push({ t: 'slam', x: ex, y: ey, dx, dy, hazard: 'spike' });
+  } else {
+    damage(e, dmg, false);
+    s.events.push({ t: 'slam', x: ex, y: ey, dx, dy, hazard: 'wall' });
+  }
 }
 
 export function step(s: State): void {
@@ -459,9 +551,29 @@ export function step(s: State): void {
       if (t.cd < 0) t.cd = 0;
       continue;
     }
+    if (def.attack === 'shove') {
+      // 쿨다운마다 둘레의 버그를 모두 밀친다. 둘레에 아무도 없으면 아껴 둔다 (들어오자마자 밀친다)
+      t.cd -= dt;
+      if (t.cd > 1e-9) continue;
+      let any = false;
+      for (const e of s.enemies) {
+        if (e.hp <= 0 || e.dist < ENTER_DIST) continue;
+        const [ex, ey] = pointOn(geo, e.dist);
+        if ((ex - x) ** 2 + (ey - y) ** 2 > lv.range * lv.range) continue;
+        any = true;
+        shoveOne(s, geo, e, ex, ey, x, y, lv.damage);
+      }
+      if (!any) {
+        t.cd = 0;
+        continue;
+      }
+      t.cd += lv.cooldown;
+      s.events.push({ t: 'shove', x, y, r: lv.range });
+      continue;
+    }
     t.cd -= dt;
     if (t.cd > 1e-9) continue;
-    const target = pickTarget(s, geo, x, y, lv.range);
+    const target = pickTarget(s, geo, x, y, lv.range, def.attack === 'knock');
     if (!target) {
       t.cd = 0;
       continue;
@@ -473,6 +585,16 @@ export function step(s: State): void {
     if (def.attack === 'beam') {
       damage(target, lv.damage, !!lv.pierce);
       s.events.push({ t: 'beam', x1: x, y1: y, x2: tx, y2: ty, tower: t.kind });
+    } else if (def.attack === 'knock') {
+      // 맞히고 길 뒤로 민다 (맵 입구보다 뒤로는 밀지 않는다). 밀린 버그는 KNOCK_RULES.immune 초 동안 다시 밀리지 않는다
+      damage(target, lv.damage, !!lv.pierce);
+      s.events.push({ t: 'beam', x1: x, y1: y, x2: tx, y2: ty, tower: t.kind });
+      if (target.hp > 0 && target.knockImmune <= 0 && lv.knock) {
+        target.dist = Math.max(ENTER_DIST, target.dist - lv.knock * (isHeavy(target) ? KNOCK_RULES.heavy : 1));
+        target.knockImmune = KNOCK_RULES.immune;
+        const [kx, ky] = pointOn(geo, target.dist);
+        s.events.push({ t: 'knock', x1: tx, y1: ty, x2: kx, y2: ky });
+      }
     } else if (def.attack === 'line') {
       // 대상 쪽으로 사거리 끝까지: 그 줄 위의 모든 버그 (사라진 것은 빼고)
       const len = Math.hypot(tx - x, ty - y) || 1;
@@ -565,7 +687,11 @@ export function step(s: State): void {
       const bounty = Math.max(1, Math.round(def.bounty * bountyScale * (def.boss ? ECONOMY.boss : 1)));
       s.money += bounty;
       s.kills++;
-      s.events.push({ t: 'kill', x, y, kind: e.kind, bounty });
+      if (e.fell) {
+        // 낭떠러지로 떨어졌다: 쓰러진 것으로 친다
+        s.events.push({ t: 'fall', x, y, dx: e.fell[0], dy: e.fell[1], kind: e.kind, bounty });
+        if (!SHOVE_RULES.splitOnFall) return false;
+      } else s.events.push({ t: 'kill', x, y, kind: e.kind, bounty });
       if (def.splits) for (let i = 0; i < def.splits.count; i++) born.push([def.splits.kind, Math.max(0, e.dist - i * 0.25)]);
       return false;
     }
@@ -574,6 +700,7 @@ export function step(s: State): void {
     let speed = def.speed * e.slow;
     if (def.enrage && e.hp < e.maxHp / 2) speed *= def.enrage;
     if (e.stunImmune > 0) e.stunImmune = Math.max(0, e.stunImmune - dt);
+    if (e.knockImmune > 0) e.knockImmune = Math.max(0, e.knockImmune - dt);
     if (e.stunLeft > 0) {
       e.stunLeft = Math.max(0, e.stunLeft - dt);
       speed = 0;

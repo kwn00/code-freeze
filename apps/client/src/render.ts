@@ -103,7 +103,7 @@ export class Renderer {
 
   private bakeFloor(map: MapId): HTMLCanvasElement {
     const s = this.scale;
-    const { tiles } = mapGeo(map);
+    const { tiles, pits, spikes } = mapGeo(map);
     const c = document.createElement('canvas');
     c.width = COLS * TILE * s;
     c.height = ROWS * TILE * s;
@@ -122,6 +122,19 @@ export class Renderer {
         if (tiles.has(`${col},${r}`)) {
           g.fillStyle = C.path;
           g.fillRect(x, y, TILE * s, TILE * s);
+          continue;
+        }
+        // (임시) 2.2.0 낭떠러지·가시 그림은 그리는 중이다
+        if (pits.has(`${col},${r}`)) {
+          g.fillStyle = '#11111b';
+          g.fillRect(x, y, TILE * s, TILE * s);
+          continue;
+        }
+        if (spikes.has(`${col},${r}`)) {
+          g.fillStyle = '#45475a';
+          g.fillRect(x, y, TILE * s, TILE * s);
+          g.fillStyle = '#f38ba8';
+          for (let i = 2; i < TILE; i += 5) g.fillRect(x + i * s, y + 4 * s, 2 * s, 8 * s);
           continue;
         }
         if ((col + r) % 2 === 0) {
@@ -179,6 +192,14 @@ export class Renderer {
       } else if (e.t === 'kill') {
         this.fx.push({ kind: 'pop', x: e.x, y: e.y, color: '#f38ba8', born: now, life: 220 });
         this.fx.push({ kind: 'text', x: e.x, y: e.y - 0.3, text: `+${e.bounty}`, color: '#f9e2af', born: now, life: 650 });
+      } else if (e.t === 'fall') {
+        // (임시) 2.2.0 효과는 그리는 중이다
+        this.fx.push({ kind: 'pop', x: e.x + e.dx * 0.8, y: e.y + e.dy * 0.8, color: '#6c7086', born: now, life: 300 });
+        this.fx.push({ kind: 'text', x: e.x, y: e.y - 0.3, text: `+${e.bounty}`, color: '#f9e2af', born: now, life: 650 });
+      } else if (e.t === 'shove') {
+        this.fx.push({ kind: 'ring', x: e.x, y: e.y, r: e.r, color: '#fab387', born: now, life: 240 });
+      } else if (e.t === 'slam') {
+        this.fx.push({ kind: 'pop', x: e.x + e.dx * 0.4, y: e.y + e.dy * 0.4, color: e.hazard === 'spike' ? '#f38ba8' : '#cdd6f4', born: now, life: 180 });
       } else if (e.t === 'leak') {
         this.shake = 6;
         // 마지막으로 그린 맵의 prod 위에 (효과는 그 판의 상태와 함께 온다)

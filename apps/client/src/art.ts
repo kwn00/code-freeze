@@ -430,6 +430,9 @@ export const TOWER_ART: Record<TowerId, string[]> = {
   regex: TOWER_REGEX,
   freeze: TOWER_FREEZE,
   lb: TOWER_LB,
+  // (임시) 2.2.0 그림은 그리는 중이다
+  revert: TOWER_LOG,
+  force: TOWER_FIREWALL,
 };
 
 /** 탄 */

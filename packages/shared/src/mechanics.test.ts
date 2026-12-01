@@ -6,7 +6,7 @@ import { MAX_ENEMIES, build, clearedOf, isPhased, isUnlocked, newGame, recordedT
 import { parseClientMsg } from './protocol';
 
 function enemy(s: State, kind: Enemy['kind'], dist: number, hp?: number): Enemy {
-  const e: Enemy = { id: s.nextId++, kind, hp: hp ?? ENEMIES[kind].hp, maxHp: hp ?? ENEMIES[kind].hp, dist, slow: 1, burnDps: 0, burnLeft: 0, flash: 0, stunLeft: 0, stunImmune: 0, age: 0 };
+  const e: Enemy = { id: s.nextId++, kind, hp: hp ?? ENEMIES[kind].hp, maxHp: hp ?? ENEMIES[kind].hp, dist, slow: 1, burnDps: 0, burnLeft: 0, flash: 0, stunLeft: 0, stunImmune: 0, age: 0, knockImmune: 0 };
   s.enemies.push(e);
   return e;
 }

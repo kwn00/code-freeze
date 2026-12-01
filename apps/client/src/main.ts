@@ -556,6 +556,7 @@ function handleEvents(now: number): void {
         audio.play('shoot');
         break;
       case 'kill':
+      case 'fall':
         audio.play('kill');
         break;
       case 'leak':
