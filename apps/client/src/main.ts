@@ -151,6 +151,8 @@ function fitTowerBar(): void {
   const n = TOWER_IDS.length;
   const cols = bar.clientWidth >= n * TOWER_BTN_MIN ? n : Math.ceil(n / 2);
   if (bar.style.getPropertyValue('--cols') !== String(cols)) bar.style.setProperty('--cols', String(cols));
+  // 두 줄이면 버튼을 낮게 (style.css): 넓은 화면에서도 독이 좁으면(768~999px 폭) 두 줄이 되는데, 큰 버튼이 두 줄로 쌓이면 독이 높아져 맵이 작아진다
+  bar.classList.toggle('is-two-rows', cols < n);
 }
 new ResizeObserver(fitTowerBar).observe($('build-bar'));
 fitTowerBar();

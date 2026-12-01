@@ -899,6 +899,35 @@ body {
     text-align: center;
   }
 }
+/*
+ * 넓은 화면이라도 버튼 줄이 두 줄이면 (768~999px 폭: 독 칸이 좁아 다섯씩 두 줄) 위와 같은 낮은 버튼으로.
+ * 큰 버튼이 두 줄로 쌓이면 독이 높아져 맵이 한 배율 작아진다. is-two-rows 는 main.ts 의 fitTowerBar 가 붙인다 (2.2.0)
+ */
+.dock__towers.is-two-rows .tower-btn {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 1fr);
+  grid-template-areas: '. art cost .' 'name name name name';
+  column-gap: 2px;
+  row-gap: 1px;
+  align-items: center;
+  min-height: 42px;
+  padding: 4px 2px 3px;
+  line-height: 1.2;
+}
+.dock__towers.is-two-rows .tower-btn canvas {
+  grid-area: art;
+  width: 24px !important;
+  height: 24px !important;
+}
+.dock__towers.is-two-rows .tower-btn__cost {
+  grid-area: cost;
+  align-self: end;
+}
+.dock__towers.is-two-rows .tower-btn__name {
+  grid-area: name;
+  display: block !important;
+  text-align: center;
+}
 
 /* ── 순위표: 시즌 탭, 타워 그림 ── */
 .board__tabs {
