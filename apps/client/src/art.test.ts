@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ENEMY_IDS, TOWER_IDS } from '@code-freeze/shared';
-import { ENEMY_ART, PAL, TOWER_ART, PROD_SERVER, DEV, SHOT_ART } from './art';
+import { ENEMY_ART, PAL, TOWER_ART, PROD_SERVER, DEV, SHOT_ART, SPIKE_TILE } from './art';
 
 test('그림은 모두 네모이고 팔레트에 있는 글자만 쓴다', () => {
   const all: [string, readonly string[]][] = [
@@ -10,6 +10,7 @@ test('그림은 모두 네모이고 팔레트에 있는 글자만 쓴다', () =>
     ...Object.entries(SHOT_ART).map(([k, v]) => [k, v!] as [string, string[]]),
     ['prod', PROD_SERVER],
     ['dev', DEV],
+    ['spikes', SPIKE_TILE],
   ];
   for (const [name, rows] of all) {
     const w = rows[0]!.length;
@@ -19,4 +20,12 @@ test('그림은 모두 네모이고 팔레트에 있는 글자만 쓴다', () =>
     }
   }
   for (const id of TOWER_IDS) assert.equal(TOWER_ART[id].length, 14, `${id} 높이`);
+  // 맵 칸 그림은 칸 하나 크기 (16×16)
+  assert.equal(SPIKE_TILE.length, 16);
+  assert.equal(SPIKE_TILE[0]!.length, 16);
+});
+
+test('타워 그림은 타워마다 다르다 (새 타워가 다른 타워의 그림을 빌려 쓰지 않는다)', () => {
+  const seen = new Set(TOWER_IDS.map((id) => TOWER_ART[id].join('\n')));
+  assert.equal(seen.size, TOWER_IDS.length);
 });

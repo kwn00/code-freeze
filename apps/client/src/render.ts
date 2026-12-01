@@ -2,7 +2,7 @@
  * 캔버스 그리기. 맵(9×13 칸)을 정수 배율로 키워서 픽셀이 뭉개지지 않게 한다.
  * 논리 좌표: 칸 하나 = TILE(16) 픽셀. 화면 좌표 = 논리 × scale + 여백.
  */
-import { COLS, ENEMIES, ROWS, TILE, TOWERS, type TowerId } from '@code-freeze/shared';
+import { COLS, ENEMIES, ROWS, TILE, TOWERS, type EnemyId, type TowerId } from '@code-freeze/shared';
 import { DEFAULT_MAP, enemyPos, mapGeo, type GameEvent, type MapId, type State } from '@code-freeze/shared';
 import type { Sprites } from './sprites';
 
@@ -24,20 +24,62 @@ const C = {
   text: '#cdd6f4',
 };
 
+/** 낭떠러지 색: art.ts 의 PAL (k, n, m, d) 과 style.css 의 :root (--panel, --bg-2) */
+const PIT = {
+  void: '#11111b',
+  speck: '#313244',
+  lip: '#7f849c',
+  wall: '#585b70',
+  wall2: '#45475a',
+  wall3: '#181825',
+  edge: '#585b70',
+};
+
 const GLYPHS = ['{ }', '</>', '//', ';', '=>', '0x', '[]', '&&', '()', '#!', '::', '!='];
 
 interface Fx {
-  kind: 'pop' | 'beam' | 'text' | 'ring';
+  /**
+   * pop: 작은 터짐 / beam: 빔 / text: 떠오르는 글자 / ring: 퍼지는 고리 /
+   * knock: 뒤로 밀린 자국 (x,y → x2,y2) / shock: 밀치는 충격파 / debris: 부딪혀 튀는 조각 (dx,dy 쪽 벽) /
+   * crumble: 낭떠러지 가장자리에서 떨어지는 부스러기 / fall: 낭떠러지로 떨어지는 버그 (x,y → 구멍 x2,y2)
+   */
+  kind: 'pop' | 'beam' | 'text' | 'ring' | 'knock' | 'shock' | 'debris' | 'crumble' | 'fall';
   x: number;
   y: number;
   x2?: number;
   y2?: number;
   r?: number;
+  dx?: number;
+  dy?: number;
   text?: string;
+  enemy?: EnemyId;
   color: string;
+  /** 이때부터 그린다 (앞으로의 시각이면 그때까지 기다린다) */
   born: number;
   life: number;
 }
+
+/** 밀쳐져 부딪힌 버그가 그 쪽으로 잠깐 밀렸다 돌아온다 (낭떠러지에서 버티면 휘청인다) */
+interface Bump {
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  wobble: boolean;
+  born: number;
+  life: number;
+  /** 처음 그릴 때 가장 가까운 버그로 정한다 */
+  id?: number;
+}
+
+/** 효과 수 한도: 많이 밀치고 부딪혀도 그리기가 느려지지 않게 (넘치면 오래된 것부터 버린다) */
+const MAX_FX = 300;
+const MAX_BUMPS = 64;
+
+/** 빔 색 (타워마다) */
+const BEAM: Partial<Record<TowerId, string>> = { regex: '#cba6f7', lb: '#94e2d5', revert: '#f9e2af' };
+
+const easeOut = (k: number): number => 1 - (1 - k) * (1 - k);
 
 function hash(a: number, b: number): number {
   let h = (a * 374761393 + b * 668265263) | 0;
@@ -58,6 +100,9 @@ export class Renderer {
   ox = 0;
   oy = 0;
   private fx: Fx[] = [];
+  private bumps: Bump[] = [];
+  /** 밀치는 타워가 마지막으로 밀친 때 ("col,row" → 시각): 장갑이 앞으로 나간다 */
+  private punched = new Map<string, number>();
   private floor: HTMLCanvasElement | null = null;
   /** floor 를 구운 맵 (맵이 바뀌면 다시 굽는다) */
   private floorMap: MapId | null = null;
@@ -101,6 +146,46 @@ export class Renderer {
     return (axis === 'x' ? this.ox : this.oy) + Math.round(v * TILE * this.scale);
   }
 
+  /**
+   * 낭떠러지 칸 (/dev/null): 바닥이 보이지 않는 검은 구멍. 위에서 비스듬히 내려다보는 모양이라
+   * 먼 쪽(위) 벽이 밝게 보이고, 나머지 쪽은 가장자리 선만 보인다. 옆 칸도 낭떠러지면 그쪽은 열어 둬서 큰 구멍 하나로 이어진다
+   */
+  private drawPit(g: CanvasRenderingContext2D, col: number, row: number, pits: ReadonlySet<string>): void {
+    const s = this.scale;
+    const x = col * TILE * s;
+    const y = row * TILE * s;
+    const open = (c: number, r: number): boolean => pits.has(`${c},${r}`);
+    const rect = (color: string, px: number, py: number, w: number, h: number): void => {
+      g.fillStyle = color;
+      g.fillRect(x + px * s, y + py * s, w * s, h * s);
+    };
+    rect(PIT.void, 0, 0, TILE, TILE);
+    // 깊은 곳에 흩어진 비트 (사라진 데이터)
+    const h = hash(col * 7 + 3, row * 11 + 5);
+    rect(PIT.speck, 3 + (h % 9), 8 + ((h >>> 4) % 6), 1, 1);
+    rect(PIT.speck, 2 + ((h >>> 8) % 11), 11 + ((h >>> 12) % 4), 1, 1);
+    if (!open(col, row - 1)) {
+      // 먼 쪽 벽: 위 가장자리에서 어둠으로
+      rect(PIT.lip, 0, 0, TILE, 1);
+      rect(PIT.wall, 0, 1, TILE, 2);
+      rect(PIT.wall2, 0, 3, TILE, 2);
+      rect(PIT.wall3, 0, 5, TILE, 1);
+      // 벽에 금 (칸마다 조금씩 다르게)
+      rect(PIT.wall2, 2 + (h % 5), 1, 1, 2);
+      rect(PIT.wall3, 9 + ((h >>> 3) % 5), 3, 1, 2);
+    }
+    const top = open(col, row - 1) ? 0 : 5;
+    if (!open(col - 1, row)) {
+      rect(PIT.edge, 0, 0, 1, TILE);
+      rect(PIT.wall3, 1, top, 1, TILE - top);
+    }
+    if (!open(col + 1, row)) {
+      rect(PIT.edge, TILE - 1, 0, 1, TILE);
+      rect(PIT.wall3, TILE - 2, top, 1, TILE - top);
+    }
+    if (!open(col, row + 1)) rect(PIT.edge, 0, TILE - 1, TILE, 1);
+  }
+
   private bakeFloor(map: MapId): HTMLCanvasElement {
     const s = this.scale;
     const { tiles, pits, spikes } = mapGeo(map);
@@ -124,17 +209,12 @@ export class Renderer {
           g.fillRect(x, y, TILE * s, TILE * s);
           continue;
         }
-        // (임시) 2.2.0 낭떠러지·가시 그림은 그리는 중이다
         if (pits.has(`${col},${r}`)) {
-          g.fillStyle = '#11111b';
-          g.fillRect(x, y, TILE * s, TILE * s);
+          this.drawPit(g, col, r, pits);
           continue;
         }
         if (spikes.has(`${col},${r}`)) {
-          g.fillStyle = '#45475a';
-          g.fillRect(x, y, TILE * s, TILE * s);
-          g.fillStyle = '#f38ba8';
-          for (let i = 2; i < TILE; i += 5) g.fillRect(x + i * s, y + 4 * s, 2 * s, 8 * s);
+          g.drawImage(this.spr.spikes, x, y, TILE * s, TILE * s);
           continue;
         }
         if ((col + r) % 2 === 0) {
@@ -178,38 +258,80 @@ export class Renderer {
     if (alpha !== 1) this.ctx.globalAlpha = 1;
   }
 
+  private addFx(f: Fx): void {
+    if (this.fx.length >= MAX_FX) this.fx.splice(0, this.fx.length - MAX_FX + 1);
+    this.fx.push(f);
+  }
+
+  /** 버그가 떨어진 낭떠러지 칸의 가운데. 좌표는 소수 둘째 자리로 반올림되어 오므로 칸 경계 근처는 옆 칸도 본다 */
+  private pitCenter(x: number, y: number, dx: number, dy: number): [number, number] {
+    const { pits } = mapGeo(this.floorMap ?? DEFAULT_MAP);
+    for (const [ox, oy] of [[0, 0], [-0.02, -0.02], [0.02, 0.02], [-0.02, 0.02], [0.02, -0.02]] as const) {
+      const c = Math.floor(x + ox) + dx;
+      const r = Math.floor(y + oy) + dy;
+      if (pits.has(`${c},${r}`)) return [c + 0.5, r + 0.5];
+    }
+    return [x + dx * 0.9, y + dy * 0.9];
+  }
+
   /** 시뮬레이션이 남긴 일을 효과로 바꾼다 */
   consume(events: readonly GameEvent[], now: number): void {
     for (const e of events) {
       if (e.t === 'hit') {
-        if (e.splash > 0) this.fx.push({ kind: 'ring', x: e.x, y: e.y, r: e.splash, color: '#a6e3a1', born: now, life: 260 });
-        else this.fx.push({ kind: 'pop', x: e.x, y: e.y, color: '#f9e2af', born: now, life: 140 });
+        if (e.splash > 0) this.addFx({ kind: 'ring', x: e.x, y: e.y, r: e.splash, color: '#a6e3a1', born: now, life: 260 });
+        else this.addFx({ kind: 'pop', x: e.x, y: e.y, color: '#f9e2af', born: now, life: 140 });
       } else if (e.t === 'beam') {
-        const color = e.tower === 'regex' ? '#cba6f7' : e.tower === 'lb' ? '#94e2d5' : '#89dceb';
-        this.fx.push({ kind: 'beam', x: e.x1, y: e.y1, x2: e.x2, y2: e.y2, color, born: now, life: e.tower === 'ai' ? 160 : 200 });
+        this.addFx({ kind: 'beam', x: e.x1, y: e.y1, x2: e.x2, y2: e.y2, color: BEAM[e.tower] ?? '#89dceb', born: now, life: e.tower === 'ai' ? 160 : 200 });
       } else if (e.t === 'stun') {
-        this.fx.push({ kind: 'ring', x: e.x, y: e.y, r: e.r, color: '#eff1f5', born: now, life: 320 });
+        this.addFx({ kind: 'ring', x: e.x, y: e.y, r: e.r, color: '#eff1f5', born: now, life: 320 });
       } else if (e.t === 'kill') {
-        this.fx.push({ kind: 'pop', x: e.x, y: e.y, color: '#f38ba8', born: now, life: 220 });
-        this.fx.push({ kind: 'text', x: e.x, y: e.y - 0.3, text: `+${e.bounty}`, color: '#f9e2af', born: now, life: 650 });
-      } else if (e.t === 'fall') {
-        // (임시) 2.2.0 효과는 그리는 중이다
-        this.fx.push({ kind: 'pop', x: e.x + e.dx * 0.8, y: e.y + e.dy * 0.8, color: '#6c7086', born: now, life: 300 });
-        this.fx.push({ kind: 'text', x: e.x, y: e.y - 0.3, text: `+${e.bounty}`, color: '#f9e2af', born: now, life: 650 });
+        this.addFx({ kind: 'pop', x: e.x, y: e.y, color: '#f38ba8', born: now, life: 220 });
+        this.addFx({ kind: 'text', x: e.x, y: e.y - 0.3, text: `+${e.bounty}`, color: '#f9e2af', born: now, life: 650 });
+      } else if (e.t === 'knock') {
+        // 뒤로 밀렸다: 버그는 다음 상태까지 길을 따라 뒤로 미끄러진다 (view.ts). 여기서는 먼지와 노란 자국만
+        this.addFx({ kind: 'knock', x: e.x1, y: e.y1, x2: e.x2, y2: e.y2, color: '#f9e2af', born: now, life: 420 });
       } else if (e.t === 'shove') {
-        this.fx.push({ kind: 'ring', x: e.x, y: e.y, r: e.r, color: '#fab387', born: now, life: 240 });
+        this.addFx({ kind: 'shock', x: e.x, y: e.y, r: e.r, color: '#fab387', born: now, life: 300 });
+        this.punched.set(`${Math.floor(e.x)},${Math.floor(e.y)}`, now);
       } else if (e.t === 'slam') {
-        this.fx.push({ kind: 'pop', x: e.x + e.dx * 0.4, y: e.y + e.dy * 0.4, color: e.hazard === 'spike' ? '#f38ba8' : '#cdd6f4', born: now, life: 180 });
+        // 부딪힌 곳: 버그가 선 칸의 그쪽 가장자리
+        const ix = e.x + e.dx * 0.45;
+        const iy = e.y + e.dy * 0.45;
+        if (e.hazard === 'pit') {
+          // 무거워서 버텼다: 가장자리 부스러기만 떨어지고 버그는 휘청인다
+          this.addFx({ kind: 'crumble', x: ix, y: iy, dx: e.dx, dy: e.dy, color: '#7f849c', born: now, life: 420 });
+        } else if (e.hazard === 'spike') {
+          this.addFx({ kind: 'pop', x: ix, y: iy, color: '#eff1f5', born: now, life: 120 });
+          this.addFx({ kind: 'debris', x: ix, y: iy, dx: e.dx, dy: e.dy, color: '#f38ba8', born: now, life: 320 });
+        } else {
+          this.addFx({ kind: 'debris', x: ix, y: iy, dx: e.dx, dy: e.dy, color: '#9399b2', born: now, life: 260 });
+        }
+        if (this.bumps.length >= MAX_BUMPS) this.bumps.shift();
+        this.bumps.push({ x: e.x, y: e.y, dx: e.dx, dy: e.dy, wobble: e.hazard === 'pit', born: now, life: e.hazard === 'pit' ? 520 : 200 });
+      } else if (e.t === 'fall') {
+        // 낭떠러지로 떨어졌다: 그 버그가 구멍 쪽으로 밀려 작아지고 어두워지며 사라진다
+        const [cx, cy] = this.pitCenter(e.x, e.y, e.dx, e.dy);
+        this.addFx({ kind: 'fall', x: e.x, y: e.y, x2: cx, y2: cy, enemy: e.kind, color: '', born: now, life: 560 });
+        this.addFx({ kind: 'pop', x: cx, y: cy, color: '#585b70', born: now + 440, life: 200 });
+        this.addFx({ kind: 'text', x: e.x, y: e.y - 0.3, text: `+${e.bounty}`, color: '#f9e2af', born: now, life: 650 });
       } else if (e.t === 'leak') {
         this.shake = 6;
         // 마지막으로 그린 맵의 prod 위에 (효과는 그 판의 상태와 함께 온다)
         const [px, py] = mapGeo(this.floorMap ?? DEFAULT_MAP).prod;
-        this.fx.push({ kind: 'text', x: px + 0.5, y: py, text: `-${e.amount}`, color: '#f38ba8', born: now, life: 800 });
+        this.addFx({ kind: 'text', x: px + 0.5, y: py, text: `-${e.amount}`, color: '#f38ba8', born: now, life: 800 });
       }
     }
   }
 
-  draw(s: State, now: number, opts: { preview: Preview | null; selected: number | null }): void {
+  /**
+   * opts.hints: 밀치는 타워(지을 자리 미리보기, 또는 고른 타워)가 버그를 밀어 넣을 낭떠러지 · 가시 칸 ("col,row" → 종류). shove.ts
+   * opts.spots: 밀치는 타워를 고른 동안, 낭떠러지 · 가시를 쓸 수 있는 지을 자리 (점선 네모)
+   */
+  draw(
+    s: State,
+    now: number,
+    opts: { preview: Preview | null; selected: number | null; hints?: ReadonlyMap<string, 'pit' | 'spike'> | null; spots?: ReadonlySet<string> | null },
+  ): void {
     const ctx = this.ctx;
     const sc = this.scale;
     ctx.imageSmoothingEnabled = false;
@@ -234,6 +356,21 @@ export class Renderer {
     const sel = opts.selected !== null ? s.towers.find((t) => t.id === opts.selected) : undefined;
     if (sel) this.rangeCircle(sel.col + 0.5, sel.row + 0.5, TOWERS[sel.kind].levels[sel.level]!.range);
 
+    // 밀치는 타워를 고른 동안: 위험한 칸을 쓸 수 있는 빈 자리
+    if (opts.spots) {
+      ctx.strokeStyle = '#fab387';
+      ctx.lineWidth = sc;
+      ctx.setLineDash([2 * sc, 2 * sc]);
+      ctx.globalAlpha = 0.55 + 0.25 * Math.sin(now / 220);
+      for (const key of opts.spots) {
+        const [col, row] = key.split(',').map(Number) as [number, number];
+        if (s.towers.some((t) => t.col === col && t.row === row)) continue;
+        ctx.strokeRect(this.px(col, 'x') + 2.5 * sc, this.px(row, 'y') + 2.5 * sc, (TILE - 5) * sc, (TILE - 5) * sc);
+      }
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    }
+
     // 지을 자리 미리보기
     const pv = opts.preview;
     if (pv) {
@@ -242,6 +379,7 @@ export class Renderer {
       this.rangeCircle(pv.col + 0.5, pv.row + 0.5, TOWERS[pv.kind].levels[0]!.range);
       this.blit(this.spr.tower[pv.kind], pv.col + 0.5, pv.row + 0.5, 0.55);
     }
+    if (opts.hints) this.hazardMarks(opts.hints, now);
 
     // 타워 (위에서 아래 순서로 그려서 겹침이 자연스럽게)
     const towers = [...s.towers].sort((a, b) => a.row - b.row);
@@ -256,7 +394,13 @@ export class Renderer {
         ctx.fill();
       }
       const bob = t.kind === 'duck' ? Math.round(Math.sin(now / 300 + t.id) * 0.6) / TILE : 0;
-      this.blit(this.spr.tower[t.kind], t.col + 0.5, t.row + 0.5 + bob);
+      // 밀치는 타워: 밀친 직후 장갑이 앞으로 두 픽셀 나갔다 돌아온다
+      let punch = 0;
+      if (def.attack === 'shove') {
+        const at = this.punched.get(`${t.col},${t.row}`);
+        if (at !== undefined && now - at < 180) punch = Math.round(Math.sin(((now - at) / 180) * Math.PI) * 2) / TILE;
+      }
+      this.blit(this.spr.tower[t.kind], t.col + 0.5 + punch, t.row + 0.5 + bob);
       // 단계 표시: 오른쪽 아래 점
       for (let i = 0; i < t.level; i++) {
         ctx.fillStyle = '#11111b';
@@ -273,8 +417,17 @@ export class Renderer {
 
     // 버그 (멀리 간 것을 위에)
     const enemies = [...s.enemies].sort((a, b) => a.dist - b.dist);
+    const bumpOf = this.resolveBumps(s, now);
     for (const e of enemies) {
-      const [x, y] = enemyPos(s, e);
+      let [x, y] = enemyPos(s, e);
+      const b = bumpOf.get(e.id);
+      if (b) {
+        // 부딪힌 쪽으로 잠깐 밀렸다 돌아온다 / 낭떠러지 끝에서 휘청인다
+        const k = (now - b.born) / b.life;
+        const off = b.wobble ? Math.sin(k * Math.PI * 5) * (1 - k) * 0.14 : Math.sin(k * Math.PI) * 0.2;
+        x += b.dx * off;
+        y += b.dy * off;
+      }
       // 맵 바깥(들어오는 곳)에 있는 동안은 그리지 않는다. 위에서도 옆에서도 들어온다
       if (y < -0.2 || x < -0.2 || x > COLS + 0.2 || y > ROWS + 0.2) continue;
       const def = ENEMIES[e.kind];
@@ -311,6 +464,7 @@ export class Renderer {
     // 효과
     this.fx = this.fx.filter((f) => now - f.born < f.life);
     for (const f of this.fx) {
+      if (now < f.born) continue;
       const k = (now - f.born) / f.life;
       ctx.globalAlpha = 1 - k;
       if (f.kind === 'pop') {
@@ -343,9 +497,131 @@ export class Renderer {
         ctx.fillText(f.text!, this.px(f.x, 'x') + sc, y + sc);
         ctx.fillStyle = f.color;
         ctx.fillText(f.text!, this.px(f.x, 'x'), y);
+      } else if (f.kind === 'knock') {
+        // 밀리기 전 자리에서 먼지가 일고, 밀린 자리까지 노란 점이 남았다 사라진다
+        const sq = (cx: number, cy: number, size: number, color: string): void => {
+          ctx.fillStyle = color;
+          ctx.fillRect(Math.round(this.px(cx, 'x') - (size * sc) / 2), Math.round(this.px(cy, 'y') - (size * sc) / 2), size * sc, size * sc);
+        };
+        const spread = 0.12 + easeOut(k) * 0.3;
+        for (const [ox, oy] of [[-1, 0.4], [1, 0.4], [-0.6, -0.5], [0.6, -0.5]] as const) sq(f.x + ox * spread, f.y + oy * spread + k * 0.1, 2, '#7f849c');
+        for (let i = 1; i <= 3; i++) {
+          const t = i / 4;
+          sq(f.x + (f.x2! - f.x) * t, f.y + (f.y2! - f.y) * t, i === 3 ? 3 : 2, f.color);
+        }
+      } else if (f.kind === 'shock') {
+        // 충격파: 굵은 고리 하나와 뒤따르는 가는 고리
+        const cx = this.px(f.x, 'x');
+        const cy = this.px(f.y, 'y');
+        const R = (f.r ?? 1) * TILE * sc;
+        ctx.strokeStyle = f.color;
+        ctx.lineWidth = Math.max(1, Math.round((1 - k) * 3)) * sc;
+        ctx.beginPath();
+        ctx.arc(cx, cy, R * (0.25 + 0.75 * easeOut(k)), 0, Math.PI * 2);
+        ctx.stroke();
+        const k2 = Math.max(0, k - 0.25) / 0.75;
+        if (k2 > 0) {
+          ctx.lineWidth = sc;
+          ctx.beginPath();
+          ctx.arc(cx, cy, R * (0.2 + 0.7 * easeOut(k2)), 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      } else if (f.kind === 'debris') {
+        // 부딪힌 벽에서 조각이 되튀어 흩어진다 (벽 = 회색, 가시 = 빨강)
+        const dx = f.dx ?? 0;
+        const dy = f.dy ?? 0;
+        const d = easeOut(k) * 0.42;
+        ctx.fillStyle = f.color;
+        for (let i = -2; i <= 2; i++) {
+          const ax = -dx * 0.7 + -dy * i * 0.55;
+          const ay = -dy * 0.7 + dx * i * 0.55;
+          const px = this.px(f.x + ax * d, 'x');
+          const py = this.px(f.y + ay * d + k * k * 0.25, 'y');
+          const size = (i === 0 ? 3 : 2) * sc;
+          ctx.fillRect(Math.round(px - size / 2), Math.round(py - size / 2), size, size);
+        }
+      } else if (f.kind === 'crumble') {
+        // 낭떠러지 가장자리의 부스러기가 구멍 속으로 떨어진다
+        const dx = f.dx ?? 0;
+        const dy = f.dy ?? 0;
+        ctx.fillStyle = f.color;
+        for (let i = -1; i <= 1; i++) {
+          const t = Math.min(1, Math.max(0, k * 1.3 - Math.abs(i) * 0.15));
+          const px = this.px(f.x + dx * t * 0.35 + -dy * i * 0.25, 'x');
+          const py = this.px(f.y + dy * t * 0.35 + dx * i * 0.25 + t * 0.1, 'y');
+          const size = Math.max(1, Math.round((1 - t) * 2 + 0.5)) * sc;
+          ctx.fillRect(Math.round(px - size / 2), Math.round(py - size / 2), size, size);
+        }
+      } else if (f.kind === 'fall' && f.enemy) {
+        // 구멍 쪽으로 밀려가다(앞 35%) 작아지고 어두워지며 가라앉는다
+        ctx.globalAlpha = 1;
+        const m = easeOut(Math.min(1, k / 0.35));
+        const sink = Math.max(0, (k - 0.2) / 0.8);
+        const cx = f.x + (f.x2! - f.x) * m;
+        const cy = f.y + (f.y2! - f.y) * m + sink * 0.12;
+        const size = 1 - 0.85 * sink;
+        const img = this.spr.enemy[f.enemy];
+        if (img) {
+          const w = Math.max(1, Math.round(img.width * sc * size));
+          const h = Math.max(1, Math.round(img.height * sc * size));
+          const ix = Math.round(this.px(cx, 'x') - w / 2);
+          const iy = Math.round(this.px(cy, 'y') - h / 2);
+          ctx.drawImage(img, ix, iy, w, h);
+          ctx.globalAlpha = Math.min(1, sink * 1.4);
+          ctx.drawImage(this.spr.enemyShade[f.enemy], ix, iy, w, h);
+        }
       }
       ctx.globalAlpha = 1;
     }
+  }
+
+  /** 부딪힘 효과를 그 자리에 가장 가까운 버그에게 붙인다 (처음 한 번). 버그 id → 부딪힘 */
+  private resolveBumps(s: State, now: number): Map<number, Bump> {
+    const out = new Map<number, Bump>();
+    if (!this.bumps.length) return out;
+    this.bumps = this.bumps.filter((b) => now - b.born < b.life);
+    for (const b of this.bumps) {
+      if (b.id === undefined) {
+        let best = 0.8 * 0.8;
+        b.id = -1;
+        for (const e of s.enemies) {
+          const [x, y] = enemyPos(s, e);
+          const d = (x - b.x) ** 2 + (y - b.y) ** 2;
+          if (d < best) {
+            best = d;
+            b.id = e.id;
+          }
+        }
+      }
+      if (b.id >= 0) out.set(b.id, b);
+    }
+    return out;
+  }
+
+  /** 밀쳐 넣을 칸: 칸 네 귀퉁이에 깜빡이는 꺾쇠 (낭떠러지 = 흰색, 가시 = 빨강) */
+  private hazardMarks(hints: ReadonlyMap<string, 'pit' | 'spike'>, now: number): void {
+    const ctx = this.ctx;
+    const sc = this.scale;
+    ctx.globalAlpha = 0.65 + 0.35 * Math.sin(now / 140);
+    const len = 5 * sc;
+    const w = 2 * sc;
+    for (const [key, kind] of hints) {
+      const [col, row] = key.split(',').map(Number) as [number, number];
+      const x0 = this.px(col, 'x') + sc;
+      const y0 = this.px(row, 'y') + sc;
+      const x1 = this.px(col + 1, 'x') - sc;
+      const y1 = this.px(row + 1, 'y') - sc;
+      for (const color of ['#11111b', kind === 'pit' ? '#eff1f5' : '#f38ba8']) {
+        // 외곽선 색을 한 픽셀 밀어 먼저 그려 어두운 바닥 위에서도 보이게
+        const o = color === '#11111b' ? sc : 0;
+        ctx.fillStyle = color;
+        for (const [cx, cy, sx, sy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x0, y1, 1, -1], [x1, y1, -1, -1]] as const) {
+          ctx.fillRect(sx > 0 ? cx + o : cx - len + o, sy > 0 ? cy + o : cy - w + o, len, w);
+          ctx.fillRect(sx > 0 ? cx + o : cx - w + o, sy > 0 ? cy + o : cy - len + o, w, len);
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
   }
 
   private rangeCircle(cx: number, cy: number, range: number): void {

@@ -30,9 +30,10 @@ export function stepMap(map: MapId, key: string): MapId | null {
  * 칸 하나 = t 픽셀. 바닥은 투명(뒤의 배경색), 칸 귀퉁이에 점 'd'.
  * 길은 외곽선 'k' 안에 밝은 줄 'n' (t 가 3 보다 작으면 외곽선 없이), 버그가 들어오는 첫 칸의 줄은 'r',
  * prod 서버는 'k' 테두리 안에 'u'.
+ * 낭떠러지(2.2.0)는 'd' 로 두른 검은 구멍 'k', 가시는 'e' 와 'k' 의 바둑판 (가운데는 늘 'e').
  */
 export function mapThumb(map: MapId, t: number): string[] {
-  const { path, tiles, prod } = mapGeo(map);
+  const { path, tiles, prod, pits, spikes } = mapGeo(map);
   const W = COLS * t;
   const H = ROWS * t;
   const g: string[][] = Array.from({ length: H }, () => Array<string>(W).fill('.'));
@@ -47,7 +48,21 @@ export function mapThumb(map: MapId, t: number): string[] {
     for (let col = 0; col < COLS; col++) {
       const key = `${col},${row}`;
       if (tiles.has(key)) fill(col, row, 'k');
-      else if (t >= 3) put(col * t, row * t, 'd');
+      else if (pits.has(key)) {
+        // 검은 구멍. 가장자리(옆 칸이 낭떠러지가 아닌 쪽)는 'd' 로 둘러 구멍처럼 보이게 (t 가 3 보다 작으면 위쪽만)
+        fill(col, row, 'k');
+        const rim = (c: number, r: number): boolean => !pits.has(`${c},${r}`);
+        for (let i = 0; i < t; i++) {
+          if (rim(col, row - 1)) put(col * t + i, row * t, 'd');
+          if (t < 3) continue;
+          if (rim(col, row + 1)) put(col * t + i, row * t + t - 1, 'd');
+          if (rim(col - 1, row)) put(col * t, row * t + i, 'd');
+          if (rim(col + 1, row)) put(col * t + t - 1, row * t + i, 'd');
+        }
+      } else if (spikes.has(key)) {
+        const h = Math.floor(t / 2);
+        for (let y = 0; y < t; y++) for (let x = 0; x < t; x++) put(col * t + x, row * t + y, (x + y + h + h) % 2 === 0 ? 'e' : 'k');
+      } else if (t >= 3) put(col * t, row * t, 'd');
     }
   }
   // 길의 가운데 줄: 꺾임점의 칸 가운데끼리 네모로 잇는다 (사이의 외곽선 자리도 메운다. 겹치는 길은 그대로 겹쳐 보인다)

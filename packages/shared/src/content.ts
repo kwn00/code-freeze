@@ -94,35 +94,36 @@ export const MAPS: Record<MapId, MapDef> = {
       [4, 11],
     ],
   },
-  // (임시) 2.2.0 위험한 칸 맵. 모양은 정하는 중이다
+  /**
+   * 2.2.0. 위에서 들어와 세로로 세 번 오르내린다. 길 옆에 낭떠러지(/dev/null) 셋과 가시 두 줄이 있다.
+   * 낭떠러지: 입구 길이 꺾이는 모서리(3,0), 왼쪽·오른쪽 가장자리(0,8)(8,8). 가시: 두 U자 굽이의 바깥쪽.
+   * 위험한 칸마다 길 건너편 칸에 강제 푸시를 지으면 밀어 넣을 수 있다. 그 칸들은 길이 꺾이는 안쪽이라 다른 타워에게도 좋은 자리다 (무엇을 지을지 고르는 재미)
+   */
   devnull: {
     id: 'devnull',
     name: '/dev/null',
     short: '/dev/null',
-    desc: '길 옆에 낭떠러지와 가시가 있어요. 밀치면 떨어져요',
+    desc: '길 옆에 낭떠러지와 가시가 있어요. 강제 푸시로 밀어 넣어요',
     path: [
       [4, -1],
-      [4, 3],
-      [1, 3],
-      [1, 7],
-      [7, 7],
-      [7, 11],
-      [3, 11],
-      [3, 12],
+      [4, 1],
+      [1, 1],
+      [1, 10],
+      [4, 10],
+      [4, 4],
+      [7, 4],
+      [7, 12],
     ],
     pits: [
-      [5, 1],
-      [5, 2],
-      [0, 4],
-      [0, 5],
+      [3, 0],
+      [0, 8],
       [8, 8],
-      [8, 9],
     ],
     spikes: [
-      [2, 6],
-      [3, 6],
-      [4, 8],
-      [5, 8],
+      [5, 3],
+      [6, 3],
+      [2, 11],
+      [3, 11],
     ],
   },
 };
@@ -163,7 +164,7 @@ export interface TowerLevel {
   stun?: number;
   /** 튕기기: 처음 맞힌 뒤 가까운 버그에게 이만큼 더 (로드 밸런서). 튕길 때마다 피해 ×0.8 */
   chain?: number;
-  /** 뒤로 밀기: 맞은 버그를 길을 따라 이만큼(칸) 뒤로 (git revert. 무거운 버그는 절반) */
+  /** 뒤로 밀기: 맞은 버그를 길을 따라 이만큼(칸) 뒤로 (git revert. 무거운 버그는 절반. 한 버그는 모두 합쳐 KNOCK_RULES.budget 칸까지) */
   knock?: number;
 }
 
@@ -302,20 +303,21 @@ export const TOWERS: Record<TowerId, TowerDef> = {
       { cost: 420, damage: 90, range: 3.5, cooldown: 0.9, chain: 7 },
     ],
   },
-  // (임시) 2.2.0 수치는 정하는 중이다
+  // 2.2.0 밀치는 타워. revert: 앞선 버그를 길 뒤로 되돌려 다른 타워가 더 오래 쏘게 한다 (한 버그는 모두 합쳐 KNOCK_RULES.budget 칸까지).
+  // force: 바로 옆 길의 버그를 건너편으로 밀친다. 보통 맵에서는 벽에 부딪혀 다치고, /dev/null 에서는 낭떠러지로 떨어지거나 가시에 찔린다
   revert: {
     id: 'revert',
     name: 'git revert',
     short: 'revert',
-    icon: '↩️',
-    desc: '맞은 버그를 길 뒤로 밀어낸다',
+    icon: '⏪',
+    desc: '앞선 버그를 길 뒤로 되돌린다 (한 버그는 3칸까지)',
     attack: 'knock',
     unlock: 3,
     levels: [
-      { cost: 100, damage: 8, range: 2.4, cooldown: 1.6, knock: 1.0 },
-      { cost: 90, damage: 14, range: 2.6, cooldown: 1.5, knock: 1.3 },
-      { cost: 140, damage: 22, range: 2.8, cooldown: 1.4, knock: 1.6 },
-      { cost: 300, damage: 40, range: 3.0, cooldown: 1.2, knock: 2.0 },
+      { cost: 100, damage: 18, range: 2.6, cooldown: 1.4, knock: 1.0 },
+      { cost: 90, damage: 30, range: 2.8, cooldown: 1.3, knock: 1.2 },
+      { cost: 150, damage: 50, range: 3.0, cooldown: 1.2, knock: 1.4 },
+      { cost: 320, damage: 95, range: 3.2, cooldown: 1.1, knock: 1.6 },
     ],
   },
   force: {
@@ -323,14 +325,15 @@ export const TOWERS: Record<TowerId, TowerDef> = {
     name: 'git push --force',
     short: '강제 푸시',
     icon: '💥',
-    desc: '둘레의 버그를 옆으로 밀친다 (벽·가시·낭떠러지)',
+    desc: '옆 길의 버그를 벽·가시·낭떠러지로 밀친다',
     attack: 'shove',
-    unlock: 8,
+    unlock: 4,
+    // 사거리 1.1: 위아래·옆으로 붙은 길 칸만 민다 (대각선은 닿지 않는다). 그래서 낭떠러지 하나에 바로 맞은편 한 칸뿐이다
     levels: [
-      { cost: 120, damage: 10, range: 1.4, cooldown: 2.5 },
-      { cost: 110, damage: 18, range: 1.6, cooldown: 2.3 },
-      { cost: 160, damage: 30, range: 1.8, cooldown: 2.1 },
-      { cost: 340, damage: 55, range: 2.0, cooldown: 1.8 },
+      { cost: 70, damage: 40, range: 1.1, cooldown: 3.0 },
+      { cost: 80, damage: 70, range: 1.1, cooldown: 2.7 },
+      { cost: 130, damage: 120, range: 1.1, cooldown: 2.4 },
+      { cost: 280, damage: 220, range: 1.1, cooldown: 2.0 },
     ],
   },
 };
@@ -400,7 +403,7 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
   off_by_one: { id: 'off_by_one', name: 'Off-by-one', hp: 16, speed: 1.9, armor: 0, bounty: 5, leak: 1 },
   null_ptr: { id: 'null_ptr', name: 'NullPointerException', hp: 70, speed: 0.75, armor: 2, bounty: 9, leak: 2 },
   merge_conflict: { id: 'merge_conflict', name: 'Merge Conflict', hp: 55, speed: 0.9, armor: 0, bounty: 8, leak: 2, splits: { kind: 'bug', count: 2 } },
-  mem_leak: { id: 'mem_leak', name: 'Memory Leak', hp: 90, speed: 0.8, armor: 0, bounty: 10, leak: 2, regen: 6 },
+  mem_leak: { id: 'mem_leak', name: 'Memory Leak', hp: 90, speed: 0.8, armor: 0, bounty: 10, leak: 2, regen: 6, heavy: true }, // 2.2.0 무겁다: 메모리를 잔뜩 먹어서 낭떠러지로 떨어지지 않는다
   tech_debt: { id: 'tech_debt', name: '기술 부채', hp: 260, speed: 0.45, armor: 6, bounty: 22, leak: 4, heavy: true },
   typo: { id: 'typo', name: '오타', hp: 8, speed: 2.2, armor: 0, bounty: 2, leak: 1 },
   flaky_test: { id: 'flaky_test', name: '깨지는 테스트', hp: 60, speed: 1.1, armor: 1, bounty: 9, leak: 2, phase: [2.0, 1.0] },

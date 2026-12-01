@@ -1,6 +1,6 @@
 /** 픽셀아트 스프라이트: 외부 이미지 없이 글자 격자(art.ts) → 오프스크린 캔버스로 굽는다 */
 import { ENEMY_IDS, TOWER_IDS, type EnemyId, type TowerId } from '@code-freeze/shared';
-import { DEV, ENEMY_ART, PAL, PROD_SERVER, SHOT_ART, TOWER_ART } from './art';
+import { DEV, ENEMY_ART, PAL, PROD_SERVER, SHOT_ART, SPIKE_TILE, TOWER_ART } from './art';
 
 export type Sprite = HTMLCanvasElement;
 
@@ -38,20 +38,26 @@ export interface Sprites {
   enemyFlash: Record<EnemyId, Sprite>;
   /** 얼어 있을 때 (하늘색으로 덧칠) */
   enemyFrozen: Record<EnemyId, Sprite>;
+  /** 낭떠러지로 떨어지며 어두워질 때 (외곽선 색으로 덧칠). 2.2.0 */
+  enemyShade: Record<EnemyId, Sprite>;
   tower: Record<TowerId, Sprite>;
   shot: Partial<Record<TowerId, Sprite>>;
   prod: Sprite;
   dev: Sprite;
+  /** 가시 칸 (16×16). 2.2.0 */
+  spikes: Sprite;
 }
 
 export function makeSprites(): Sprites {
   const enemy = {} as Record<EnemyId, Sprite>;
   const enemyFlash = {} as Record<EnemyId, Sprite>;
   const enemyFrozen = {} as Record<EnemyId, Sprite>;
+  const enemyShade = {} as Record<EnemyId, Sprite>;
   for (const id of ENEMY_IDS) {
     enemy[id] = bake(ENEMY_ART[id]);
     enemyFlash[id] = tint(enemy[id], '#ffffff');
     enemyFrozen[id] = tint(enemy[id], '#89dceb', 0.55);
+    enemyShade[id] = tint(enemy[id], '#11111b', 0.85);
   }
   const tower = {} as Record<TowerId, Sprite>;
   for (const id of TOWER_IDS) tower[id] = bake(TOWER_ART[id]);
@@ -60,5 +66,5 @@ export function makeSprites(): Sprites {
     const art = SHOT_ART[id];
     if (art) shot[id] = bake(art);
   }
-  return { enemy, enemyFlash, enemyFrozen, tower, shot, prod: bake(PROD_SERVER), dev: bake(DEV) };
+  return { enemy, enemyFlash, enemyFrozen, enemyShade, tower, shot, prod: bake(PROD_SERVER), dev: bake(DEV), spikes: bake(SPIKE_TILE) };
 }

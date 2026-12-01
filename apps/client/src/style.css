@@ -135,6 +135,8 @@ body {
   left: 50%;
   bottom: 8px;
   transform: translateX(-50%);
+  /* 왼쪽이 50% 라서 그냥 두면 무대의 절반 폭에서 줄이 바뀐다: 글 길이만큼 넓히되 무대를 넘지 않게 */
+  width: max-content;
   max-width: calc(100% - 24px);
   margin: 0;
   padding: 8px 14px;
@@ -168,13 +170,9 @@ body {
 }
 .dock__towers {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  /* 칸 수(--cols)는 main.ts 가 정한다: 자리가 넉넉하면 모든 타워를 한 줄에, 아니면 두 줄로 나눈다 (2.2.0) */
+  grid-template-columns: repeat(var(--cols, 5), minmax(0, 1fr));
   gap: 4px;
-}
-@media (min-width: 640px) and (min-height: 501px) {
-  .dock__towers {
-    grid-template-columns: repeat(8, 1fr);
-  }
 }
 .tower-btn.is-locked canvas {
   filter: grayscale(1) brightness(0.6);
@@ -210,6 +208,7 @@ body {
 }
 .tower-btn__cost {
   color: var(--yellow);
+  white-space: nowrap;
 }
 .tower-btn.is-active {
   background: #3d4a3f;
@@ -744,7 +743,22 @@ body {
     justify-content: center;
   }
   .dock__slot {
-    width: min(560px, 70%);
+    width: min(680px, 70%);
+  }
+  /*
+   * 안내 줄은 글 길이와 상관없이 같은 폭 (2.2.0). 글 폭을 따르면 긴 설명(git push --force)을 고를 때 타워 줄이 좁아져
+   * 칸 수가 10 → 5 로 바뀌고, 독이 높아져 맵이 작아진다 (1024 · 1100px 폭). 좁으면 네 줄까지 꺾는다 (독 높이를 넘지 않는다)
+   */
+  .dock__hint {
+    flex: 0 1 180px;
+    min-width: 0;
+    height: auto;
+    align-self: center;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
   }
   .tower-btn {
     font-size: 11px;
@@ -757,7 +771,8 @@ body {
 @media (orientation: landscape) and (max-height: 500px) {
   .app {
     display: grid;
-    grid-template-columns: 1fr minmax(260px, 42%);
+    /* 타워 버튼 다섯 개가 한 줄에 들어가게 (2.2.0: 타워 10). 맵은 높이에 맞춰 작아서 왼쪽 칸이 줄어도 된다 */
+    grid-template-columns: 1fr minmax(300px, 44%);
     grid-template-rows: auto 1fr;
   }
   .stage {
@@ -779,6 +794,18 @@ body {
   .dock__slot,
   .dock__actions {
     width: auto;
+  }
+  /* 오른쪽 칸은 세로로 넉넉하다: 안내 줄을 두 줄까지 (맵은 왼쪽에 화면 높이로 맞춰서 크기가 바뀌지 않는다) */
+  .dock__hint {
+    flex: none;
+    height: 32px;
+    align-self: stretch;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-box-pack: end;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
   .panel--title .story,
   .panel--title .title-art {
@@ -841,26 +868,35 @@ body {
   }
 }
 
-/* 좁은 화면: 두 줄이 되므로 버튼을 가로로 눕혀 높이를 아낀다 (그림 왼쪽, 이름과 값 오른쪽) */
+/*
+ * 좁은 화면: 두 줄이 되므로 버튼을 낮게 (그림과 값을 나란히, 그 아래에 이름). 누르는 칸은 높이 40px 이상
+ * (2.2.0: 타워 10 = 다섯씩 두 줄. 320px 폭에서도 이름이 들어가게)
+ */
 @media (max-width: 639px), (max-height: 500px) {
   .tower-btn {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-rows: auto auto;
-    column-gap: 3px;
-    row-gap: 0;
+    grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 1fr);
+    grid-template-areas: '. art cost .' 'name name name name';
+    column-gap: 2px;
+    row-gap: 1px;
     align-items: center;
-    justify-items: start;
-    padding: 3px 4px;
+    min-height: 42px;
+    padding: 4px 2px 3px;
     line-height: 1.2;
   }
   .tower-btn canvas {
-    grid-row: 1 / 3;
+    grid-area: art;
     width: 24px !important;
     height: 24px !important;
   }
+  .tower-btn__cost {
+    grid-area: cost;
+    align-self: end;
+  }
   .tower-btn__name {
+    grid-area: name;
     display: block !important;
+    text-align: center;
   }
 }
 
@@ -939,7 +975,8 @@ body {
 }
 .map-pick {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+  /* 맵 4개(2.2.0)가 320px 폭에서도 한 줄에 (두 줄이 되면 시작 버튼이 첫 화면 밖으로 밀린다) */
+  grid-template-columns: repeat(auto-fit, minmax(52px, 1fr));
   gap: 6px;
   padding: var(--px);
 }
@@ -988,6 +1025,17 @@ body {
   content: '* ';
   color: var(--green);
 }
+/* 좁은 곳 (320px 폭, 가로 폰): 맵 4개가 한 줄에 들어가게 이름을 조금 작게, '*' 는 빼고 테두리로만 고른 맵을 보인다 */
+@media (max-width: 360px), (max-height: 500px) {
+  .map-pick__opt {
+    padding-left: 3px;
+    padding-right: 3px;
+    font-size: 10px;
+  }
+  .map-pick__opt.is-on .map-pick__name::before {
+    content: none;
+  }
+}
 .map-info {
   min-height: 3em;
   margin: 0;
@@ -1005,7 +1053,7 @@ body {
   margin: 0 0 12px;
 }
 .map-pick--small {
-  grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(52px, 1fr));
 }
 .map-pick--small .map-pick__opt {
   gap: 3px;
@@ -1032,6 +1080,8 @@ body {
 .board__maps {
   flex: 1 1 100%;
   display: flex;
+  /* 맵이 늘면(2.2.0: 4개) 좁은 화면에서 다음 줄로: 옆으로 숨으면 고른 맵 칩이 화면 밖에 있을 수 있다 */
+  flex-wrap: wrap;
   gap: 6px;
   overflow-x: auto;
   scrollbar-width: none;
