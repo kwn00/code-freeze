@@ -18,6 +18,7 @@ export type Cell = readonly [number, number];
  * 맵 (2.1.0). 맵마다 다른 것은 버그가 걷는 길뿐이다: 타워·버그·웨이브·돈은 모든 맵이 같다.
  * - path: 꺾임점. 가로나 세로로만 꺾는다. 첫 점은 맵 바로 바깥(한 칸)에서 들어오고, 마지막 점이 prod 서버 (맵 안)
  * - 길은 한 칸에서 수직으로 엇갈려 지나갈 수 있다 (circular). 나란히 겹쳐 달리지는 않는다
+ * - pits·spikes (2.2.0): 길 바로 옆의 위험한 칸. 밀치는 타워로 버그를 밀어 넣는다
  * - id 는 순위표 저장소(DB)에 그대로 남는다. 한 번 내보낸 id 는 바꾸지 않는다
  */
 export interface MapDef {
@@ -29,11 +30,15 @@ export interface MapDef {
   /** 한 줄 설명 (쉬운 말) */
   desc: string;
   path: readonly Cell[];
+  /** 낭떠러지 칸 (2.2.0): 길 바로 옆. 여기로 밀쳐진 버그는 떨어진다 (무거운 버그·보스는 버틴다). 지을 수 없다 */
+  pits?: readonly Cell[];
+  /** 가시 칸 (2.2.0): 길 바로 옆. 여기로 밀쳐진 버그는 크게 다친다. 지을 수 없다 */
+  spikes?: readonly Cell[];
 }
 
-export type MapId = 'main' | 'circular' | 'hotfix';
+export type MapId = 'main' | 'circular' | 'hotfix' | 'devnull';
 /** 고르는 화면에 나오는 순서 */
-export const MAP_IDS: readonly MapId[] = ['main', 'circular', 'hotfix'];
+export const MAP_IDS: readonly MapId[] = ['main', 'circular', 'hotfix', 'devnull'];
 /** 2.1.0 전의 모든 판은 이 맵이었다 (저장소에 맵이 없는 예전 기록도 이 맵으로 읽는다) */
 export const DEFAULT_MAP: MapId = 'main';
 
@@ -89,6 +94,39 @@ export const MAPS: Record<MapId, MapDef> = {
       [4, 11],
     ],
   },
+  /**
+   * 2.2.0. 위에서 들어와 세로로 세 번 오르내린다. 길 옆에 낭떠러지(/dev/null) 셋과 가시 두 줄이 있다.
+   * 낭떠러지: 입구 길이 꺾이는 모서리(3,0), 왼쪽·오른쪽 가장자리(0,8)(8,8). 가시: 두 U자 굽이의 바깥쪽.
+   * 위험한 칸마다 붙은 길 칸의 건너편 칸에 강제 푸시를 지으면 밀어 넣을 수 있다 (모서리 (3,0) 은 두 길과 붙어 (5,0)·(3,2) 두 자리, 나머지는 한 자리).
+   * 그 자리들은 (입구 옆 (5,0) 을 빼면) 길이 꺾이는 안쪽이라 다른 타워에게도 좋은 자리다 (무엇을 지을지 고르는 재미)
+   */
+  devnull: {
+    id: 'devnull',
+    name: '/dev/null',
+    short: '/dev/null',
+    desc: '길 옆에 낭떠러지와 가시가 있어요. 강제 푸시로 밀어 넣어요',
+    path: [
+      [4, -1],
+      [4, 1],
+      [1, 1],
+      [1, 10],
+      [4, 10],
+      [4, 4],
+      [7, 4],
+      [7, 12],
+    ],
+    pits: [
+      [3, 0],
+      [0, 8],
+      [8, 8],
+    ],
+    spikes: [
+      [5, 3],
+      [6, 3],
+      [2, 11],
+      [3, 11],
+    ],
+  },
 };
 
 /** 이름이 맵 id 인지 (클라이언트·저장소에서 온 값을 확인할 때) */
@@ -102,8 +140,9 @@ export const START_LIVES = 20;
 /** 팔 때 돌려받는 비율 */
 export const SELL_RATE = 0.7;
 
-export type TowerId = 'log' | 'duck' | 'test' | 'ai' | 'firewall' | 'regex' | 'freeze' | 'lb';
-export const TOWER_IDS: readonly TowerId[] = ['log', 'duck', 'test', 'ai', 'firewall', 'regex', 'freeze', 'lb'];
+export type TowerId = 'log' | 'duck' | 'test' | 'ai' | 'firewall' | 'regex' | 'freeze' | 'lb' | 'revert' | 'force';
+/** 순서는 바꾸지 않는다: 순위표에 남는 타워 그림이 이 번호로 저장된다. 새 타워는 뒤에 붙인다 */
+export const TOWER_IDS: readonly TowerId[] = ['log', 'duck', 'test', 'ai', 'firewall', 'regex', 'freeze', 'lb', 'revert', 'force'];
 
 export interface TowerLevel {
   /** 이 단계로 짓거나 올리는 값 */
@@ -126,6 +165,8 @@ export interface TowerLevel {
   stun?: number;
   /** 튕기기: 처음 맞힌 뒤 가까운 버그에게 이만큼 더 (로드 밸런서). 튕길 때마다 피해 ×0.8 */
   chain?: number;
+  /** 뒤로 밀기: 맞은 버그를 길을 따라 이만큼(칸) 뒤로 (git revert. 무거운 버그는 절반. 한 버그는 모두 합쳐 KNOCK_RULES.budget 칸까지) */
+  knock?: number;
 }
 
 export interface TowerDef {
@@ -137,9 +178,10 @@ export interface TowerDef {
   desc: string;
   /**
    * 'shot' = 탄을 쏜다, 'beam' = 바로 맞힌다, 'aura' = 둘레 전체에 계속,
-   * 'line' = 대상 쪽으로 사거리 끝까지 곧게 뚫는다 (그 줄의 모든 버그), 'chain' = 맞히고 가까운 버그로 튕긴다
+   * 'line' = 대상 쪽으로 사거리 끝까지 곧게 뚫는다 (그 줄의 모든 버그), 'chain' = 맞히고 가까운 버그로 튕긴다,
+   * 'knock' = 맞히고 길 뒤로 민다, 'shove' = 둘레의 버그를 타워 반대쪽 옆으로 밀친다 (벽·가시에 부딪히거나 낭떠러지로 떨어진다)
    */
-  attack: 'shot' | 'beam' | 'aura' | 'line' | 'chain';
+  attack: 'shot' | 'beam' | 'aura' | 'line' | 'chain' | 'knock' | 'shove';
   /** 이 스프린트부터 지을 수 있다 (없으면 처음부터) */
   unlock?: number;
   levels: readonly TowerLevel[];
@@ -262,6 +304,39 @@ export const TOWERS: Record<TowerId, TowerDef> = {
       { cost: 420, damage: 90, range: 3.5, cooldown: 0.9, chain: 7 },
     ],
   },
+  // 2.2.0 밀치는 타워. revert: 앞선 버그를 길 뒤로 되돌려 다른 타워가 더 오래 쏘게 한다 (한 버그는 모두 합쳐 KNOCK_RULES.budget 칸까지).
+  // force: 바로 옆 길의 버그를 건너편으로 밀친다. 보통 맵에서는 벽에 부딪혀 다치고, /dev/null 에서는 낭떠러지로 떨어지거나 가시에 찔린다
+  revert: {
+    id: 'revert',
+    name: 'git revert',
+    short: 'revert',
+    icon: '⏪',
+    desc: '앞선 버그를 길 뒤로 되돌린다 (한 버그는 3칸까지)',
+    attack: 'knock',
+    unlock: 3,
+    levels: [
+      { cost: 100, damage: 18, range: 2.6, cooldown: 1.4, knock: 1.0 },
+      { cost: 90, damage: 30, range: 2.8, cooldown: 1.3, knock: 1.2 },
+      { cost: 150, damage: 50, range: 3.0, cooldown: 1.2, knock: 1.4 },
+      { cost: 320, damage: 95, range: 3.2, cooldown: 1.1, knock: 1.6 },
+    ],
+  },
+  force: {
+    id: 'force',
+    name: 'git push --force',
+    short: '강제 푸시',
+    icon: '💥',
+    desc: '옆 길의 버그를 벽·가시·낭떠러지로 밀친다',
+    attack: 'shove',
+    unlock: 4,
+    // 사거리 1.1: 위아래·옆으로 붙은 길 칸만 민다 (대각선은 닿지 않는다). 그래서 낭떠러지에 밀어 넣는 자리는 그 낭떠러지와 붙은 길 칸의 바로 맞은편뿐이다
+    levels: [
+      { cost: 70, damage: 40, range: 1.1, cooldown: 3.0 },
+      { cost: 80, damage: 70, range: 1.1, cooldown: 2.7 },
+      { cost: 130, damage: 120, range: 1.1, cooldown: 2.4 },
+      { cost: 280, damage: 220, range: 1.1, cooldown: 2.0 },
+    ],
+  },
 };
 
 export type EnemyId =
@@ -320,6 +395,8 @@ export interface EnemyDef {
   /** 체력이 절반 아래면 이만큼 빨라진다 (레이스 컨디션) */
   enrage?: number;
   boss?: boolean;
+  /** 무겁다 (2.2.0): 낭떠러지로 떨어지지 않고, 뒤로 밀리는 거리가 절반. 보스는 늘 무겁다 */
+  heavy?: boolean;
 }
 
 export const ENEMIES: Record<EnemyId, EnemyDef> = {
@@ -327,8 +404,8 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
   off_by_one: { id: 'off_by_one', name: 'Off-by-one', hp: 16, speed: 1.9, armor: 0, bounty: 5, leak: 1 },
   null_ptr: { id: 'null_ptr', name: 'NullPointerException', hp: 70, speed: 0.75, armor: 2, bounty: 9, leak: 2 },
   merge_conflict: { id: 'merge_conflict', name: 'Merge Conflict', hp: 55, speed: 0.9, armor: 0, bounty: 8, leak: 2, splits: { kind: 'bug', count: 2 } },
-  mem_leak: { id: 'mem_leak', name: 'Memory Leak', hp: 90, speed: 0.8, armor: 0, bounty: 10, leak: 2, regen: 6 },
-  tech_debt: { id: 'tech_debt', name: '기술 부채', hp: 260, speed: 0.45, armor: 6, bounty: 22, leak: 4 },
+  mem_leak: { id: 'mem_leak', name: 'Memory Leak', hp: 90, speed: 0.8, armor: 0, bounty: 10, leak: 2, regen: 6, heavy: true }, // 2.2.0 무겁다: 메모리를 잔뜩 먹어서 낭떠러지로 떨어지지 않는다
+  tech_debt: { id: 'tech_debt', name: '기술 부채', hp: 260, speed: 0.45, armor: 6, bounty: 22, leak: 4, heavy: true },
   typo: { id: 'typo', name: '오타', hp: 8, speed: 2.2, armor: 0, bounty: 2, leak: 1 },
   flaky_test: { id: 'flaky_test', name: '깨지는 테스트', hp: 60, speed: 1.1, armor: 1, bounty: 9, leak: 2, phase: [2.0, 1.0] },
   race_condition: { id: 'race_condition', name: '레이스 컨디션', hp: 80, speed: 1.2, armor: 1, bounty: 10, leak: 2, enrage: 1.8 },

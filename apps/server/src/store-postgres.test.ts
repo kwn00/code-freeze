@@ -146,5 +146,9 @@ test('2.1.0: 맵 열을 더하고(예전 기록은 그대로 두고 main 맵으�
   await c2.end();
   assert.equal(rows.find((r) => r.id === 'old').map, null);
   assert.equal(rows.length, 4, '지운 기록이 없다');
+  // 2.2.0: /dev/null 맵과 새 타워 번호(8 revert, 9 force)도 그대로 남고 읽힌다
+  await store.save(rec({ season: 2, name: '널', cleared: 9, map: 'devnull', towers: [[8, 3], [9, 0]] }));
+  assert.deepEqual((await store.top(2, 50, 'all', 'devnull')).map((r) => [r.name, r.map, r.towers]), [['널', 'devnull', [[8, 3], [9, 0]]]]);
+  assert.deepEqual((await store.top(2, 50, 'all', 'main')).map((r) => r.name), ['옛기록', '메인'], '다른 맵 순위표에 섞이지 않는다');
   await store.close();
 });

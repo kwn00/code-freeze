@@ -25,7 +25,7 @@ test('방향키로 옆 맵으로 옮기고 끝에서는 반대쪽 끝으로 돈�
   }
 });
 
-test('맵 그림: 크기, 팔레트, 길 · prod · 입구 · 막힌 칸이 그 맵의 모양대로', () => {
+test('맵 그림: 크기, 팔레트, 길 · prod · 입구 · 막힌 칸 · 낭떠러지 · 가시가 그 맵의 모양대로', () => {
   for (const t of [2, 3, 4, 5]) {
     for (const id of MAP_IDS) {
       const rows = mapThumb(id, t);
@@ -45,6 +45,22 @@ test('맵 그림: 크기, 팔레트, 길 · prod · 입구 · 막힌 칸이 그 
         for (let col = 0; col < COLS; col++)
           if (!g.tiles.has(`${col},${row}`)) assert.ok(!'nru'.includes(at(col, row)), `${id} t=${t}: 길이 아닌 칸 ${col},${row} 에 길 색`);
       assert.equal(at(g.prod[0], g.prod[1]), 'u', `${id} t=${t}: prod`);
+      // 낭떠러지는 검은 구멍, 가시는 빨강 (길 색과 헷갈리지 않게)
+      for (const k of g.pits) {
+        const [col, row] = k.split(',').map(Number) as [number, number];
+        assert.equal(at(col, row), 'k', `${id} t=${t}: 낭떠러지 ${k}`);
+      }
+      for (const k of g.spikes) {
+        const [col, row] = k.split(',').map(Number) as [number, number];
+        assert.equal(at(col, row), 'e', `${id} t=${t}: 가시 ${k}`);
+      }
+      // 낭떠러지 · 가시가 아닌 빈칸에는 그 색이 가운데에 오지 않는다
+      for (let row = 0; row < ROWS; row++)
+        for (let col = 0; col < COLS; col++) {
+          const key = `${col},${row}`;
+          if (g.tiles.has(key) || g.pits.has(key) || g.spikes.has(key)) continue;
+          assert.ok(!'ke'.includes(at(col, row)), `${id} t=${t}: 빈칸 ${key} 가 낭떠러지나 가시처럼 보인다 (${at(col, row)})`);
+        }
       // 입구: 바깥의 첫 점 바로 안쪽 칸
       const [sx, sy] = g.path[0]!;
       assert.equal(at(Math.min(COLS - 1, Math.max(0, sx)), Math.min(ROWS - 1, Math.max(0, sy))), 'r', `${id} t=${t}: 입구`);

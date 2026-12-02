@@ -1,0 +1,278 @@
+/** 2.2.0 의 규칙: 뒤로 밀기(git revert), 옆으로 밀치기(git push --force), 낭떠러지·가시 */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { COLS, ENEMIES, MAPS, MAP_IDS, ROWS, TOWERS, type EnemyId, type MapId } from './content';
+import { ENTER_DIST, KNOCK_RULES, SHOVE_RULES, build, canBuildAt, mapGeo, newGame, pathPoint, step, upgrade, type Enemy, type GameEvent, type State } from './sim';
+
+function enemy(s: State, kind: EnemyId, dist: number, hp?: number): Enemy {
+  const h = hp ?? ENEMIES[kind].hp;
+  const e: Enemy = { id: s.nextId++, kind, hp: h, maxHp: h, dist, slow: 1, burnDps: 0, burnLeft: 0, flash: 0, stunLeft: 0, stunImmune: 0, age: 0, knockImmune: 0 };
+  s.enemies.push(e);
+  return e;
+}
+function waveState(map: MapId = 'main'): State {
+  const s = newGame(map);
+  s.status = 'wave';
+  s.wave = 20;
+  s.money = 1e6;
+  s.queue = [{ at: 9999, kind: 'bug' }]; // 웨이브가 끝나지 않게
+  return s;
+}
+/** 길 위에서 칸 (c, r) 의 가운데에 서는 거리와 그 자리의 걷는 방향 */
+function distAt(map: MapId, c: number, r: number): { dist: number; dir: [number, number] } | null {
+  const g = mapGeo(map);
+  for (let d = ENTER_DIST; d <= g.length; d += 0.5) {
+    const [x, y] = pathPoint(map, d);
+    if (Math.abs(x - (c + 0.5)) < 1e-9 && Math.abs(y - (r + 0.5)) < 1e-9) {
+      const [x2, y2] = pathPoint(map, Math.min(g.length, d + 0.5));
+      const [x0, y0] = pathPoint(map, Math.max(0, d - 0.5));
+      return { dist: d, dir: [Math.sign(x2 - x0), Math.sign(y2 - y0)] };
+    }
+  }
+  return null;
+}
+const kinds = (s: State, t: GameEvent['t']): GameEvent[] => s.events.filter((e) => e.t === t);
+
+/**
+ * 위험한 칸 하나를 쓸 수 있는 자리: 그 칸 바로 옆의 길 칸(곧게 지나가는 곳)과, 길 건너편의 지을 수 있는 칸.
+ * 반대편에 force 를 지으면 그 길 칸의 버그를 위험한 칸으로 밀칠 수 있다
+ */
+function hazardSpot(map: MapId, cell: readonly [number, number]): { lane: [number, number]; dist: number; tower: [number, number] } | null {
+  const g = mapGeo(map);
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+    const lane: [number, number] = [cell[0] - dx, cell[1] - dy];
+    if (!g.tiles.has(`${lane[0]},${lane[1]}`)) continue;
+    const at = distAt(map, lane[0], lane[1]);
+    if (!at) continue;
+    // 길이 위험한 칸과 나란히(수직 방향으로 밀칠 수 있게) 지나가야 한다
+    if ((at.dir[0] !== 0 && dx !== 0) || (at.dir[1] !== 0 && dy !== 0)) continue;
+    const tower: [number, number] = [lane[0] - dx, lane[1] - dy];
+    if (!canBuildAt(newGame(map), tower[0], tower[1])) continue;
+    return { lane, dist: at.dist, tower };
+  }
+  return null;
+}
+
+test('git revert: 맞힌 버그를 길 뒤로 민다. 밀린 버그는 잠깐 다시 밀리지 않고, 무거운 버그는 절반만 밀린다', () => {
+  const s = waveState();
+  const t = build(s, 'revert', 0, 1)!; // main: 1열 세로 길(0~2행) 왼쪽
+  assert.ok(t);
+  const lv = TOWERS.revert.levels[0]!;
+  const e = enemy(s, 'bug', 2.5, 1000);
+  step(s);
+  assert.ok(Math.abs(e.dist - (2.5 - lv.knock! + ENEMIES.bug.speed / 30)) < 1e-9, `${e.dist}`);
+  assert.ok(e.knockImmune > 0);
+  assert.equal(kinds(s, 'knock').length, 1);
+  // 쿨다운이 돌아와도 면역이면 밀리지 않는다 (피해만)
+  const before = e.dist;
+  t.cd = 0;
+  s.events.length = 0;
+  step(s);
+  assert.equal(kinds(s, 'knock').length, 0);
+  assert.ok(e.dist > before);
+  // 무거운 버그
+  const s2 = waveState();
+  build(s2, 'revert', 0, 1);
+  const h = enemy(s2, 'tech_debt', 2.5, 1e6);
+  step(s2);
+  assert.ok(Math.abs(h.dist - (2.5 - lv.knock! * KNOCK_RULES.heavy + (ENEMIES.tech_debt.speed / 30))) < 1e-9, `${h.dist}`);
+});
+
+test('git revert: 맵 입구보다 뒤로는 밀지 않고, 밀 수 있는 버그를 먼저 고른다', () => {
+  const s = waveState();
+  build(s, 'revert', 0, 0);
+  const e = enemy(s, 'bug', ENTER_DIST + 0.2, 1000);
+  step(s);
+  assert.ok(e.dist >= ENTER_DIST && e.dist < ENTER_DIST + 0.1, `${e.dist}`);
+  // 앞의 버그가 면역이면 뒤의 버그를 민다
+  const s2 = waveState();
+  build(s2, 'revert', 0, 1);
+  const front = enemy(s2, 'bug', 2.5, 1000);
+  front.knockImmune = 1;
+  const back = enemy(s2, 'bug', 1.5, 1000);
+  step(s2);
+  assert.ok(back.dist < 1.5, '뒤의 버그를 밀었다');
+  assert.ok(front.dist > 2.5, '면역인 앞의 버그는 그대로 걸었다');
+});
+
+test(`git revert: 한 버그는 모두 합쳐 ${KNOCK_RULES.budget}칸까지만 밀리고, 다 밀린 버그 대신 아직 밀 수 있는 버그를 고른다`, () => {
+  const s = waveState();
+  const t = build(s, 'revert', 0, 1)!;
+  while (upgrade(s, t.id));
+  const lv = TOWERS.revert.levels[t.level]!;
+  const e = enemy(s, 'bug', 2.5, 1e9);
+  let pushes = 0;
+  for (let i = 0; i < 20; i++) {
+    // 쿨다운·면역을 매번 풀고 같은 자리에 둔다: 그래도 budget 을 넘게 밀리지는 않는다
+    t.cd = 0;
+    e.knockImmune = 0;
+    e.dist = 2.5;
+    s.events.length = 0;
+    step(s);
+    pushes += kinds(s, 'knock').length;
+  }
+  assert.ok(Math.abs(e.knocked! - KNOCK_RULES.budget) < 1e-9, `${e.knocked}`);
+  assert.equal(pushes, Math.ceil(KNOCK_RULES.budget / lv.knock! - 1e-9));
+  // 다 밀린 앞 버그는 맞히기만 하고, 뒤에 아직 밀 수 있는 버그가 있으면 그쪽을 민다
+  const back = enemy(s, 'bug', 1.5, 1e9);
+  t.cd = 0;
+  e.knockImmune = 0;
+  step(s);
+  assert.ok(back.dist < 1.5, '뒤의 버그를 밀었다');
+});
+
+/**
+ * 붙잡아 두기 판: 빈칸마다 revert·revert·러버덕·프리즈를 4단계로 짓고, 피해로는 쓰러지지 않는 버그 넷(회복하는 보스, 가장 느린 보스, 무거운 버그, 빠른 버그)을
+ * 입구에 둔다. 넷이 모두 prod 에 닿을 때까지 걸린 게임 안 시간 (초, limit 에서 멈춘다)
+ */
+function holdSeconds(map: MapId, limit: number): { sec: number; slow: Enemy[] } {
+  const s = waveState(map);
+  s.lives = 1e9;
+  const rot = ['revert', 'revert', 'duck', 'freeze'] as const;
+  let i = 0;
+  for (let r = 0; r < ROWS; r++)
+    for (let c = 0; c < COLS; c++) {
+      const t = canBuildAt(s, c, r) && build(s, rot[i++ % rot.length]!, c, r);
+      if (t) while (upgrade(s, t.id));
+    }
+  const slow = [enemy(s, 'legacy_code', 0, 1e12), enemy(s, 'monolith', 0, 1e12), enemy(s, 'mem_leak', 0, 1e12), enemy(s, 'race_condition', 0, 1e12)];
+  let sec = 0;
+  while (slow.some((e) => s.enemies.includes(e)) && sec < limit) {
+    for (let k = 0; k < 30; k++) step(s);
+    s.events.length = 0;
+    sec++;
+  }
+  return { sec, slow };
+}
+
+for (const map of MAP_IDS) {
+  test(`${map}: 밀기·느리게·얼리기를 빈칸마다 4단계로 쌓아도 버그는 10분 안에 prod 에 닿는다 (웨이브가 끝없이 길어지지 않는다)`, () => {
+    const { sec, slow } = holdSeconds(map, 600);
+    assert.ok(sec < 600, `${sec}초가 지나도 남아 있다`);
+    for (const e of slow) assert.ok((e.knocked ?? 0) <= KNOCK_RULES.budget + 1e-9, `${e.kind} ${e.knocked}`);
+  });
+}
+
+test('붙잡아 두기: 밀리는 거리에 끝(KNOCK_RULES.budget)이 없으면 같은 판이 버그를 10분 넘게 붙잡는다 (그래서 이 규칙이 있다)', () => {
+  const budget = KNOCK_RULES.budget;
+  try {
+    KNOCK_RULES.budget = Infinity;
+    assert.equal(holdSeconds('main', 600).sec, 600);
+  } finally {
+    KNOCK_RULES.budget = budget;
+  }
+});
+
+test('git revert: 입구에 선 버그는 밀지 않고(더 뒤로 갈 곳이 없다), 실제로 밀린 거리만 센다', () => {
+  const s = waveState();
+  build(s, 'revert', 0, 0);
+  const atGate = enemy(s, 'bug', ENTER_DIST, 1000);
+  step(s);
+  assert.equal(kinds(s, 'knock').length, 0, '입구의 버그는 밀리지 않는다');
+  assert.equal(atGate.knockImmune, 0);
+  assert.ok(atGate.hp < 1000, '맞기는 한다');
+  const s2 = waveState();
+  build(s2, 'revert', 0, 0);
+  const near = enemy(s2, 'bug', ENTER_DIST + 0.2, 1000);
+  step(s2);
+  assert.ok(Math.abs(near.knocked! - 0.2) < 1e-9, `${near.knocked}`);
+});
+
+test('타워 설명의 숫자가 규칙과 같다 (revert 가 한 버그를 미는 칸 수)', () => {
+  assert.ok(TOWERS.revert.desc.includes(`${KNOCK_RULES.budget}칸`), TOWERS.revert.desc);
+});
+
+test('git push --force: 위아래·옆으로 붙은 길 칸의 버그만 민다 (대각선 칸이나 두 칸 떨어진 길에는 닿지 않는다)', () => {
+  // 곧은 길이 대각선 칸을 지날 때 타워와 가장 가까운 거리는 √(1² + 0.5²). 사거리가 그보다 짧으면 붙은 칸에 있을 때만 닿는다
+  for (const lv of TOWERS.force.levels) assert.ok(lv.range >= 1 && lv.range < Math.sqrt(1.25), `사거리 ${lv.range}`);
+  const s = waveState();
+  build(s, 'force', 0, 1); // main: 1열 세로 길(0~2행) 왼쪽
+  const near = enemy(s, 'bug', 2.45, 1000); // (1,1) 칸 아래쪽: 타워 바로 옆
+  const diag = enemy(s, 'bug', 1.0, 1000); // (1,0) 칸 가운데: 타워의 대각선
+  step(s);
+  assert.ok(near.hp < 1000, '붙은 칸의 버그는 밀려 부딪힌다');
+  assert.equal(diag.hp, 1000, '대각선 칸의 버그에는 닿지 않는다');
+});
+
+test('git push --force: 보통 맵에서는 벽에 부딪혀 다치고, 둘레에 아무도 없으면 아껴 둔다', () => {
+  const s = waveState();
+  const t = build(s, 'force', 0, 1)!;
+  step(s);
+  assert.equal(t.cd, 0, '아무도 없으면 쿨다운을 쓰지 않는다');
+  const e = enemy(s, 'bug', 2, 1000); // (1,1) 가운데
+  const hp = e.hp;
+  step(s);
+  const slam = kinds(s, 'slam') as Extract<GameEvent, { t: 'slam' }>[];
+  assert.equal(slam.length, 1);
+  assert.equal(slam[0]!.hazard, 'wall');
+  assert.deepEqual([slam[0]!.dx, slam[0]!.dy], [1, 0], '타워(왼쪽) 반대쪽인 오른쪽으로');
+  assert.equal(e.hp, hp - TOWERS.force.levels[0]!.damage);
+  assert.equal(kinds(s, 'shove').length, 1);
+  assert.ok(t.cd > 0);
+});
+
+for (const map of MAP_IDS) {
+  const def = MAPS[map];
+  if (!def.pits?.length && !def.spikes?.length) continue;
+
+  test(`${map}: 낭떠러지와 가시에는 지을 수 없다`, () => {
+    const s = newGame(map);
+    for (const [c, r] of [...(def.pits ?? []), ...(def.spikes ?? [])]) assert.equal(canBuildAt(s, c, r), false, `${c},${r}`);
+  });
+
+  test(`${map}: 낭떠러지로 밀치면 떨어진다 (SP 를 받고, 쓰러질 때 나오는 것은 나오지 않는다). 무거운 버그는 버틴다`, () => {
+    const spot = (def.pits ?? []).map((p) => hazardSpot(map, p)).find(Boolean);
+    assert.ok(spot, '낭떠러지를 쓸 수 있는 자리가 하나는 있다');
+    const s = waveState(map);
+    build(s, 'force', spot.tower[0], spot.tower[1]);
+    const e = enemy(s, 'merge_conflict', spot.dist, 1e6);
+    const money = s.money;
+    const kills = s.kills;
+    step(s);
+    assert.ok(!s.enemies.includes(e), '떨어졌다');
+    const fall = kinds(s, 'fall') as Extract<GameEvent, { t: 'fall' }>[];
+    assert.equal(fall.length, 1);
+    assert.equal(fall[0]!.kind, 'merge_conflict');
+    assert.equal(s.kills, kills + 1);
+    assert.equal(s.money, money + fall[0]!.bounty);
+    if (!SHOVE_RULES.splitOnFall) assert.ok(!s.enemies.some((x) => x.kind === 'bug'), '갈라진 버그가 나오지 않는다');
+    // 무거운 버그·보스
+    for (const kind of ['tech_debt', 'mem_leak', 'boss_bug'] as const) {
+      const s2 = waveState(map);
+      build(s2, 'force', spot.tower[0], spot.tower[1]);
+      const h = enemy(s2, kind, spot.dist, 1e6);
+      step(s2);
+      assert.ok(s2.enemies.includes(h), `${kind} 는 버틴다`);
+      assert.equal((kinds(s2, 'slam')[0] as Extract<GameEvent, { t: 'slam' }>).hazard, 'pit');
+    }
+  });
+
+  if (def.spikes?.length)
+    test(`${map}: 가시로 밀치면 갑옷을 무시하고 ${SHOVE_RULES.spike}배로 다친다`, () => {
+      const spot = def.spikes!.map((p) => hazardSpot(map, p)).find(Boolean);
+      assert.ok(spot, '가시를 쓸 수 있는 자리가 하나는 있다');
+      const s = waveState(map);
+      build(s, 'force', spot.tower[0], spot.tower[1]);
+      const e = enemy(s, 'null_ptr', spot.dist, 1e6);
+      step(s);
+      assert.equal(e.hp, 1e6 - TOWERS.force.levels[0]!.damage * SHOVE_RULES.spike);
+      assert.equal((kinds(s, 'slam')[0] as Extract<GameEvent, { t: 'slam' }>).hazard, 'spike');
+    });
+}
+
+test('모든 위험한 칸: 맵 안, 길 위가 아님, 길 바로 옆, 겹치지 않음, 그리고 밀쳐 넣을 수 있는 자리가 있다', () => {
+  for (const map of MAP_IDS) {
+    const def = MAPS[map];
+    const g = mapGeo(map);
+    const seen = new Set<string>();
+    for (const [c, r] of [...(def.pits ?? []), ...(def.spikes ?? [])]) {
+      const key = `${c},${r}`;
+      assert.ok(c >= 0 && r >= 0 && c < COLS && r < ROWS, `${map}: ${key} 맵 밖`);
+      assert.ok(!g.tiles.has(key), `${map}: ${key} 길 위`);
+      assert.ok(!seen.has(key), `${map}: ${key} 겹침`);
+      seen.add(key);
+      assert.ok([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => g.tiles.has(`${c + dx!},${r + dy!}`)), `${map}: ${key} 길 옆이 아님`);
+      assert.ok(hazardSpot(map, [c, r]), `${map}: ${key} 에 밀쳐 넣을 자리가 없다`);
+    }
+  }
+});

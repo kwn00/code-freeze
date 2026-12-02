@@ -421,6 +421,40 @@ const TOWER_FIREWALL = [
   ...DESK,
 ];
 
+/** git revert (2.2.0): 되돌리기 화살표 (↶) */
+const TOWER_REVERT = [
+  '..............',
+  '...k..........',
+  '..kyk.........',
+  '.kyykkkkkkk...',
+  'kyywwwwwwwykk.',
+  'kyyyyyyyyyyyyk',
+  '.kyykkkkkkYyyk',
+  '..kyk.....kYyk',
+  '...k......kYyk',
+  '....kkkkkkYyyk',
+  '...kyyyyyyyyk.',
+  '...kYYYYYYYk..',
+  ...DESK,
+];
+
+/** git push --force (2.2.0): 휙 내지르는 권투 장갑 */
+const TOWER_FORCE = [
+  '..............',
+  '......kkkkk...',
+  '....kkeeeeekk.',
+  '...keerreeeeek',
+  '...kerreeeeeek',
+  'oo.keeeeeeekek',
+  '...keeeeeeekek',
+  'ooo.kkkEeeeeek',
+  '...kwwkEEeeeek',
+  'oo.kwwkkEEEEk.',
+  '...kwwk.kkkk..',
+  '...kkkk.......',
+  ...DESK,
+];
+
 export const TOWER_ART: Record<TowerId, string[]> = {
   log: TOWER_LOG,
   duck: TOWER_DUCK,
@@ -430,6 +464,8 @@ export const TOWER_ART: Record<TowerId, string[]> = {
   regex: TOWER_REGEX,
   freeze: TOWER_FREEZE,
   lb: TOWER_LB,
+  revert: TOWER_REVERT,
+  force: TOWER_FORCE,
 };
 
 /** 탄 */
@@ -443,6 +479,29 @@ export const SPARK_ART: Partial<Record<TowerId, string[]>> = {
   regex: ['...kk', '..kpk', '.kpk.', 'kPk..', 'kk...'],
   lb: ['..k..', '.kck.', 'kcwck', '.kck.', '..k..'],
 };
+
+/**
+ * 가시 칸 (2.2.0): 16×16, 맵 칸 하나. 밀쳐진 버그가 부딪혀 크게 다친다.
+ * 아래 줄의 가시는 양 끝이 반쪽이라 가시 칸이 옆으로 이어지면 한 줄로 이어진다
+ */
+export const SPIKE_TILE = [
+  'xxxxxxxxxxxxxxxx',
+  'xxxkxxxxkxxxxkxx',
+  'xxkekxxkekxxkekx',
+  'xxkwkxxkwkxxkwkx',
+  'xkwlnkkwlnkkwlnk',
+  'xklnnkklnnkklnnk',
+  'xkkkkkkkkkkkkkkk',
+  'xxxxxxxxxxxxxxxx',
+  'kxxxxkxxxxkxxxxk',
+  'ekxxkekxxkekxxke',
+  'wkxxkwkxxkwkxxkw',
+  'lnkkwlnkkwlnkkwl',
+  'nnkklnnkklnnkkln',
+  'kkkkkkkkkkkkkkkk',
+  'xxxxxxxxxxxxxxxx',
+  'xxxxxxxxxxxxxxxx',
+];
 
 /** prod 서버 랙: 버그가 닿으면 안 되는 곳 */
 export const PROD_SERVER = [

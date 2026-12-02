@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { IDLE_LIMIT_MS, RESUME_WINDOW_MS, START_MONEY, TOWERS, type ServerMsg, type Snapshot } from '@code-freeze/shared';
+import { IDLE_LIMIT_MS, RESUME_WINDOW_MS, START_MONEY, TOWERS, TOWER_IDS, type ServerMsg, type Snapshot } from '@code-freeze/shared';
 import { Game, GameManager, type RunReport } from './game';
 import { Leaderboard, MemoryStore, compareRuns, isValidEntry } from './leaderboard';
 
@@ -356,4 +356,21 @@ test('2.1.0 맵: 순위표는 맵마다 따로다 (순위·사람별 최고·지
   await again.init();
   assert.deepEqual(again.top('all', 'hotfix').map((e) => e.name), ['메인', '핫픽스']);
   assert.deepEqual(again.top('all', 'main').map((e) => e.name), ['메인']);
+});
+
+test('2.2.0: /dev/null 맵의 판과 새 타워(revert·force)가 순위표에 남고, 다시 떠도 그대로 읽힌다', async () => {
+  const store = new MemoryStore();
+  const lb = new Leaderboard(store, 2);
+  await lb.init();
+  const towers: [number, number][] = [[TOWER_IDS.indexOf('revert'), 3], [TOWER_IDS.indexOf('force'), 0]];
+  assert.deepEqual(towers, [[8, 3], [9, 0]], '새 타워는 TOWER_IDS 의 맨 뒤 (예전 기록의 타워 번호가 바뀌지 않는다)');
+  const base = { won: false, lives: 5, kills: 10, time: 100, simSeconds: 100, wallSeconds: 100 };
+  assert.equal(lb.record({ ...base, map: 'devnull', name: '널', cleared: 9, towers })?.rank, 1);
+  assert.deepEqual(lb.top('all', 'main'), [], '다른 맵 순위표에 섞이지 않는다');
+  await lb.flush();
+  const again = new Leaderboard(store, 2);
+  await again.init();
+  const [e] = again.top('all', 'devnull');
+  assert.equal(e?.name, '널');
+  assert.deepEqual(e?.towers, towers);
 });

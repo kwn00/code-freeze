@@ -21,6 +21,18 @@ export interface ReleaseNote {
 /** 최신 버전이 맨 위 */
 export const RELEASES: readonly ReleaseNote[] = [
   {
+    version: '2.2.0',
+    date: '2026-12-01',
+    title: '밀치는 타워와 낭떠러지 맵',
+    items: [
+      'git revert: 앞선 버그를 길 뒤로 되돌려요. 한 버그는 3칸까지만 밀려요.',
+      'git push --force(강제 푸시): 바로 옆 길의 버그를 건너편 벽으로 밀쳐요.',
+      '새 맵 /dev/null: 밀친 버그가 낭떠러지로 떨어지거나 가시에 찔려요.',
+      '보스·기술 부채·Memory Leak 은 무거워서 안 떨어지고 덜 밀려요.',
+      '/dev/null 에서 강제 푸시를 고르면 쓸 자리가 점선으로 보여요. 10번째 타워는 0 키예요.',
+    ],
+  },
+  {
     version: '2.1.0',
     date: '2026-11-30',
     title: '맵을 골라요',

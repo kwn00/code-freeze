@@ -22,6 +22,7 @@ import {
   newGame,
   isCleanName,
   isMapId,
+  mapGeo,
   sanitizeName,
   anonName,
   sellValue,
@@ -45,7 +46,9 @@ import { rankText } from './result';
 import { Net } from './net';
 import { Pending } from './pending';
 import { Renderer, type Preview } from './render';
+import { shoveSpotRows, shoveTargets, type ShoveHint } from './shove';
 import { makeSprites } from './sprites';
+import { indexOfKey, keyHint, keyOf, towerStats } from './towers';
 import { View, checkSnapshot, type ViewState } from './view';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -99,6 +102,7 @@ function rememberMap(map: MapId): void {
 $('tagline').textContent = GAME_TAGLINE;
 ($('title-art') as HTMLCanvasElement).getContext('2d')!.drawImage(spr.dev, 0, 0);
 $('btn-version').textContent = `v${APP_VERSION} · 새 소식`;
+$('key-hint').textContent = `${keyHint(TOWER_IDS.length)} 타워 고르기 · Space 웨이브 시작 · Esc 취소 · F 빠르기`;
 const nameInput = $<HTMLInputElement>('name-input');
 nameInput.maxLength = NAME_MAX_LEN;
 nameInput.value = store('cf-name') ?? '';
@@ -111,15 +115,23 @@ titlePicker.onChange = (map) => {
 
 // ── 타워 고르기 버튼 ──
 const towerBtns = new Map<TowerId, HTMLButtonElement>();
-for (const [i, id] of TOWER_IDS.entries()) {
+/** 버튼에 올리면 나오는 설명: 이름 · 하는 일 · 1단계 능력치 · 단축키 */
+function towerTitle(id: TowerId, locked: boolean): string {
+  const def = TOWERS[id];
+  const key = keyOf(TOWER_IDS.indexOf(id));
+  const head = locked ? `${def.name} — 스프린트 ${def.unlock} 부터` : `${def.name} — ${def.desc}`;
+  return `${head}\n${towerStats(id, 0).join(' · ')}${key ? ` (${key})` : ''}`;
+}
+for (const id of TOWER_IDS) {
   const def = TOWERS[id];
   const b = document.createElement('button');
   b.type = 'button';
   b.className = 'tower-btn';
-  b.title = `${def.name} — ${def.desc} (${i + 1})`;
+  b.title = towerTitle(id, false);
   const c = document.createElement('canvas');
   c.width = spr.tower[id].width;
   c.height = spr.tower[id].height;
+  c.setAttribute('aria-hidden', 'true');
   c.getContext('2d')!.drawImage(spr.tower[id], 0, 0);
   const name = document.createElement('span');
   name.className = 'tower-btn__name';
@@ -132,6 +144,45 @@ for (const [i, id] of TOWER_IDS.entries()) {
   $('build-bar').append(b);
   towerBtns.set(id, b);
 }
+/** 버튼 줄의 칸 수: 넓으면 한 줄에 모두, 좁으면 두 줄로 나눈다 (타워 수는 TOWER_IDS 를 따른다) */
+const TOWER_BTN_MIN = 58;
+function fitTowerBar(): void {
+  const bar = $('build-bar');
+  const n = TOWER_IDS.length;
+  const cols = bar.clientWidth >= n * TOWER_BTN_MIN ? n : Math.ceil(n / 2);
+  if (bar.style.getPropertyValue('--cols') !== String(cols)) bar.style.setProperty('--cols', String(cols));
+  // 두 줄이면 버튼을 낮게 (style.css): 넓은 화면에서도 독이 좁으면(768~999px 폭) 두 줄이 되는데, 큰 버튼이 두 줄로 쌓이면 독이 높아져 맵이 작아진다
+  bar.classList.toggle('is-two-rows', cols < n);
+}
+new ResizeObserver(fitTowerBar).observe($('build-bar'));
+fitTowerBar();
+
+/** 속성이 바뀔 때만 쓴다 (refreshUi 는 상태가 올 때마다 돈다) */
+function setAttr(el: HTMLElement, name: string, value: string): void {
+  if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+}
+
+/**
+ * 독 위 안내 줄. 한 줄에 다 들어가지 않으면 짧은 글(아이콘 · 하는 일)로 바꾼다:
+ * 좁은 화면에서 긴 이름(git push --force) 때문에 정작 하는 일이 잘려 안 보이지 않게. 글이나 폭이 바뀔 때만 잰다
+ */
+const hintEl = $('build-hint');
+let hintW = 0;
+let hintKey = '';
+function setHint(full: string, short: string, on: boolean): void {
+  const key = `${full}\n${short}\n${hintW}`;
+  if (key === hintKey) return;
+  hintKey = key;
+  hintEl.classList.toggle('is-off', !on);
+  hintEl.textContent = full;
+  // 넓은 화면은 여러 줄로 꺾이므로 높이도 본다 (한 줄 높이는 글꼴에 따라 1~2px 넘칠 수 있어 여유를 둔다)
+  if (short !== full && (hintEl.scrollWidth > hintEl.clientWidth + 1 || hintEl.scrollHeight > hintEl.clientHeight + 4)) hintEl.textContent = short;
+}
+new ResizeObserver(() => {
+  if (hintEl.clientWidth === hintW) return;
+  hintW = hintEl.clientWidth;
+  refreshUi();
+}).observe(hintEl);
 
 function chooseBuild(kind: TowerId | null): void {
   buildKind = kind;
@@ -166,10 +217,13 @@ function refreshUi(): void {
   for (const [id, b] of towerBtns) {
     const locked = !!s && !isUnlocked(s, id);
     b.classList.toggle('is-locked', locked);
-    b.title = locked ? `${TOWERS[id].name} — 스프린트 ${TOWERS[id].unlock} 부터` : `${TOWERS[id].name} — ${TOWERS[id].desc}`;
+    b.title = towerTitle(id, locked);
     (b.querySelector('.tower-btn__cost') as HTMLElement).textContent = locked ? `🔒${TOWERS[id].unlock}` : `${TOWERS[id].levels[0]!.cost}`;
     b.disabled = !s || locked || (money < TOWERS[id].levels[0]!.cost && buildKind !== id);
     b.classList.toggle('is-active', buildKind === id);
+    // 화면 읽기: 보이는 글('revert 🔒3')보다 뜻이 분명하게. 하는 일과 능력치는 title 이 설명으로 붙는다
+    setAttr(b, 'aria-label', locked ? `${TOWERS[id].name}, 스프린트 ${TOWERS[id].unlock} 부터` : `${TOWERS[id].name}, ${TOWERS[id].levels[0]!.cost} SP`);
+    setAttr(b, 'aria-pressed', String(buildKind === id));
   }
   const waveBtn = $<HTMLButtonElement>('btn-wave');
   if (s?.status === 'build') {
@@ -185,26 +239,25 @@ function refreshUi(): void {
   const speed = wantSpeed.shown(((s?.speed ?? 1) as Speed), now);
   const paused = s ? wantPaused.shown(s.paused, now) : false;
   $('btn-speed').textContent = `×${speed}`;
-  const hint = $('build-hint');
-  // 자리는 늘 차지한다 (보였다 사라질 때 독의 높이가 바뀌면 맵이 다시 커지고 작아져, 바로 누른 칸이 어긋난다)
-  hint.classList.toggle('is-off', !buildKind);
-  hint.textContent = buildKind ? `${TOWERS[buildKind].icon} ${TOWERS[buildKind].name} · ${TOWERS[buildKind].desc}` : '타워를 고르고 길 옆 빈칸을 누르세요';
-
+  // 안내 줄의 자리는 늘 차지한다 (보였다 사라질 때 독의 높이가 바뀌면 맵이 다시 커지고 작아져, 바로 누른 칸이 어긋난다)
   const t = s && selected !== null ? s.towers.find((x) => x.id === selected) : undefined;
   if (selected !== null && !t && s) selected = null; // 팔렸거나 새 판
+  // 고른 타워(지을 것, 또는 지은 것)가 하는 일. 지은 타워를 고르면 이름은 바로 아래 패널에 있으므로 하는 일만
+  const about = buildKind ?? t?.kind ?? null;
+  if (!about) setHint('타워를 고르고 길 옆 빈칸을 누르세요', '타워를 고르고 길 옆 빈칸을 누르세요', false);
+  else {
+    const d = TOWERS[about];
+    const short = `${d.icon} ${d.desc}`;
+    setHint(buildKind ? `${d.icon} ${d.name} · ${d.desc}` : short, short, true);
+  }
+
   // 둘은 같은 칸에 겹쳐 있다: 보이지만 않게 해서 독의 높이가 바뀌지 않게 한다 (맵 크기가 흔들리지 않게)
   $('tower-panel').classList.toggle('is-away', !t);
   $('build-bar').classList.toggle('is-away', !!t);
   if (t) {
     const def = TOWERS[t.kind];
-    const lv = def.levels[t.level]!;
     $('tp-name').textContent = `${def.icon} ${def.name} Lv.${t.level + 1}/${def.levels.length}`;
-    const parts = [`피해 ${lv.damage}`, `사거리 ${lv.range}`, `간격 ${lv.cooldown}초`];
-    if (lv.splash) parts.push(`폭발 ${lv.splash}`);
-    if (lv.slow) parts.push(`둔화 ${Math.round((1 - lv.slow) * 100)}%`);
-    if (lv.burn) parts.push(`화상 ${lv.burn}/초`);
-    if (lv.pierce) parts.push('갑옷 무시');
-    $('tp-stats').textContent = parts.join(' · ');
+    $('tp-stats').textContent = towerStats(t.kind, t.level).join(' · ');
     const cost = upgradeCost(t);
     const up = $<HTMLButtonElement>('tp-upgrade');
     up.textContent = cost === null ? '최대 단계' : `⬆ 올리기 ${cost} SP`;
@@ -247,7 +300,11 @@ canvas.addEventListener('pointerdown', (ev) => {
     const def = TOWERS[buildKind];
     if (!canBuildAt(s, col, row)) {
       audio.play('deny');
-      showBanner('여기는 버그가 지나는 길이에요. 길 옆 빈칸에 지으세요', 'bad', 1400);
+      const geo = mapGeo(s.map);
+      const key = `${col},${row}`;
+      if (geo.pits.has(key)) showBanner('여기는 낭떠러지예요. 지을 수 없어요\n길 건너편에서 버그를 밀면 떨어져요', 'bad', 2200);
+      else if (geo.spikes.has(key)) showBanner('여기는 가시예요. 지을 수 없어요\n길 건너편에서 버그를 밀면 가시에 찔려요', 'bad', 2200);
+      else showBanner('여기는 버그가 지나는 길이에요. 길 옆 빈칸에 지으세요', 'bad', 1400);
     } else if (s.money < def.levels[0]!.cost) {
       audio.play('deny');
       showBanner('SP 가 모자라요', 'bad', 1200);
@@ -390,9 +447,9 @@ function restart(map?: MapId): void {
 window.addEventListener('keydown', (ev) => {
   if (ev.repeat || ev.target instanceof HTMLInputElement || board.isOpen || !$('screen-freeze').classList.contains('hidden')) return;
   if (!playing) return;
-  const n = Number(ev.key);
-  if (n >= 1 && n <= TOWER_IDS.length) {
-    const id = TOWER_IDS[n - 1]!;
+  const n = indexOfKey(ev.key);
+  if (n !== null && n < TOWER_IDS.length) {
+    const id = TOWER_IDS[n]!;
     const s = current();
     if (s && !isUnlocked(s, id)) return; // 잠긴 타워는 고를 수 없다 (버튼과 같게)
     chooseBuild(buildKind === id ? null : id);
@@ -525,6 +582,7 @@ net.onMessage = (m: ServerMsg) => {
       const snap = checkSnapshot(m);
       if (!snap) return;
       view.push(snap, now);
+      warmSpots(view.map);
       // 이어 하기에 실패해 새 판을 만들게 되면 하던 판의 맵으로 (타이틀에서 고른 값이 아니라)
       if (snap.map) net.useMap(snap.map);
       if (announce === 'resume') showBanner(`↩️ 하던 판을 이어 가요\n🗺️ ${mapName(view.map)}`, 'good', 2000);
@@ -557,6 +615,18 @@ function handleEvents(now: number): void {
         break;
       case 'kill':
         audio.play('kill');
+        break;
+      case 'fall':
+        audio.play('fall');
+        break;
+      case 'knock':
+        audio.play('knock');
+        break;
+      case 'shove':
+        audio.play('shove');
+        break;
+      case 'slam':
+        audio.play(e.hazard === 'spike' ? 'spike' : 'slam');
         break;
       case 'leak':
         audio.play('leak');
@@ -600,13 +670,83 @@ new ResizeObserver(resize).observe(stage);
 resize();
 refreshUi();
 
+/** 밀치는 타워를 지을 자리 · 고른 밀치는 타워가 버그를 밀어 넣을 낭떠러지 · 가시 (shove.ts). 같은 자리는 다시 계산하지 않는다 */
+const hintCache = new Map<string, ReadonlyMap<string, ShoveHint>>();
+function shoveHints(map: MapId, kind: TowerId, level: number, col: number, row: number): ReadonlyMap<string, ShoveHint> | null {
+  if (TOWERS[kind].attack !== 'shove') return null;
+  const key = `${map}:${kind}:${level}:${col},${row}`;
+  let h = hintCache.get(key);
+  if (!h) {
+    if (hintCache.size > 200) hintCache.clear();
+    h = shoveTargets(map, kind, level, col, row);
+    hintCache.set(key, h);
+  }
+  return h.size ? h : null;
+}
+
+const spotCache = new Map<string, ReadonlySet<string>>();
+/** 쉬는 틈에 세는 중인 것 (warmSpots) */
+const spotJobs = new Map<string, Generator<void, Set<string>, void>>();
+function goodSpots(map: MapId, kind: TowerId): ReadonlySet<string> | null {
+  if (TOWERS[kind].attack !== 'shove') return null;
+  const key = `${map}:${kind}`;
+  let v = spotCache.get(key);
+  if (!v) {
+    // 아직 다 못 셌으면 지금 마저 센다 (고른 그 화면에 보여야 한다)
+    const job = spotJobs.get(key) ?? shoveSpotRows(map, kind);
+    let r = job.next();
+    while (!r.done) r = job.next();
+    spotJobs.delete(key);
+    spotCache.set(key, (v = r.value));
+  }
+  return v.size ? v : null;
+}
+
+/** 위험한 칸이 있는 맵이면 밀치는 타워의 좋은 자리를 미리 조금씩 세어 둔다: 처음 고를 때 화면이 멈칫하지 않게 */
+const warmed = new Set<MapId>();
+function warmSpots(map: MapId): void {
+  if (warmed.has(map)) return;
+  warmed.add(map);
+  const idle = (fn: (d?: IdleDeadline) => void): void => {
+    if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(fn, { timeout: 1000 });
+    else window.setTimeout(fn, 30);
+  };
+  for (const kind of TOWER_IDS) {
+    const key = `${map}:${kind}`;
+    if (TOWERS[kind].attack !== 'shove' || spotCache.has(key)) continue;
+    const job = shoveSpotRows(map, kind);
+    spotJobs.set(key, job);
+    const run = (d?: IdleDeadline): void => {
+      if (spotJobs.get(key) !== job) return; // goodSpots 가 이미 마저 셌다
+      do {
+        const r = job.next();
+        if (r.done) {
+          spotJobs.delete(key);
+          spotCache.set(key, r.value);
+          return;
+        }
+      } while (d && !d.didTimeout && d.timeRemaining() > 4);
+      idle(run);
+    };
+    idle(run);
+  }
+}
+
 function frame(now: number): void {
   const s = view.state(now);
   audio.tempo = s?.status === 'wave' ? 1.4 : 1;
   handleEvents(now);
   let preview: Preview | null = null;
-  if (s && buildKind && hover) preview = { kind: buildKind, col: hover[0], row: hover[1], ok: canBuildAt(s, hover[0], hover[1]) && s.money >= TOWERS[buildKind].levels[0]!.cost };
-  renderer.draw(s ?? EMPTY, now, { preview, selected });
+  let hints: ReadonlyMap<string, ShoveHint> | null = null;
+  if (s && buildKind && hover) {
+    preview = { kind: buildKind, col: hover[0], row: hover[1], ok: canBuildAt(s, hover[0], hover[1]) && s.money >= TOWERS[buildKind].levels[0]!.cost };
+    if (canBuildAt(s, hover[0], hover[1])) hints = shoveHints(s.map, buildKind, 0, hover[0], hover[1]);
+  } else if (s && selected !== null) {
+    const t = s.towers.find((x) => x.id === selected);
+    if (t) hints = shoveHints(s.map, t.kind, t.level, t.col, t.row);
+  }
+  const spots = s && buildKind ? goodSpots(s.map, buildKind) : null;
+  renderer.draw(s ?? EMPTY, now, { preview, selected, hints, spots });
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

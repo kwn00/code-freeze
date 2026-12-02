@@ -12,7 +12,7 @@ interface Tone {
   vol: number;
 }
 
-export type SfxId = 'shoot' | 'hit' | 'kill' | 'leak' | 'build' | 'upgrade' | 'sell' | 'wave' | 'clear' | 'boss' | 'won' | 'lost' | 'deny';
+export type SfxId = 'shoot' | 'hit' | 'kill' | 'leak' | 'build' | 'upgrade' | 'sell' | 'wave' | 'clear' | 'boss' | 'won' | 'lost' | 'deny' | 'knock' | 'shove' | 'slam' | 'spike' | 'fall';
 
 const SFX: Record<SfxId, { tones: Tone[]; gap: number }> = {
   shoot: { tones: [{ wave: 'square', f: 880, to: 660, dur: 0.04, vol: 0.05 }], gap: 60 },
@@ -28,6 +28,20 @@ const SFX: Record<SfxId, { tones: Tone[]; gap: number }> = {
   won: { tones: [523, 659, 784, 659, 784, 1047].map((f, i) => ({ wave: 'square' as const, f, at: i * 0.12, dur: 0.14, vol: 0.1 })), gap: 0 },
   lost: { tones: [392, 330, 262, 196].map((f, i) => ({ wave: 'sawtooth' as const, f, at: i * 0.18, dur: 0.2, vol: 0.12 })), gap: 0 },
   deny: { tones: [{ wave: 'square', f: 150, dur: 0.08, vol: 0.1 }], gap: 80 },
+  // 2.2.0: 밀치는 타워들. 한 번에 여럿이 부딪혀도 시끄럽지 않게 간격(gap)을 둔다
+  /** git revert: 테이프를 되감는 듯 내려가는 소리 */
+  knock: { tones: [{ wave: 'triangle', f: 720, to: 240, dur: 0.09, vol: 0.12 }], gap: 70 },
+  /** git push --force: 낮게 퍽 */
+  shove: { tones: [{ wave: 'square', f: 150, to: 70, dur: 0.08, vol: 0.09 }, { wave: 'noise', f: 900, dur: 0.05, vol: 0.06 }], gap: 90 },
+  /** 벽에 쿵 (낭떠러지에서 버틸 때도) */
+  slam: { tones: [{ wave: 'noise', f: 300, dur: 0.06, vol: 0.1 }, { wave: 'square', f: 110, to: 80, dur: 0.05, vol: 0.05 }], gap: 60 },
+  /** 가시에 찔림: 쇠붙이 소리 */
+  spike: { tones: [{ wave: 'square', f: 1400, to: 1900, dur: 0.04, vol: 0.05 }, { wave: 'noise', f: 4000, at: 0.01, dur: 0.05, vol: 0.06 }], gap: 70 },
+  /**
+   * 낭떠러지로 떨어짐: 길게 내려가는 휘파람. 소리가 길어서(0.35초) 간격을 그보다 조금 짧게만 둔다:
+   * 낭떠러지 맵에서는 떨어지는 일이 잦아 겹쳐 울리면 휘파람이 끊이지 않는다. 쓰러뜨림(kill)보다 크지 않게
+   */
+  fall: { tones: [{ wave: 'triangle', f: 880, to: 110, dur: 0.35, vol: 0.09 }], gap: 280 },
 };
 
 /** 짓는 동안의 배경음악: 느긋한 아르페지오 (A 단조). [음 이름, 8분음표 길이] */
