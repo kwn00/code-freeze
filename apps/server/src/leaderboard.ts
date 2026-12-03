@@ -10,7 +10,7 @@
  * - 기록은 지우지 않는다 (CLAUDE.md). 시즌(LEADERBOARD_SEASON = 메이저 버전)이 바뀌면 기본 순위표에서만 빠진다.
  */
 import { randomUUID } from 'node:crypto';
-import { APP_VERSION, DEFAULT_MAP, LEADERBOARD_SIZE, MAP_IDS, MAX_CLEARED, MAX_SPEED, OLD_WIN_WAVE, WIN_WAVE, isBoardTowers, isCleanName, isMapId, type BoardEntry, type LeaderboardEntry, type MapId } from '@code-freeze/shared';
+import { APP_VERSION, DEFAULT_MAP, LEADERBOARD_SIZE, MAP_IDS, MAX_CLEARED, MAX_SPEED, OLD_WIN_WAVE, WIN_WAVE, isBoardTowers, isCleanName, isDeckIndex, isMapId, type BoardEntry, type LeaderboardEntry, type MapId } from '@code-freeze/shared';
 import type { RunReport } from './game';
 
 export interface RunRecord extends BoardEntry {
@@ -68,6 +68,8 @@ export function isValidEntry(e: BoardEntry): boolean {
     (e.won ? e.cleared >= OLD_WIN_WAVE : e.cleared < WIN_WAVE) &&
     Number.isFinite(e.endedAt) &&
     (e.towers === undefined || isBoardTowers(e.towers)) &&
+    // package.json (3.0.0): 3.0.0 전의 기록에는 없다
+    (e.deck === undefined || isDeckIndex(e.deck)) &&
     (e.time === undefined || (Number.isInteger(e.time) && e.time >= 0 && e.time <= 10 * 24 * 3600))
   );
 }
@@ -235,6 +237,7 @@ export class Leaderboard {
       endedAt: now,
       towers: r.towers,
       time: r.time,
+      deck: r.deck,
     };
     if (!isValidEntry(rec)) return null;
     this.pending.push(rec);
@@ -288,7 +291,7 @@ export class Leaderboard {
 }
 
 function toEntries(rows: readonly RunRecord[]): LeaderboardEntry[] {
-  return rows.map(({ name, cleared, lives, kills, won, endedAt, towers, version, time }, i) => ({
+  return rows.map(({ name, cleared, lives, kills, won, endedAt, towers, version, time, deck }, i) => ({
       rank: i + 1,
       name,
       cleared,
@@ -299,5 +302,6 @@ function toEntries(rows: readonly RunRecord[]): LeaderboardEntry[] {
       ...(towers ? { towers } : {}),
       ...(version ? { version } : {}),
       ...(time !== undefined ? { time } : {}),
+      ...(deck ? { deck } : {}),
     }));
 }

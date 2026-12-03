@@ -137,19 +137,54 @@ export function isMapId(v: unknown): v is MapId {
 export const START_MONEY = 150;
 /** prod 서버 가용성. 버그가 prod 에 닿을 때마다 그 버그의 피해만큼 줄고, 0 이 되면 장애 */
 export const START_LIVES = 20;
-/** 팔 때 돌려받는 비율 */
-export const SELL_RATE = 0.7;
 
-export type TowerId = 'log' | 'duck' | 'test' | 'ai' | 'firewall' | 'regex' | 'freeze' | 'lb' | 'revert' | 'force';
-/** 순서는 바꾸지 않는다: 순위표에 남는 타워 그림이 이 번호로 저장된다. 새 타워는 뒤에 붙인다 */
-export const TOWER_IDS: readonly TowerId[] = ['log', 'duck', 'test', 'ai', 'firewall', 'regex', 'freeze', 'lb', 'revert', 'force'];
+// ── 시즌 3 (3.0.0): 뽑고 합치는 랜덤 디펜스 ──────────────────────────
+// 판을 시작할 때 package.json 에 도구 DECK_SIZE 종을 적는다. npm install 은 그중 하나를 ★1 로 깐다 (주머니 방식).
+// 같은 도구 · 같은 ★ 둘을 git merge 하면 ★ 하나 높은 도구가 되고, 종류는 package.json 의 도구 중 무작위다.
+// SP 는 뽑기(npm install, 할수록 비싸다)와 종류 전체 강화(npm update)에 쓴다. 무작위는 서버만 정한다 (sim.ts 의 Rng).
 
+/** package.json 에 적는 도구 수 (서로 다른 종류) */
+export const DECK_SIZE = 5;
+/** 가장 높은 ★ (= TowerDef.levels 의 길이) */
+export const MAX_STAR = 6;
+/** npm install 값: base + step × (이 판에서 지금까지 깐 횟수). 웨이브가 지나도 내려가지 않는다 */
+export const INSTALL = { base: 30, step: 3 };
+/** ulimit: 동시에 서 있을 수 있는 도구 수. 꽉 차면 합치거나 지워야 뽑을 수 있다 */
+export const ULIMIT = 20;
+/** npm update: 종류마다 단계 0~costs.length. 한 단계마다 그 종류 전체(앞으로 깔 것까지)의 힘(피해·화상·커피·바운티) +bonus */
+export const UPDATE = { bonus: 0.15, costs: [100, 200, 300, 400, 500] as readonly number[] };
+/** npm uninstall 로 돌려받는 값: base × 2^(★-1). 늘 만드는 데 든 값보다 훨씬 적다 (지우고 다시 뽑기로 이득을 보지 못하게) */
+export const UNINSTALL = { base: 15 };
+/** 처음 하는 사람의 package.json (고르지 않으면 이것) */
+export const DEFAULT_DECK: readonly TowerId[] = ['log', 'test', 'duck', 'ai', 'firewall'];
+
+export type TowerId = 'log' | 'duck' | 'test' | 'ai' | 'firewall' | 'regex' | 'freeze' | 'lb' | 'revert' | 'force' | 'coffee' | 'bounty';
+/** 순서는 바꾸지 않는다: 순위표에 남는 타워 그림과 덱이 이 번호로 저장된다. 새 도구는 뒤에 붙인다 (coffee·bounty 는 3.0.0) */
+export const TOWER_IDS: readonly TowerId[] = ['log', 'duck', 'test', 'ai', 'firewall', 'regex', 'freeze', 'lb', 'revert', 'force', 'coffee', 'bounty'];
+
+/** 이름이 도구 id 인지 */
+export function isTowerId(v: unknown): v is TowerId {
+  return typeof v === 'string' && (TOWER_IDS as readonly string[]).includes(v);
+}
+
+/** package.json 모양인지: 서로 다른 도구 DECK_SIZE 종 (클라이언트·저장소에서 온 값을 확인할 때) */
+export function isDeck(v: unknown): v is TowerId[] {
+  return Array.isArray(v) && v.length === DECK_SIZE && v.every(isTowerId) && new Set(v).size === DECK_SIZE;
+}
+
+/** 도구 번호(TOWER_IDS) 로 적은 package.json 모양인지 (통신·순위표 저장에 쓰는 모양) */
+export function isDeckIndex(v: unknown): v is number[] {
+  return Array.isArray(v) && v.length === DECK_SIZE && v.every((i) => Number.isInteger(i) && i >= 0 && i < TOWER_IDS.length) && new Set(v).size === DECK_SIZE;
+}
+
+/**
+ * ★ 하나의 수치. 시즌 2 의 Lv.1~4 가 ★1~4 의 바탕이고 ★5·6 을 더했다.
+ * 순위표의 예전 기록([종류, 단계])을 계속 읽으려면 levels 의 길이를 4 보다 줄이지 않는다 (protocol.ts isBoardTowers).
+ */
 export interface TowerLevel {
-  /** 이 단계로 짓거나 올리는 값 */
-  cost: number;
   /** 한 번 맞힐 때 피해 */
   damage: number;
-  /** 사거리 (칸) */
+  /** 사거리 (칸). 커피 머신은 효과가 닿는 거리 */
   range: number;
   /** 공격 간격 (초) */
   cooldown: number;
@@ -167,6 +202,10 @@ export interface TowerLevel {
   chain?: number;
   /** 뒤로 밀기: 맞은 버그를 길을 따라 이만큼(칸) 뒤로 (git revert. 무거운 버그는 절반. 한 버그는 모두 합쳐 KNOCK_RULES.pushes 번, KNOCK_RULES.budget 칸까지) */
   knock?: number;
+  /** 커피 (3.0.0): 사거리 안의 같거나 낮은 ★ 도구가 이만큼 더 빨리 쏜다 (0.25 = 쿨다운이 1.25 배 빠르게 돈다). 여러 대는 겹치지 않고 가장 센 것 하나 */
+  haste?: number;
+  /** 버그 바운티 (3.0.0): 웨이브를 막을 때마다 받는 SP */
+  payout?: number;
 }
 
 export interface TowerDef {
@@ -179,27 +218,34 @@ export interface TowerDef {
   /**
    * 'shot' = 탄을 쏜다, 'beam' = 바로 맞힌다, 'aura' = 둘레 전체에 계속,
    * 'line' = 대상 쪽으로 사거리 끝까지 곧게 뚫는다 (그 줄의 모든 버그), 'chain' = 맞히고 가까운 버그로 튕긴다,
-   * 'knock' = 맞히고 길 뒤로 민다, 'shove' = 둘레의 버그를 타워 반대쪽 옆으로 밀친다 (벽·가시에 부딪히거나 낭떠러지로 떨어진다)
+   * 'knock' = 맞히고 길 뒤로 민다, 'shove' = 둘레의 버그를 타워 반대쪽 옆으로 밀친다 (벽·가시에 부딪히거나 낭떠러지로 떨어진다),
+   * 'buff' = 공격하지 않고 둘레 도구를 빠르게 (커피 머신), 'bank' = 공격하지 않고 웨이브마다 SP (버그 바운티)
    */
-  attack: 'shot' | 'beam' | 'aura' | 'line' | 'chain' | 'knock' | 'shove';
-  /** 이 스프린트부터 지을 수 있다 (없으면 처음부터) */
-  unlock?: number;
+  attack: 'shot' | 'beam' | 'aura' | 'line' | 'chain' | 'knock' | 'shove' | 'buff' | 'bank';
+  /** ★1~★6 (MAX_STAR 개) */
   levels: readonly TowerLevel[];
 }
 
+/**
+ * ★ 수치 (3.0.0). 모든 도구가 같은 값(npm install)으로 나오므로 같은 ★ 이면 쓸모가 비슷하게:
+ * 시즌 2 의 3단계 효율(누적 값 당 초당 피해)을 기준으로, ★ 이 하나 오를 때마다 초당 피해가 약 2.7 배 (★ 둘의 합의 약 1.35 배. 합치면 늘 이득).
+ * 둔화·얼림·밀기 같은 제어의 세기는 조금만 늘린다 (피해·사거리로 는다). 수치는 밸런스 봇(balance.test.ts)으로 맞춘다.
+ */
 export const TOWERS: Record<TowerId, TowerDef> = {
   log: {
     id: 'log',
     name: 'console.log()',
     short: 'log()',
     icon: '🖨️',
-    desc: '싸고 빠르게 한 마리씩',
+    desc: '빠르게 한 마리씩',
     attack: 'shot',
     levels: [
-      { cost: 50, damage: 6, range: 2.4, cooldown: 0.5 },
-      { cost: 45, damage: 10, range: 2.6, cooldown: 0.42 },
-      { cost: 80, damage: 16, range: 2.9, cooldown: 0.34 },
-      { cost: 260, damage: 20, range: 3.0, cooldown: 0.3 },
+      { damage: 13.5, range: 2.4, cooldown: 0.5 },
+      { damage: 30.5, range: 2.6, cooldown: 0.42 },
+      { damage: 66.5, range: 2.9, cooldown: 0.34 },
+      { damage: 159, range: 3.0, cooldown: 0.3 },
+      { damage: 400, range: 3.1, cooldown: 0.28 },
+      { damage: 1003, range: 3.2, cooldown: 0.26 },
     ],
   },
   duck: {
@@ -210,11 +256,13 @@ export const TOWERS: Record<TowerId, TowerDef> = {
     desc: '둘레의 버그를 느리게 (피해 조금)',
     attack: 'aura',
     levels: [
-      { cost: 60, damage: 2, range: 1.9, cooldown: 0.5, slow: 0.5 },
-      { cost: 55, damage: 3, range: 2.2, cooldown: 0.5, slow: 0.42 },
-      // 3·4단계는 둔화가 거의 늘지 않는다 (사거리·피해만). 0.35 · 0.3 으로 하면 러버덕으로 길을 덮는 판이 너무 쉬웠다 (잘하는 봇 39)
-      { cost: 90, damage: 5, range: 2.5, cooldown: 0.5, slow: 0.42 },
-      { cost: 200, damage: 9, range: 2.8, cooldown: 0.5, slow: 0.4 },
+      { damage: 2.4, range: 1.9, cooldown: 0.5, slow: 0.5 },
+      { damage: 6.6, range: 2.2, cooldown: 0.5, slow: 0.42 },
+      // 3단계부터는 둔화가 거의 늘지 않는다 (사거리·피해만). 2.0.0: 러버덕으로 길을 덮는 판이 너무 쉬웠다
+      { damage: 18, range: 2.5, cooldown: 0.5, slow: 0.42 },
+      { damage: 48, range: 2.8, cooldown: 0.5, slow: 0.4 },
+      { damage: 130, range: 3.0, cooldown: 0.5, slow: 0.4 },
+      { damage: 350, range: 3.2, cooldown: 0.5, slow: 0.38 },
     ],
   },
   test: {
@@ -225,10 +273,12 @@ export const TOWERS: Record<TowerId, TowerDef> = {
     desc: '맞은 자리 둘레까지 터뜨린다',
     attack: 'shot',
     levels: [
-      { cost: 90, damage: 14, range: 2.2, cooldown: 1.3, splash: 0.9 },
-      { cost: 80, damage: 24, range: 2.4, cooldown: 1.15, splash: 1.1 },
-      { cost: 130, damage: 38, range: 2.6, cooldown: 1.0, splash: 1.3 },
-      { cost: 300, damage: 70, range: 2.8, cooldown: 0.85, splash: 1.5 },
+      { damage: 16.5, range: 2.2, cooldown: 1.3, splash: 0.9 },
+      { damage: 39.5, range: 2.4, cooldown: 1.15, splash: 1.1 },
+      { damage: 92.5, range: 2.6, cooldown: 1.0, splash: 1.3 },
+      { damage: 212, range: 2.8, cooldown: 0.85, splash: 1.5 },
+      { damage: 539, range: 2.9, cooldown: 0.8, splash: 1.6 },
+      { damage: 1363, range: 3.0, cooldown: 0.75, splash: 1.7 },
     ],
   },
   ai: {
@@ -239,10 +289,12 @@ export const TOWERS: Record<TowerId, TowerDef> = {
     desc: '멀리서 크게 한 방. 갑옷 무시',
     attack: 'beam',
     levels: [
-      { cost: 130, damage: 40, range: 4.0, cooldown: 2.5, pierce: true },
-      { cost: 120, damage: 90, range: 4.5, cooldown: 3.0, pierce: true },
-      { cost: 260, damage: 230, range: 5.0, cooldown: 3.5, pierce: true },
-      { cost: 600, damage: 560, range: 5.5, cooldown: 4.0, pierce: true },
+      { damage: 32, range: 4.0, cooldown: 2.5, pierce: true },
+      { damage: 104, range: 4.5, cooldown: 3.0, pierce: true },
+      { damage: 329, range: 5.0, cooldown: 3.5, pierce: true },
+      { damage: 1014, range: 5.5, cooldown: 4.0, pierce: true },
+      { damage: 2739, range: 5.8, cooldown: 4.0, pierce: true },
+      { damage: 7396, range: 6.0, cooldown: 4.0, pierce: true },
     ],
   },
   firewall: {
@@ -253,10 +305,12 @@ export const TOWERS: Record<TowerId, TowerDef> = {
     desc: '둘레를 태운다 (화상: 계속 피해)',
     attack: 'aura',
     levels: [
-      { cost: 110, damage: 4, range: 1.5, cooldown: 0.5, burn: 10 },
-      { cost: 100, damage: 6, range: 1.7, cooldown: 0.5, burn: 16 },
-      { cost: 150, damage: 9, range: 1.9, cooldown: 0.5, burn: 24 },
-      { cost: 320, damage: 16, range: 2.1, cooldown: 0.5, burn: 44 },
+      { damage: 2.5, range: 1.5, cooldown: 0.5, burn: 6.7 },
+      { damage: 6.8, range: 1.7, cooldown: 0.5, burn: 18 },
+      { damage: 18, range: 1.9, cooldown: 0.5, burn: 48.5 },
+      { damage: 49, range: 2.1, cooldown: 0.5, burn: 131 },
+      { damage: 133, range: 2.3, cooldown: 0.5, burn: 354 },
+      { damage: 359, range: 2.5, cooldown: 0.5, burn: 957 },
     ],
   },
   regex: {
@@ -266,12 +320,13 @@ export const TOWERS: Record<TowerId, TowerDef> = {
     icon: '🔣',
     desc: '한 줄로 뚫어서 줄 선 버그를 모두',
     attack: 'line',
-    unlock: 6,
     levels: [
-      { cost: 140, damage: 27, range: 3.2, cooldown: 1.4 },
-      { cost: 120, damage: 45, range: 3.5, cooldown: 1.25 },
-      { cost: 190, damage: 60, range: 3.8, cooldown: 1.1 },
-      { cost: 360, damage: 95, range: 4.2, cooldown: 0.95 },
+      { damage: 17, range: 3.2, cooldown: 1.4 },
+      { damage: 41, range: 3.5, cooldown: 1.25 },
+      { damage: 97, range: 3.8, cooldown: 1.1 },
+      { damage: 227, range: 4.2, cooldown: 0.95 },
+      { damage: 580, range: 4.5, cooldown: 0.9 },
+      { damage: 1478, range: 4.8, cooldown: 0.85 },
     ],
   },
   freeze: {
@@ -281,12 +336,13 @@ export const TOWERS: Record<TowerId, TowerDef> = {
     icon: '🧊',
     desc: '둘레를 잠깐 얼린다 (보스는 절반)',
     attack: 'aura',
-    unlock: 11,
     levels: [
-      { cost: 160, damage: 6, range: 1.5, cooldown: 3.0, stun: 0.8 },
-      { cost: 140, damage: 10, range: 1.7, cooldown: 2.7, stun: 1.0 },
-      { cost: 200, damage: 16, range: 1.9, cooldown: 2.4, stun: 1.2 },
-      { cost: 380, damage: 30, range: 2.2, cooldown: 2.1, stun: 1.5 },
+      { damage: 4, range: 1.5, cooldown: 3.0, stun: 0.8 },
+      { damage: 9.7, range: 1.7, cooldown: 2.7, stun: 1.0 },
+      { damage: 23.5, range: 1.9, cooldown: 2.4, stun: 1.2 },
+      { damage: 55, range: 2.2, cooldown: 2.1, stun: 1.5 },
+      { damage: 142, range: 2.4, cooldown: 2.0, stun: 1.6 },
+      { damage: 364, range: 2.6, cooldown: 1.9, stun: 1.7 },
     ],
   },
   lb: {
@@ -296,12 +352,13 @@ export const TOWERS: Record<TowerId, TowerDef> = {
     icon: '📡',
     desc: '맞히고 가까운 버그로 튕긴다',
     attack: 'chain',
-    unlock: 16,
     levels: [
-      { cost: 180, damage: 22, range: 2.8, cooldown: 1.2, chain: 3 },
-      { cost: 160, damage: 34, range: 3.0, cooldown: 1.1, chain: 4 },
-      { cost: 230, damage: 52, range: 3.2, cooldown: 1.0, chain: 5 },
-      { cost: 420, damage: 90, range: 3.5, cooldown: 0.9, chain: 7 },
+      { damage: 11, range: 2.8, cooldown: 1.2, chain: 3 },
+      { damage: 27, range: 3.0, cooldown: 1.1, chain: 4 },
+      { damage: 66.5, range: 3.2, cooldown: 1.0, chain: 5 },
+      { damage: 162, range: 3.5, cooldown: 0.9, chain: 7 },
+      { damage: 412, range: 3.7, cooldown: 0.85, chain: 8 },
+      { damage: 1047, range: 3.9, cooldown: 0.8, chain: 9 },
     ],
   },
   // 2.2.0 밀치는 타워. revert: 앞선 버그를 길 뒤로 되돌려 다른 타워가 더 오래 쏘게 한다 (한 버그는 모두 합쳐 KNOCK_RULES.pushes 번, KNOCK_RULES.budget 칸까지. 2.3.0 에 횟수 한도를 더했다).
@@ -313,12 +370,13 @@ export const TOWERS: Record<TowerId, TowerDef> = {
     icon: '⏪',
     desc: '앞선 버그를 뒤로 되돌린다 (한 버그는 2번, 3칸까지)',
     attack: 'knock',
-    unlock: 3,
     levels: [
-      { cost: 100, damage: 18, range: 2.6, cooldown: 1.4, knock: 1.0 },
-      { cost: 90, damage: 30, range: 2.8, cooldown: 1.3, knock: 1.2 },
-      { cost: 150, damage: 50, range: 3.0, cooldown: 1.2, knock: 1.4 },
-      { cost: 320, damage: 95, range: 3.2, cooldown: 1.1, knock: 1.6 },
+      { damage: 17, range: 2.6, cooldown: 1.4, knock: 1.0 },
+      { damage: 43, range: 2.8, cooldown: 1.3, knock: 1.2 },
+      { damage: 107, range: 3.0, cooldown: 1.2, knock: 1.4 },
+      { damage: 265, range: 3.2, cooldown: 1.1, knock: 1.6 },
+      { damage: 684, range: 3.4, cooldown: 1.05, knock: 1.7 },
+      { damage: 1758, range: 3.6, cooldown: 1.0, knock: 1.8 },
     ],
   },
   force: {
@@ -328,16 +386,66 @@ export const TOWERS: Record<TowerId, TowerDef> = {
     icon: '💥',
     desc: '옆 길의 버그를 벽·가시·낭떠러지로 밀친다',
     attack: 'shove',
-    unlock: 4,
     // 사거리 1.1: 위아래·옆으로 붙은 길 칸만 민다 (대각선은 닿지 않는다). 그래서 낭떠러지에 밀어 넣는 자리는 그 낭떠러지와 붙은 길 칸의 바로 맞은편뿐이다
     levels: [
-      { cost: 70, damage: 40, range: 1.1, cooldown: 3.0 },
-      { cost: 80, damage: 70, range: 1.1, cooldown: 2.7 },
-      { cost: 130, damage: 120, range: 1.1, cooldown: 2.4 },
-      { cost: 280, damage: 220, range: 1.1, cooldown: 2.0 },
+      { damage: 53.5, range: 1.1, cooldown: 3.0 },
+      { damage: 130, range: 1.1, cooldown: 2.7 },
+      { damage: 312, range: 1.1, cooldown: 2.4 },
+      { damage: 703, range: 1.1, cooldown: 2.0 },
+      { damage: 1803, range: 1.1, cooldown: 1.9 },
+      { damage: 4612, range: 1.1, cooldown: 1.8 },
+    ],
+  },
+  // 3.0.0 공격하지 않는 도구 둘. 커피 머신: 둘레의 같거나 낮은 ★ 도구를 빠르게 (자기보다 높은 ★ 에는 듣지 않는다: 싼 커피 하나로 높은 ★ 을 끌어올리지 못하게)
+  coffee: {
+    id: 'coffee',
+    name: '커피 머신',
+    short: '커피',
+    icon: '☕',
+    desc: '둘레의 같거나 낮은 ★ 도구가 더 빨리 쏜다',
+    attack: 'buff',
+    levels: [
+      { damage: 0, range: 1.5, cooldown: 1, haste: 0.2 },
+      { damage: 0, range: 1.5, cooldown: 1, haste: 0.22 },
+      { damage: 0, range: 1.6, cooldown: 1, haste: 0.25 },
+      { damage: 0, range: 1.8, cooldown: 1, haste: 0.28 },
+      { damage: 0, range: 2.0, cooldown: 1, haste: 0.31 },
+      { damage: 0, range: 2.2, cooldown: 1, haste: 0.35 },
+    ],
+  },
+  // 버그 바운티: 웨이브를 막을 때마다 SP. 합쳐도 돈은 둘의 합 그대로 (★ 마다 2배) — 일찍 깔수록 이득이지만 그만큼 막는 힘이 빠진다
+  bounty: {
+    id: 'bounty',
+    name: '버그 바운티',
+    short: '바운티',
+    icon: '💰',
+    desc: '웨이브를 막을 때마다 SP 를 더 준다',
+    attack: 'bank',
+    levels: [
+      { damage: 0, range: 0, cooldown: 1, payout: 8 },
+      { damage: 0, range: 0, cooldown: 1, payout: 16 },
+      { damage: 0, range: 0, cooldown: 1, payout: 32 },
+      { damage: 0, range: 0, cooldown: 1, payout: 64 },
+      { damage: 0, range: 0, cooldown: 1, payout: 128 },
+      { damage: 0, range: 0, cooldown: 1, payout: 256 },
     ],
   },
 };
+
+/** npm install 값 (이 판에서 지금까지 깐 횟수 → 다음 한 번의 값) */
+export function installCost(installs: number): number {
+  return INSTALL.base + INSTALL.step * Math.max(0, installs);
+}
+
+/** npm update 값 (지금 단계 → 다음 단계로 올리는 값). 이미 끝이면 null */
+export function updateCost(level: number): number | null {
+  return UPDATE.costs[level] ?? null;
+}
+
+/** npm uninstall 로 돌려받는 값 (level: ★-1) */
+export function uninstallValue(level: number): number {
+  return UNINSTALL.base * 2 ** level;
+}
 
 export type EnemyId =
   | 'bug'

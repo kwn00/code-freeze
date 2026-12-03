@@ -7,22 +7,32 @@
  */
 import { SPEEDS, type Speed } from './constants';
 import { sanitizeName } from './names';
-import { COLS, ENEMY_IDS, ROWS, TOWERS, TOWER_IDS, isMapId, type EnemyId, type MapId, type TowerId } from './content';
+import { COLS, ENEMY_IDS, ROWS, TOWERS, TOWER_IDS, isDeckIndex, isMapId, isTowerId, type EnemyId, type MapId, type TowerId } from './content';
 import { isPhased, type GameEvent, type State, type Status } from './sim';
 
 // ── 클라이언트 → 서버 ──
 
 export type ClientMsg =
-  /** map: 새 판의 맵 (2.1.0. 없으면 DEFAULT_MAP). 이어 하기(resume)에서는 쓰지 않는다: 이어 하는 판의 맵 그대로 */
-  | { t: 'hello'; v: number; token: string; name: string; resume?: string; map?: MapId }
-  | { t: 'build'; kind: TowerId; col: number; row: number }
-  | { t: 'upgrade'; id: number }
-  | { t: 'sell'; id: number }
+  /**
+   * map: 새 판의 맵 (2.1.0. 없으면 DEFAULT_MAP). deck: 새 판의 package.json, 도구 번호(TOWER_IDS) DECK_SIZE 개 (3.0.0. 없으면 DEFAULT_DECK).
+   * 이어 하기(resume)에서는 둘 다 쓰지 않는다: 이어 하는 판의 것 그대로
+   */
+  | { t: 'hello'; v: number; token: string; name: string; resume?: string; map?: MapId; deck?: number[] }
+  /** npm install (3.0.0): 칸을 주면 그 칸, 없으면 서버가 고르는 다음 자리 (sim.ts nextSpot). 무엇이 나올지는 서버가 정한다 */
+  | { t: 'install'; col?: number; row?: number }
+  /** git merge (3.0.0): id 에 other 를 합친다 (결과는 id 의 칸). 무엇이 나올지는 서버가 정한다 */
+  | { t: 'merge'; id: number; other: number }
+  /** git mv (3.0.0): 웨이브 사이에만 */
+  | { t: 'move'; id: number; col: number; row: number }
+  /** npm update (3.0.0): package.json 의 한 종류 전체를 강화 */
+  | { t: 'update'; kind: TowerId }
+  /** npm uninstall (3.0.0) */
+  | { t: 'uninstall'; id: number }
   | { t: 'wave' }
   | { t: 'speed'; s: Speed }
   | { t: 'pause'; on: boolean }
-  /** map: 새 판의 맵 (없으면 하던 판과 같은 맵) */
-  | { t: 'restart'; map?: MapId }
+  /** map·deck: 새 판의 맵·package.json (없으면 하던 판과 같은 것) */
+  | { t: 'restart'; map?: MapId; deck?: number[] }
   | { t: 'retire' }
   | { t: 'ping' };
 
@@ -46,21 +56,35 @@ export function parseClientMsg(raw: string): ClientMsg | null {
       if (!isInt(m.v, 0, 1e6) || typeof m.token !== 'string' || !TOKEN_RE.test(m.token)) return null;
       if (m.resume !== undefined && (typeof m.resume !== 'string' || !RESUME_KEY_RE.test(m.resume))) return null;
       if (m.map !== undefined && !isMapId(m.map)) return null;
-      return { t: 'hello', v: m.v, token: m.token, name: sanitizeName(m.name), ...(m.resume ? { resume: m.resume } : {}), ...(m.map !== undefined ? { map: m.map } : {}) };
-    case 'build':
-      return typeof m.kind === 'string' && (TOWER_IDS as readonly string[]).includes(m.kind) && isInt(m.col, 0, COLS - 1) && isInt(m.row, 0, ROWS - 1)
-        ? { t: 'build', kind: m.kind as TowerId, col: m.col, row: m.row }
-        : null;
-    case 'upgrade':
-    case 'sell':
-      return isInt(m.id, 1, 2 ** 31) ? { t: m.t, id: m.id } : null;
+      if (m.deck !== undefined && !isDeckIndex(m.deck)) return null;
+      return {
+        t: 'hello',
+        v: m.v,
+        token: m.token,
+        name: sanitizeName(m.name),
+        ...(m.resume ? { resume: m.resume } : {}),
+        ...(m.map !== undefined ? { map: m.map } : {}),
+        ...(m.deck !== undefined ? { deck: [...m.deck] } : {}),
+      };
+    case 'install':
+      if (m.col === undefined && m.row === undefined) return { t: 'install' };
+      return isInt(m.col, 0, COLS - 1) && isInt(m.row, 0, ROWS - 1) ? { t: 'install', col: m.col, row: m.row } : null;
+    case 'merge':
+      return isInt(m.id, 1, 2 ** 31) && isInt(m.other, 1, 2 ** 31) && m.id !== m.other ? { t: 'merge', id: m.id, other: m.other } : null;
+    case 'move':
+      return isInt(m.id, 1, 2 ** 31) && isInt(m.col, 0, COLS - 1) && isInt(m.row, 0, ROWS - 1) ? { t: 'move', id: m.id, col: m.col, row: m.row } : null;
+    case 'update':
+      return isTowerId(m.kind) ? { t: 'update', kind: m.kind } : null;
+    case 'uninstall':
+      return isInt(m.id, 1, 2 ** 31) ? { t: 'uninstall', id: m.id } : null;
     case 'speed':
       return (SPEEDS as readonly unknown[]).includes(m.s) ? { t: 'speed', s: m.s as Speed } : null;
     case 'pause':
       return typeof m.on === 'boolean' ? { t: 'pause', on: m.on } : null;
     case 'restart':
-      if (m.map === undefined) return { t: 'restart' };
-      return isMapId(m.map) ? { t: 'restart', map: m.map } : null;
+      if (m.map !== undefined && !isMapId(m.map)) return null;
+      if (m.deck !== undefined && !isDeckIndex(m.deck)) return null;
+      return { t: 'restart', ...(m.map !== undefined ? { map: m.map } : {}), ...(m.deck !== undefined ? { deck: [...m.deck] } : {}) };
     case 'wave':
     case 'retire':
     case 'ping':
@@ -77,8 +101,20 @@ export function parseClientMsg(raw: string): ClientMsg | null {
  * 체력은 막대를 그리는 데만 쓰므로 비율만 보낸다 (전송량을 줄인다. 0.2.0)
  */
 export type EnemyRow = [number, number, number, number, number];
-/** 타워 하나: [id, 종류 번호, 칸 x, 칸 y, 단계, 쓴 값, 그중 원가로 돌려받을 수 있는 값] */
-export type TowerRow = [number, number, number, number, number, number, number];
+/** 도구 하나: [id, 종류 번호, 칸 x, 칸 y, ★-1] (3.0.0: 쓴 값·되돌릴 값은 없어졌다) */
+export type TowerRow = [number, number, number, number, number];
+/**
+ * package.json 과 뽑기·강화 상태 (3.0.0). 도구는 번호(TOWER_IDS)로.
+ * bag 은 이번 바퀴에 아직 나오지 않은 도구들 (작은 번호부터. 지금까지 깐 것에서 누구나 셀 수 있는 것이라 감출 것이 없다. 다음에 무엇이 나올지는 서버에도 정해져 있지 않다)
+ */
+export interface Kit {
+  deck: number[];
+  /** npm update 단계 (deck 과 같은 자리) */
+  ups: number[];
+  bag: number[];
+  /** 지금까지 npm install 한 횟수 (다음 값은 installCost(installs)) */
+  installs: number;
+}
 /** 탄 하나: [쏜 타워 종류 번호, x×100, y×100] */
 export type ShotRow = [number, number, number];
 
@@ -96,6 +132,8 @@ export interface Snapshot {
   enemies: EnemyRow[];
   /** 타워 목록. 지난 상태와 같으면 빠진다 (화면은 마지막으로 받은 것을 그대로 쓴다. 전송량을 줄인다) */
   towers?: TowerRow[];
+  /** package.json 과 뽑기·강화 상태. 지난 상태와 같으면 빠진다 (3.0.0) */
+  kit?: Kit;
   shots: ShotRow[];
   /** 지난 상태 뒤에 일어난 일 (효과·소리용) */
   events: GameEvent[];
@@ -134,6 +172,8 @@ export interface BoardEntry {
   version?: string;
   /** 클리어 시간: 막은 스프린트까지 걸린 게임 안 시간 (초, 정수). 1.2.1 전의 기록에는 없다 */
   time?: number;
+  /** 그 판의 package.json: 도구 번호(TOWER_IDS) DECK_SIZE 개. 3.0.0 전의 기록에는 없다 */
+  deck?: number[];
 }
 
 /** 순위표 한 줄 (응답) */
@@ -206,7 +246,21 @@ function roundEvent(e: GameEvent): GameEvent {
 }
 
 export function towerRowsOf(s: State): TowerRow[] {
-  return s.towers.map((t) => [t.id, TOWER_IDS.indexOf(t.kind), t.col, t.row, t.level, t.spent, t.fresh]);
+  return s.towers.map((t) => [t.id, TOWER_IDS.indexOf(t.kind), t.col, t.row, t.level]);
+}
+
+/** 도구 목록 → 번호 (TOWER_IDS) */
+export function deckIndexOf(deck: readonly TowerId[]): number[] {
+  return deck.map((k) => TOWER_IDS.indexOf(k));
+}
+
+/** 번호 → 도구 목록 (isDeckIndex 로 확인한 값만 넣는다) */
+export function deckOfIndex(ix: readonly number[]): TowerId[] {
+  return ix.map((i) => TOWER_IDS[i]!);
+}
+
+export function kitOf(s: State): Kit {
+  return { deck: deckIndexOf(s.deck), ups: [...s.ups], bag: deckIndexOf(s.bag).sort((a, b) => a - b), installs: s.installs };
 }
 
 export function snapshotOf(s: State, speed: Speed, paused: boolean, events: GameEvent[]): Snapshot {
@@ -228,6 +282,7 @@ export function snapshotOf(s: State, speed: Speed, paused: boolean, events: Game
       (e.slow < 1 ? 1 : 0) | (e.burnLeft > 0 ? 2 : 0) | (e.flash > 0 ? 4 : 0) | (isPhased(e) ? 8 : 0) | (e.stunLeft > 0 ? 16 : 0),
     ]),
     towers: towerRowsOf(s),
+    kit: kitOf(s),
     shots: s.shots.map((sh) => [TOWER_IDS.indexOf(sh.tower), Math.round(sh.x * 100), Math.round(sh.y * 100)]),
     events: events.map(roundEvent),
   };

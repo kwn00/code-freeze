@@ -7,7 +7,7 @@
  * - 연결이 끊기면 판을 멈추고 RESUME_WINDOW_MS 동안 지켜 둔다. 이어받기 키(서버가 만든 비밀 값)로만 다시 붙을 수 있다.
  * - 화면(WebSocket)에 직접 기대지 않는다: 보내는 함수만 받는다 (단위 테스트에서 그대로 돌린다).
  */
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import {
   IDLE_LIMIT_MS,
   RESUME_WINDOW_MS,
@@ -20,22 +20,34 @@ import {
   recordedTime,
   isOver,
   retire,
-  build,
+  deckIndexOf,
+  deckOfIndex,
+  install,
+  merge,
+  move,
   newGame,
-  sell,
+  uninstall,
+  update,
   snapshotOf,
   startWave,
   step,
-  upgrade,
   type BoardTower,
   type ClientMsg,
   type GameEvent,
   type MapId,
+  type Rng,
   type RunResult,
   type ServerMsg,
   type Speed,
   type State,
+  type TowerId,
 } from '@code-freeze/shared';
+
+/**
+ * 실제 판의 무작위 (3.0.0): 운영체제 CSPRNG. 시드가 없어서 보이는 결과(뽑기·합치기)로 앞으로 나올 것을 맞혀 낼 수 없다.
+ * 클라이언트는 무엇이 나올지 고르거나 미리 볼 수 없다 (뽑기·합치기 메시지에는 결과를 정하는 값이 없다)
+ */
+export const secureRng: Rng = (n) => randomInt(n);
 
 /** 판이 끝날 때 리더보드에 남길 것 */
 export interface RunReport {
@@ -47,6 +59,8 @@ export interface RunReport {
   lives: number;
   kills: number;
   towers: BoardTower[];
+  /** 그 판의 package.json (도구 번호. 3.0.0) */
+  deck: number[];
   /** 클리어 시간 (게임 안 초, 정수) */
   time: number;
   /** 이 판에서 웨이브가 실제로 돈 서버 시간 (초). 빨리 감기 상한을 넘지 않았는지 보는 근거 */
@@ -83,8 +97,11 @@ export class Game {
     private readonly record: Recorder,
     now = Date.now(),
     map?: MapId,
+    deck?: readonly TowerId[],
+    /** 무작위 (테스트에서만 바꾼다. 실제 판은 늘 secureRng) */
+    private readonly rng: Rng = secureRng,
   ) {
-    this.state = newGame(map);
+    this.state = newGame(map, deck);
     this.send = send;
     this.startedAt = now;
     this.lastActive = now;
@@ -95,14 +112,20 @@ export class Game {
     this.lastActive = now;
     const s = this.state;
     switch (msg.t) {
-      case 'build':
-        if (build(s, msg.kind, msg.col, msg.row)) this.dirty = true;
+      case 'install':
+        if (install(s, this.rng, msg.col, msg.row)) this.dirty = true;
         break;
-      case 'upgrade':
-        if (upgrade(s, msg.id)) this.dirty = true;
+      case 'merge':
+        if (merge(s, this.rng, msg.id, msg.other)) this.dirty = true;
         break;
-      case 'sell':
-        if (sell(s, msg.id)) this.dirty = true;
+      case 'move':
+        if (move(s, msg.id, msg.col, msg.row)) this.dirty = true;
+        break;
+      case 'update':
+        if (update(s, msg.kind)) this.dirty = true;
+        break;
+      case 'uninstall':
+        if (uninstall(s, msg.id)) this.dirty = true;
         break;
       case 'wave':
         if (!this.paused && startWave(s)) this.dirty = true;
@@ -123,8 +146,8 @@ export class Game {
       case 'restart':
         // 하던 판이 있으면 그만둔 것으로 기록을 남기고 새 판 (스프린트를 하나도 막지 못했으면 남지 않는다)
         this.finish(now, true);
-        // 맵을 고르지 않았으면 하던 판과 같은 맵 (맵 이름은 parseClientMsg 가 확인했다)
-        this.state = newGame(msg.map ?? s.map);
+        // 맵·package.json 을 고르지 않았으면 하던 판과 같은 것 (모양은 parseClientMsg 가 확인했다)
+        this.state = newGame(msg.map ?? s.map, msg.deck ? deckOfIndex(msg.deck) : s.deck);
         this.speed = 1;
         this.paused = false;
         this.reported = false;
@@ -168,6 +191,8 @@ export class Game {
   private sentTowers: string | null = null;
   /** 마지막으로 보낸 맵 (같으면 다시 보내지 않는다). null 이면 다음에 반드시 보낸다 */
   private sentMap: MapId | null = null;
+  /** 마지막으로 보낸 package.json·뽑기·강화 상태 (같으면 다시 보내지 않는다) */
+  private sentKit: string | null = null;
 
   private flush(): void {
     const snap = snapshotOf(this.state, this.speed, this.paused || this.away, this.pending);
@@ -176,6 +201,9 @@ export class Game {
     else this.sentTowers = towers;
     if (snap.map === this.sentMap) delete snap.map;
     else this.sentMap = snap.map ?? null;
+    const kit = JSON.stringify(snap.kit);
+    if (kit === this.sentKit) delete snap.kit;
+    else this.sentKit = kit;
     this.send?.(snap);
     this.pending = [];
     this.dirty = false;
@@ -192,7 +220,7 @@ export class Game {
     const cleared = clearedOf(s);
     const won = cleared >= WIN_WAVE;
     const kills = recordedKills(s);
-    const report: RunReport = { name: this.name, map: s.map, won, cleared, lives: s.lives, kills, towers: boardTowersOf(s), time: Math.round(recordedTime(s)), simSeconds: s.time, wallSeconds: (now - this.startedAt) / 1000 };
+    const report: RunReport = { name: this.name, map: s.map, won, cleared, lives: s.lives, kills, towers: boardTowersOf(s), deck: deckIndexOf(s.deck), time: Math.round(recordedTime(s)), simSeconds: s.time, wallSeconds: (now - this.startedAt) / 1000 };
     const reason = s.status === 'lost' ? 'lost' : 'retired';
     const state = this.state;
     this.record(report)
@@ -217,8 +245,9 @@ export class Game {
     this.away = false;
     this.lastActive = now;
     this.dirty = true;
-    this.sentTowers = null; // 새 연결의 화면은 타워도 맵도 모른다
+    this.sentTowers = null; // 새 연결의 화면은 타워도 맵도 package.json 도 모른다
     this.sentMap = null;
+    this.sentKit = null;
     this.flush();
   }
 
