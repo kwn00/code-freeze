@@ -311,7 +311,7 @@ export const TOWERS: Record<TowerId, TowerDef> = {
     name: 'git revert',
     short: 'revert',
     icon: '⏪',
-    desc: '앞선 버그를 길 뒤로 되돌린다 (한 버그는 2번, 3칸까지)',
+    desc: '앞선 버그를 뒤로 되돌린다 (한 버그는 2번, 3칸까지)',
     attack: 'knock',
     unlock: 3,
     levels: [

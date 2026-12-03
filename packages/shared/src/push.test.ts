@@ -81,9 +81,10 @@ test('git revert: 맞힌 버그를 길 뒤로 민다. 밀린 버그는 잠깐 �
 test('git revert: 맵 입구보다 뒤로는 밀지 않고, 밀 수 있는 버그를 먼저 고른다', () => {
   const s = waveState();
   build(s, 'revert', 0, 0);
-  const e = enemy(s, 'bug', ENTER_DIST + 0.2, 1000);
+  const e = enemy(s, 'bug', ENTER_DIST + 0.6, 1000); // 1단계는 1칸을 밀지만 0.6 만 남았다
   step(s);
   assert.ok(e.dist >= ENTER_DIST && e.dist < ENTER_DIST + 0.1, `${e.dist}`);
+  assert.ok(Math.abs(e.knocked! - 0.6) < 1e-9, `${e.knocked}`);
   // 앞의 버그가 면역이면 뒤의 버그를 민다
   const s2 = waveState();
   build(s2, 'revert', 0, 1);
@@ -212,19 +213,36 @@ test('붙잡아 두기: 밀리는 거리와 횟수에 끝(KNOCK_RULES.budget·pu
   }
 });
 
-test('git revert: 입구에 선 버그는 밀지 않고(더 뒤로 갈 곳이 없다), 실제로 밀린 거리만 센다', () => {
+test('git revert: 입구 바로 앞(한 번 밀 거리의 절반이 안 남은 곳)의 버그는 밀지 않고 맞히기만 한다. 두 번 중 한 번을 거의 못 밀고 버리지 않는다 (2.3.0)', () => {
+  const lv = TOWERS.revert.levels[0]!;
+  for (const [kind, gap] of [['bug', 0], ['bug', 0.03], ['bug', lv.knock! / 2 - 0.01], ['tech_debt', (lv.knock! * KNOCK_RULES.heavy) / 2 - 0.01]] as const) {
+    const s = waveState();
+    build(s, 'revert', 0, 0);
+    const e = enemy(s, kind, ENTER_DIST + gap, 1e6);
+    step(s);
+    assert.equal(kinds(s, 'knock').length, 0, `${kind} ${gap}: 밀리지 않는다`);
+    assert.equal(e.knockImmune, 0);
+    assert.equal(e.knocks ?? 0, 0);
+    assert.ok(e.hp < 1e6, '맞기는 한다');
+  }
+  // 절반 넘게 들어왔으면 남은 만큼(입구까지) 밀고 한 번으로 센다. 무거운 버그는 미는 거리가 절반이라 기준도 절반이다
+  for (const [kind, gap] of [['bug', lv.knock! / 2 + 0.01], ['tech_debt', (lv.knock! * KNOCK_RULES.heavy) / 2 + 0.01]] as const) {
+    const s = waveState();
+    build(s, 'revert', 0, 0);
+    const e = enemy(s, kind, ENTER_DIST + gap, 1e6);
+    step(s);
+    assert.equal(kinds(s, 'knock').length, 1, `${kind} ${gap}: 밀린다`);
+    assert.ok(Math.abs(e.knocked! - gap) < 1e-9, `${e.knocked}`);
+    assert.equal(e.knocks, 1);
+  }
+  // 입구 바로 앞의 버그는 두고, 사거리 안에서 밀 수 있는 다른 버그를 민다
   const s = waveState();
   build(s, 'revert', 0, 0);
-  const atGate = enemy(s, 'bug', ENTER_DIST, 1000);
+  const fresh = enemy(s, 'bug', ENTER_DIST + 0.03, 1e6);
+  const further = enemy(s, 'bug', ENTER_DIST + 0.9, 1e6);
   step(s);
-  assert.equal(kinds(s, 'knock').length, 0, '입구의 버그는 밀리지 않는다');
-  assert.equal(atGate.knockImmune, 0);
-  assert.ok(atGate.hp < 1000, '맞기는 한다');
-  const s2 = waveState();
-  build(s2, 'revert', 0, 0);
-  const near = enemy(s2, 'bug', ENTER_DIST + 0.2, 1000);
-  step(s2);
-  assert.ok(Math.abs(near.knocked! - 0.2) < 1e-9, `${near.knocked}`);
+  assert.equal(fresh.knocks ?? 0, 0);
+  assert.equal(further.knocks, 1, '밀 수 있는 버그를 밀었다');
 });
 
 test('타워 설명의 숫자가 규칙과 같다 (revert 가 한 버그를 미는 칸 수와 횟수)', () => {
