@@ -4,26 +4,34 @@
  */
 import {
   COLS,
+  DEFAULT_DECK,
   DEFAULT_MAP,
   ENEMIES,
   MAPS,
+  MAX_STAR,
   ROWS,
-  SELL_RATE,
   START_LIVES,
   START_MONEY,
   TOWERS,
   ECONOMY,
+  ULIMIT,
+  UPDATE,
   waveBonusAt,
   WIN_WAVE,
   bountyScaleAt,
   hpScaleAt,
+  installCost,
+  isDeck,
   normalHpScaleAt,
+  uninstallValue,
+  updateCost,
   waveAt,
   type Cell,
   type EnemyId,
   type MapId,
   type TowerId,
 } from './content';
+import type { Rng } from './rng';
 
 export const STEP = 1 / 30;
 /** 화상이 이어지는 시간 (초) */
@@ -92,16 +100,9 @@ export interface Tower {
   kind: TowerId;
   col: number;
   row: number;
-  /** 0 부터 */
+  /** ★-1 (0 부터 MAX_STAR-1 까지). 순위표에는 "단계"로 남는다 */
   level: number;
   cd: number;
-  /** 지금까지 쓴 값 (팔 때) */
-  spent: number;
-  /**
-   * spent 중 이번 짓는 시간(웨이브 사이)에 쓴 값. 다음 웨이브가 시작되기 전에 팔면 이만큼은 원가로 돌려받는다
-   * (잘못 지은 것을 되돌릴 수 있게). 웨이브가 시작되면 0 이 된다. 웨이브 중에 쓴 값은 들어가지 않는다
-   */
-  fresh: number;
   /** 바라보는 방향 (화면용, 라디안) */
   aim: number;
 }
@@ -128,7 +129,12 @@ export type GameEvent =
   | { t: 'kill'; x: number; y: number; kind: EnemyId; bounty: number }
   | { t: 'leak'; kind: EnemyId; amount: number }
   | { t: 'wave_start'; wave: number }
-  | { t: 'wave_clear'; wave: number; bonus: number }
+  /** 웨이브를 막았다: bonus 는 웨이브 보너스, payout 은 버그 바운티가 준 SP (3.0.0) */
+  | { t: 'wave_clear'; wave: number; bonus: number; payout: number }
+  /** npm install 로 깔렸다 (3.0.0) */
+  | { t: 'install'; col: number; row: number; kind: TowerId }
+  /** git merge: (col2, row2) 의 도구가 (col, row) 로 합쳐져 kind ★level+1 이 됐다 (3.0.0) */
+  | { t: 'merge'; col: number; row: number; col2: number; row2: number; kind: TowerId; level: number }
   | { t: 'boss'; kind: EnemyId }
   /** 뒤로 밀렸다 (git revert): 밀리기 전 자리 → 밀린 자리. 2.2.0 */
   | { t: 'knock'; x1: number; y1: number; x2: number; y2: number }
@@ -157,6 +163,14 @@ interface Spawn {
 export interface State {
   /** 이 판의 맵 (판을 만들 때 정하고 바뀌지 않는다) */
   map: MapId;
+  /** package.json: 이 판에서 쓰는 도구 DECK_SIZE 종 (판을 만들 때 정하고 바뀌지 않는다. 3.0.0) */
+  deck: TowerId[];
+  /** 주머니: 이번 바퀴에 아직 나오지 않은 도구. 순서는 없다 (깔 때 남은 것 중에서 무작위로 고른다). 비면 다음 설치 때 deck 으로 다시 채운다 */
+  bag: TowerId[];
+  /** 이 판에서 npm install 한 횟수 (installCost) */
+  installs: number;
+  /** npm update 단계: deck 의 같은 자리 도구마다 0~UPDATE.costs.length */
+  ups: number[];
   time: number;
   money: number;
   lives: number;
@@ -265,10 +279,18 @@ export function pathPoint(map: MapId, dist: number): [number, number] {
 
 // ── 만들기와 명령 ───────────────────────────────
 
-export function newGame(map: MapId = DEFAULT_MAP): State {
+/**
+ * 새 판. deck 은 package.json (서로 다른 도구 DECK_SIZE 종. 3.0.0). 모양이 틀리면 멈춘다 (서버는 parseClientMsg 로 먼저 확인한다)
+ */
+export function newGame(map: MapId = DEFAULT_MAP, deck: readonly TowerId[] = DEFAULT_DECK): State {
   mapGeo(map); // 모르는 맵이면 여기서 멈춘다
+  if (!isDeck(deck)) throw new Error('bad deck');
   return {
     map,
+    deck: [...deck],
+    bag: [],
+    installs: 0,
+    ups: deck.map(() => 0),
     time: 0,
     money: START_MONEY,
     lives: START_LIVES,
@@ -292,7 +314,7 @@ export function towerAt(s: State, col: number, row: number): Tower | undefined {
   return s.towers.find((t) => t.col === col && t.row === row);
 }
 
-/** 이 칸에 지을 수 있는가 (돈은 따로) */
+/** 이 칸에 도구를 놓을 수 있는가 (길·낭떠러지·가시·다른 도구가 아닌 맵 안의 칸. 돈·한도는 따로) */
 export function canBuildAt(s: State, col: number, row: number): boolean {
   if (!Number.isInteger(col) || !Number.isInteger(row)) return false;
   if (col < 0 || row < 0 || col >= COLS || row >= ROWS) return false;
@@ -302,51 +324,140 @@ export function canBuildAt(s: State, col: number, row: number): boolean {
   return !towerAt(s, col, row);
 }
 
-/** 이 타워를 지금 지을 수 있는 차례인가 (unlock: 그 스프린트부터. 짓는 중이면 다음 스프린트 기준) */
-export function isUnlocked(s: State, kind: TowerId): boolean {
-  const need = TOWERS[kind].unlock ?? 1;
-  const next = s.status === 'build' ? s.wave + 1 : s.wave;
-  return next >= need;
+/** 무작위 값 하나 (Rng 가 범위 밖의 값을 주면 멈춘다: 서버의 실수를 조용히 넘기지 않는다) */
+function roll(rng: Rng, n: number): number {
+  const v = rng(n);
+  if (!Number.isInteger(v) || v < 0 || v >= n) throw new Error(`bad rng value ${v} for ${n}`);
+  return v;
 }
 
-export function build(s: State, kind: TowerId, col: number, row: number): Tower | null {
-  if (isOver(s) || !isUnlocked(s, kind)) return null;
-  const cost = TOWERS[kind].levels[0]!.cost;
-  if (!canBuildAt(s, col, row) || s.money < cost) return null;
-  s.money -= cost;
-  const t: Tower = { id: s.nextId++, kind, col, row, level: 0, cd: 0, spent: cost, fresh: s.status === 'build' ? cost : 0, aim: Math.PI / 2 };
+/** "다음 자리"를 고를 때 길 칸을 세는 반지름 (칸). 도구마다 사거리가 달라서 그 가운데쯤 */
+const SPOT_RADIUS = 2.5;
+const SPOTS = new Map<MapId, readonly Cell[]>();
+/**
+ * 서버가 고르는 설치 자리의 순서 (맵마다 한 번 계산): 반지름 SPOT_RADIUS 안의 길 칸이 많은 칸부터,
+ * 같으면 prod 에 가까운 칸, 그다음 아래·왼쪽 칸부터. 정해진 규칙이라 화면이 미리 보여 줄 수 있다
+ */
+export function spotOrder(map: MapId): readonly Cell[] {
+  let out = SPOTS.get(map);
+  if (out) return out;
+  const g = mapGeo(map);
+  const path: Cell[] = [];
+  for (const k of g.tiles) {
+    const [c, r] = k.split(',').map(Number) as [number, number];
+    if (c >= 0 && r >= 0 && c < COLS && r < ROWS) path.push([c, r]);
+  }
+  const cells: { cell: Cell; n: number; prod: number }[] = [];
+  for (let r = 0; r < ROWS; r++)
+    for (let c = 0; c < COLS; c++) {
+      const key = `${c},${r}`;
+      if (g.tiles.has(key) || g.pits.has(key) || g.spikes.has(key)) continue;
+      let n = 0;
+      for (const [pc, pr] of path) if ((pc - c) ** 2 + (pr - r) ** 2 <= SPOT_RADIUS * SPOT_RADIUS) n++;
+      cells.push({ cell: [c, r], n, prod: (g.prod[0] - c) ** 2 + (g.prod[1] - r) ** 2 });
+    }
+  cells.sort((a, b) => b.n - a.n || a.prod - b.prod || b.cell[1] - a.cell[1] || a.cell[0] - b.cell[0]);
+  out = cells.map((x) => x.cell);
+  SPOTS.set(map, out);
+  return out;
+}
+
+/** npm install 을 자리 없이 눌렀을 때 깔리는 칸 (빈칸이 없으면 null) */
+export function nextSpot(s: State): Cell | null {
+  for (const c of spotOrder(s.map)) if (canBuildAt(s, c[0], c[1])) return c;
+  return null;
+}
+
+/** 지금 npm install 할 수 있는가 (판이 진행 중, 한도 아래, 돈) */
+export function canInstall(s: State): boolean {
+  return !isOver(s) && s.towers.length < ULIMIT && s.money >= installCost(s.installs);
+}
+
+/**
+ * npm install: package.json 의 도구 하나를 ★1 로 깐다. 자리를 주면 그 칸, 없으면 nextSpot.
+ * 주머니 방식: 한 바퀴(DECK_SIZE 번) 안에 모든 도구가 한 번씩 나온다. 무엇이 나올지는 미리 정해 두지 않고 깔 때 남은 것 중에서 고른다
+ */
+export function install(s: State, rng: Rng, col?: number, row?: number): Tower | null {
+  if (!canInstall(s)) return null;
+  const cell: Cell | null = col === undefined || row === undefined ? nextSpot(s) : canBuildAt(s, col, row) ? [col, row] : null;
+  if (!cell) return null;
+  if (s.bag.length === 0) s.bag = [...s.deck];
+  const kind = s.bag.splice(roll(rng, s.bag.length), 1)[0]!;
+  s.money -= installCost(s.installs);
+  s.installs++;
+  const t: Tower = { id: s.nextId++, kind, col: cell[0], row: cell[1], level: 0, cd: 0, aim: Math.PI / 2 };
   s.towers.push(t);
+  s.events.push({ t: 'install', col: t.col, row: t.row, kind });
   return t;
 }
 
-/** 다음 단계 값. 이미 최대면 null */
-export function upgradeCost(t: Tower): number | null {
-  return TOWERS[t.kind].levels[t.level + 1]?.cost ?? null;
+/** 둘을 합칠 수 있는가: 다른 도구 둘, 같은 종류, 같은 ★, 가장 높은 ★ 이 아님 */
+export function canMerge(a: Tower, b: Tower): boolean {
+  return a.id !== b.id && a.kind === b.kind && a.level === b.level && a.level < MAX_STAR - 1;
 }
 
-export function upgrade(s: State, towerId: number): boolean {
-  if (isOver(s)) return false;
-  const t = s.towers.find((x) => x.id === towerId);
-  if (!t) return false;
-  const cost = upgradeCost(t);
-  if (cost === null || s.money < cost) return false;
-  s.money -= cost;
-  t.spent += cost;
-  if (s.status === 'build') t.fresh += cost;
-  t.level++;
+/** t 와 합칠 수 있는 도구들 */
+export function mergePartners(s: State, t: Tower): Tower[] {
+  return s.towers.filter((x) => canMerge(t, x));
+}
+
+/**
+ * git merge: 같은 도구 · 같은 ★ 둘 → ★ 하나 높은 도구 하나. 종류는 package.json 의 도구 중 무작위 (같은 종류도 나올 수 있다).
+ * 결과는 id 의 칸에 서고 with 의 칸은 빈다. 웨이브 중에도 된다. 합친 도구는 쿨다운을 처음부터 기다린다 (합쳐서 바로 쏘지 못하게)
+ */
+export function merge(s: State, rng: Rng, id: number, withId: number): Tower | null {
+  if (isOver(s)) return null;
+  const a = s.towers.find((x) => x.id === id);
+  const b = s.towers.find((x) => x.id === withId);
+  if (!a || !b || !canMerge(a, b)) return null;
+  const kind = s.deck[roll(rng, s.deck.length)]!;
+  s.towers.splice(s.towers.indexOf(b), 1);
+  a.kind = kind;
+  a.level++;
+  a.cd = TOWERS[kind].levels[a.level]!.cooldown;
+  s.events.push({ t: 'merge', col: a.col, row: a.row, col2: b.col, row2: b.row, kind, level: a.level });
+  return a;
+}
+
+/** git mv: 웨이브 사이에만, 빈칸으로, 공짜로 (웨이브 중에 옮기면 멈춤을 눌러 보스를 따라다닐 수 있다) */
+export function move(s: State, id: number, col: number, row: number): boolean {
+  if (s.status !== 'build') return false;
+  const t = s.towers.find((x) => x.id === id);
+  if (!t || !canBuildAt(s, col, row)) return false;
+  t.col = col;
+  t.row = row;
   return true;
 }
 
-/** 팔 때 돌려받는 값: 이번 짓는 시간에 쓴 값은 원가로, 그 전에 쓴 값은 SELL_RATE 만큼 */
-export function sellValue(t: Tower): number {
-  return t.fresh + Math.floor((t.spent - t.fresh) * SELL_RATE);
+/** npm update 단계 (package.json 에 없는 도구는 0) */
+export function updateLevel(s: Pick<State, 'deck' | 'ups'>, kind: TowerId): number {
+  const i = s.deck.indexOf(kind);
+  return i < 0 ? 0 : (s.ups[i] ?? 0);
 }
 
-export function sell(s: State, towerId: number): boolean {
+/** 이 종류의 힘 배수: npm update 한 단계마다 +UPDATE.bonus (피해·화상·커피·바운티에 곱한다) */
+export function powerOf(s: Pick<State, 'deck' | 'ups'>, kind: TowerId): number {
+  return 1 + UPDATE.bonus * updateLevel(s, kind);
+}
+
+/** npm update: package.json 의 한 종류 전체(앞으로 깔 것까지)를 강화한다 */
+export function update(s: State, kind: TowerId): boolean {
   if (isOver(s)) return false;
-  const i = s.towers.findIndex((x) => x.id === towerId);
+  const i = s.deck.indexOf(kind);
   if (i < 0) return false;
-  s.money += sellValue(s.towers[i]!);
+  const cost = updateCost(s.ups[i]!);
+  if (cost === null || s.money < cost) return false;
+  s.money -= cost;
+  s.ups[i]!++;
+  return true;
+}
+
+/** npm uninstall: 지우고 작은 값(uninstallValue)만 돌려받는다. 시즌 2 의 원가 되돌리기는 없다 (지우고 다시 뽑기가 공짜가 되지 않게) */
+export function uninstall(s: State, id: number): boolean {
+  if (isOver(s)) return false;
+  const i = s.towers.findIndex((x) => x.id === id);
+  if (i < 0) return false;
+  s.money += uninstallValue(s.towers[i]!.level);
   s.towers.splice(i, 1);
   return true;
 }
@@ -394,8 +505,6 @@ export function startWave(s: State): boolean {
   s.status = 'wave';
   s.killsAtWaveStart = s.kills;
   s.timeAtWaveStart = s.time;
-  // 웨이브가 시작되면 원가로 되돌리기는 끝난다
-  for (const t of s.towers) t.fresh = 0;
   s.waveTime = 0;
   s.waveHpScale = normalHpScaleAt(s.wave);
   const def = waveAt(s.wave);
@@ -539,16 +648,35 @@ export function step(s: State): void {
   // 나오기
   while (s.queue.length && s.queue[0]!.at <= s.waveTime) spawn(s, s.queue.shift()!.kind);
 
+  // 커피 (3.0.0): 도구마다 이번 틱에 받는 가장 센 커피 하나 (여러 대가 겹치지 않는다)
+  const haste = new Map<number, number>();
+  for (const c of s.towers) {
+    const cl = TOWERS[c.kind].levels[c.level]!;
+    if (!cl.haste) continue;
+    const h = cl.haste * powerOf(s, c.kind);
+    for (const t of s.towers) {
+      if (t === c) continue;
+      if ((t.col - c.col) ** 2 + (t.row - c.row) ** 2 > cl.range * cl.range) continue;
+      if (h > (haste.get(t.id) ?? 0)) haste.set(t.id, h);
+    }
+  }
+
   // 타워
   for (const e of s.enemies) e.slow = 1;
   for (const t of s.towers) {
     const def = TOWERS[t.kind];
+    // 공격하지 않는 도구 (커피 머신·버그 바운티)
+    if (def.attack === 'buff' || def.attack === 'bank') continue;
     const lv = def.levels[t.level]!;
     const x = t.col + 0.5;
     const y = t.row + 0.5;
+    /** npm update 배수: 피해와 화상에 곱한다 */
+    const pw = powerOf(s, t.kind);
+    /** 쿨다운이 도는 빠르기 (커피) */
+    const tdt = dt * (1 + (haste.get(t.id) ?? 0));
     if (def.attack === 'aura') {
       // 둔화는 늘 걸고, 피해·화상·얼림은 쿨다운마다
-      t.cd -= dt;
+      t.cd -= tdt;
       const hitNow = t.cd <= 0;
       if (hitNow) t.cd += lv.cooldown;
       let hitAny = false;
@@ -559,9 +687,9 @@ export function step(s: State): void {
         if (lv.slow) e.slow = Math.min(e.slow, lv.slow);
         if (hitNow) {
           hitAny = true;
-          damage(e, lv.damage, !!lv.pierce);
-          if (lv.burn && lv.burn >= e.burnDps) {
-            e.burnDps = lv.burn;
+          damage(e, lv.damage * pw, !!lv.pierce);
+          if (lv.burn && lv.burn * pw >= e.burnDps) {
+            e.burnDps = lv.burn * pw;
             e.burnLeft = BURN_TIME;
           }
           // 얼어 있지 않고, 얼림 면역도 끝났을 때만 언다 (얼림이 풀리면 STUN_RULES.immune 초 동안 다시 얼지 않는다)
@@ -579,7 +707,7 @@ export function step(s: State): void {
     }
     if (def.attack === 'shove') {
       // 쿨다운마다 둘레의 버그를 모두 밀친다. 둘레에 아무도 없으면 아껴 둔다 (들어오자마자 밀친다)
-      t.cd -= dt;
+      t.cd -= tdt;
       if (t.cd > 1e-9) continue;
       let any = false;
       for (const e of s.enemies) {
@@ -587,7 +715,7 @@ export function step(s: State): void {
         const [ex, ey] = pointOn(geo, e.dist);
         if ((ex - x) ** 2 + (ey - y) ** 2 > lv.range * lv.range) continue;
         any = true;
-        shoveOne(s, geo, e, ex, ey, x, y, lv.damage);
+        shoveOne(s, geo, e, ex, ey, x, y, lv.damage * pw);
       }
       if (!any) {
         t.cd = 0;
@@ -597,7 +725,7 @@ export function step(s: State): void {
       s.events.push({ t: 'shove', x, y, r: lv.range });
       continue;
     }
-    t.cd -= dt;
+    t.cd -= tdt;
     if (t.cd > 1e-9) continue;
     const target = pickTarget(s, geo, x, y, lv.range, def.attack === 'knock' ? (lv.knock ?? 0) : 0);
     if (!target) {
@@ -609,12 +737,12 @@ export function step(s: State): void {
     // 남은 몫을 이어 가서 평균 간격이 적힌 값과 같게
     t.cd += lv.cooldown;
     if (def.attack === 'beam') {
-      damage(target, lv.damage, !!lv.pierce);
+      damage(target, lv.damage * pw, !!lv.pierce);
       s.events.push({ t: 'beam', x1: x, y1: y, x2: tx, y2: ty, tower: t.kind });
     } else if (def.attack === 'knock') {
       // 맞히고 길 뒤로 민다 (맵 입구보다 뒤로는 밀지 않고, 입구 바로 앞의 버그는 밀지 않는다). 밀린 버그는 KNOCK_RULES.immune 초 동안 다시 밀리지 않고,
       // 모두 합쳐 KNOCK_RULES.pushes 번, KNOCK_RULES.budget 칸까지만 밀린다 (어느 revert 가 밀었든 함께 센다)
-      damage(target, lv.damage, !!lv.pierce);
+      damage(target, lv.damage * pw, !!lv.pierce);
       s.events.push({ t: 'beam', x1: x, y1: y, x2: tx, y2: ty, tower: t.kind });
       if (target.hp > 0 && lv.knock && knockable(target, lv.knock)) {
         const back = Math.min(knockFull(target, lv.knock), knockRoom(target), target.dist - ENTER_DIST);
@@ -636,7 +764,7 @@ export function step(s: State): void {
         const along = (ex - x) * ux + (ey - y) * uy;
         if (along < 0 || along > lv.range) continue;
         const off = Math.abs((ex - x) * uy - (ey - y) * ux);
-        if (off <= LINE_HALF_WIDTH) damage(e, lv.damage, !!lv.pierce);
+        if (off <= LINE_HALF_WIDTH) damage(e, lv.damage * pw, !!lv.pierce);
       }
       s.events.push({ t: 'beam', x1: x, y1: y, x2: x + ux * lv.range, y2: y + uy * lv.range, tower: t.kind });
     } else if (def.attack === 'chain') {
@@ -644,7 +772,7 @@ export function step(s: State): void {
       const hit = new Set<number>();
       let cur: Enemy = target;
       let from: [number, number] = [x, y];
-      let dmg = lv.damage;
+      let dmg = lv.damage * pw;
       for (let j = 0; j <= (lv.chain ?? 0); j++) {
         const at = pointOn(geo, cur.dist);
         damage(cur, dmg, !!lv.pierce);
@@ -667,7 +795,7 @@ export function step(s: State): void {
         dmg *= 0.8;
       }
     } else {
-      s.shots.push({ id: s.nextId++, tower: t.kind, x, y, target: target.id, tx, ty, damage: lv.damage, splash: lv.splash ?? 0, pierce: !!lv.pierce });
+      s.shots.push({ id: s.nextId++, tower: t.kind, x, y, target: target.id, tx, ty, damage: lv.damage * pw, splash: lv.splash ?? 0, pierce: !!lv.pierce });
     }
   }
 
@@ -754,9 +882,15 @@ export function step(s: State): void {
   if (s.queue.length === 0 && s.enemies.length === 0) {
     s.shots = [];
     const bonus = waveBonusAt(s.wave);
-    s.money += bonus;
+    // 버그 바운티 (3.0.0): 서 있는 바운티마다 ★ 에 따른 SP × npm update 배수
+    let payout = 0;
+    for (const t of s.towers) {
+      const p = TOWERS[t.kind].levels[t.level]!.payout;
+      if (p) payout += Math.round(p * powerOf(s, t.kind));
+    }
+    s.money += bonus + payout;
     s.status = 'build';
-    s.events.push({ t: 'wave_clear', wave: s.wave, bonus });
+    s.events.push({ t: 'wave_clear', wave: s.wave, bonus, payout });
     if (s.wave === WIN_WAVE) s.events.push({ t: 'freeze_done', wave: s.wave });
   }
 }

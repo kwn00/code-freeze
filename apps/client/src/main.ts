@@ -1,34 +1,41 @@
 /**
  * 화면과 입력. 판정은 모두 서버가 한다: 여기서는 "의도"를 보내고(net.ts), 서버가 보낸 상태를 그린다(view.ts, render.ts).
- * 짓기 자리 미리보기처럼 화면에만 쓰는 판단은 shared 의 같은 함수를 쓰지만, 결과를 정하는 것은 서버다.
+ * 다음 자리 · 합칠 짝 · 놓을 수 있는 칸처럼 화면에만 쓰는 판단은 shared 의 같은 함수를 쓰지만,
+ * 무엇이 깔리고 무엇으로 합쳐지는지는 서버가 정한다 (화면은 미리 알 수 없다).
  * 화면에 글자를 넣을 때는 textContent 만 쓴다 (innerHTML 금지). 서버에서 온 이름은 isCleanName 으로 확인한다.
  */
 import './style.css';
 import {
   APP_VERSION,
+  DECK_SIZE,
   GAME_TAGLINE,
+  MAX_STAR,
   NAME_MAX_LEN,
   RELEASES,
   START_LIVES,
   MAPS,
   TOWER_IDS,
   TOWERS,
+  ULIMIT,
+  UPDATE,
   WIN_WAVE,
   ACTS,
   ENEMIES,
   waveAt,
-  isUnlocked,
   canBuildAt,
   newGame,
   isCleanName,
+  isDeck,
   isMapId,
-  mapGeo,
+  isOver,
+  mergePartners,
+  nextSpot,
+  powerOf,
   sanitizeName,
   anonName,
-  sellValue,
-  towerAt,
+  uninstallValue,
   unseenReleases,
-  upgradeCost,
+  type Cell,
   type ClientMsg,
   type MapId,
   type ReleaseNote,
@@ -36,9 +43,13 @@ import {
   type ServerMsg,
   type Speed,
   SPEEDS,
+  type Tower,
   type TowerId,
 } from '@code-freeze/shared';
+import { tierColor } from './art';
 import { Audio } from './audio';
+import { DeckPicker } from './deckpick';
+import { DECK_KEY, buffedBy, deckHint, installInfo, slotInfos, sortDeck, storedDeck, type InstallBlock } from './kit';
 import { Leaderboard } from './leaderboard';
 import { mapName, storedMap } from './maps';
 import { MapPicker } from './picker';
@@ -48,7 +59,8 @@ import { Pending } from './pending';
 import { Renderer, type Preview } from './render';
 import { shoveSpotRows, shoveTargets, type ShoveHint } from './shove';
 import { makeSprites } from './sprites';
-import { indexOfKey, keyHint, keyOf, towerStats } from './towers';
+import { mergeAction, moveAction, pairedIds, reasonText, tapAction, type Action, type Ui } from './tap';
+import { starText, towerStats } from './towers';
 import { View, checkSnapshot, type ViewState } from './view';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -70,14 +82,23 @@ const audio = new Audio();
 const net = new Net();
 let view = new View();
 
-let buildKind: TowerId | null = null;
-let selected: number | null = null;
-let hover: [number, number] | null = null;
+/** 고른 도구와 모드 (합칠 짝 고르기 · 옮길 칸 고르기) */
+let ui: Ui = { selected: null, mode: 'none' };
+let hover: Cell | null = null;
 let playing = false;
 let myName = '';
 let bannerTimer = 0;
 let muted = store('cf-muted') === '1';
 audio.setMuted(muted);
+/** 서버에 연결하는 중 (타이틀의 시작 버튼을 막는다) */
+let connecting = false;
+/** 결과 화면에서 package.json 을 고치러 타이틀을 다시 연 상태 (연결은 그대로, 시작하면 새 판) */
+let titleAgain = false;
+/** npm uninstall 을 한 번 더 눌러야 지워지는 도구 (★3 부터: 높은 ★ 을 실수로 지우지 않게) */
+let armed: { id: number; until: number } | null = null;
+/** 이 단계(★-1)부터 지우기를 한 번 더 묻는다 */
+const CONFIRM_LEVEL = 2;
+const ARM_MS = 2500;
 
 /** 누르고 서버의 확인을 기다리는 값 (빠르기, 멈춤) */
 const wantSpeed = new Pending<Speed>();
@@ -98,11 +119,23 @@ function rememberMap(map: MapId): void {
   if (EMPTY.map !== map) EMPTY = newGame(map);
 }
 
+/** 속성이 바뀔 때만 쓴다 (refreshUi 는 상태가 올 때마다 돈다) */
+function setAttr(el: HTMLElement, name: string, value: string): void {
+  if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+}
+function setText(el: HTMLElement, text: string): void {
+  if (el.textContent !== text) el.textContent = text;
+}
+/** 누를 수는 있지만 지금은 할 수 없는 버튼 (누르면 까닭을 알려 준다: disabled 는 눌러도 아무 말이 없다) */
+function setOff(el: HTMLElement, off: boolean): void {
+  el.classList.toggle('is-off', off);
+  setAttr(el, 'aria-disabled', String(off));
+}
+
 // ── 타이틀 ──
 $('tagline').textContent = GAME_TAGLINE;
 ($('title-art') as HTMLCanvasElement).getContext('2d')!.drawImage(spr.dev, 0, 0);
 $('btn-version').textContent = `v${APP_VERSION} · 새 소식`;
-$('key-hint').textContent = `${keyHint(TOWER_IDS.length)} 타워 고르기 · Space 웨이브 시작 · Esc 취소 · F 빠르기`;
 const nameInput = $<HTMLInputElement>('name-input');
 nameInput.maxLength = NAME_MAX_LEN;
 nameInput.value = store('cf-name') ?? '';
@@ -113,64 +146,158 @@ titlePicker.onChange = (map) => {
   if (!playing) net.useMap(map);
 };
 
-// ── 타워 고르기 버튼 ──
-const towerBtns = new Map<TowerId, HTMLButtonElement>();
-/** 버튼에 올리면 나오는 설명: 이름 · 하는 일 · 1단계 능력치 · 단축키 */
-function towerTitle(id: TowerId, locked: boolean): string {
-  const def = TOWERS[id];
-  const key = keyOf(TOWER_IDS.indexOf(id));
-  const head = locked ? `${def.name} — 스프린트 ${def.unlock} 부터` : `${def.name} — ${def.desc}`;
-  return `${head}\n${towerStats(id, 0).join(' · ')}${key ? ` (${key})` : ''}`;
+// ── package.json 고르기 (3.0.0) ──
+$('deck-sub').textContent = `package.json 도구 ${DECK_SIZE}개 고르기`;
+const deckPick = new DeckPicker($('deck-pick'), $('deck-count'), $('deck-info'), (k) => spr.tower[k], storedDeck(store(DECK_KEY)));
+/** 다 고른 package.json 만 남긴다 (덜 고른 채로 떠나면 다음에는 마지막으로 다 고른 것) */
+function rememberDeck(deck: readonly TowerId[]): void {
+  if (isDeck(deck)) store(DECK_KEY, JSON.stringify(sortDeck(deck)));
 }
-for (const id of TOWER_IDS) {
-  const def = TOWERS[id];
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.className = 'tower-btn';
-  b.title = towerTitle(id, false);
-  const c = document.createElement('canvas');
-  c.width = spr.tower[id].width;
-  c.height = spr.tower[id].height;
-  c.setAttribute('aria-hidden', 'true');
-  c.getContext('2d')!.drawImage(spr.tower[id], 0, 0);
-  const name = document.createElement('span');
-  name.className = 'tower-btn__name';
-  name.textContent = def.short;
-  const cost = document.createElement('span');
-  cost.className = 'tower-btn__cost';
-  cost.textContent = `${def.levels[0]!.cost}`;
-  b.append(c, name, cost);
-  b.addEventListener('click', () => chooseBuild(buildKind === id ? null : id));
-  $('build-bar').append(b);
-  towerBtns.set(id, b);
+deckPick.onChange = (deck) => {
+  rememberDeck(deck);
+  if (!playing && isDeck(deck)) net.useDeck(deck);
+  refreshStart();
+  refreshResultDeck();
+};
+/** 지금 쓸 package.json: 다 골랐으면 고른 것, 아니면 마지막으로 다 고른 것 */
+function currentDeck(): TowerId[] {
+  return deckPick.ok ? deckPick.value : storedDeck(store(DECK_KEY));
 }
-/** 버튼 줄의 칸 수: 넓으면 한 줄에 모두, 좁으면 두 줄로 나눈다 (타워 수는 TOWER_IDS 를 따른다) */
-const TOWER_BTN_MIN = 58;
-function fitTowerBar(): void {
-  const bar = $('build-bar');
-  const n = TOWER_IDS.length;
-  const cols = bar.clientWidth >= n * TOWER_BTN_MIN ? n : Math.ceil(n / 2);
-  if (bar.style.getPropertyValue('--cols') !== String(cols)) bar.style.setProperty('--cols', String(cols));
-  // 두 줄이면 버튼을 낮게 (style.css): 넓은 화면에서도 독이 좁으면(768~999px 폭) 두 줄이 되는데, 큰 버튼이 두 줄로 쌓이면 독이 높아져 맵이 작아진다
-  bar.classList.toggle('is-two-rows', cols < n);
-}
-new ResizeObserver(fitTowerBar).observe($('build-bar'));
-fitTowerBar();
 
-/** 속성이 바뀔 때만 쓴다 (refreshUi 는 상태가 올 때마다 돈다) */
-function setAttr(el: HTMLElement, name: string, value: string): void {
-  if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+function refreshStart(): void {
+  const b = $<HTMLButtonElement>('btn-start');
+  const hint = deckHint(deckPick.value);
+  b.disabled = connecting || !deckPick.ok;
+  setText(b, hint ? `📦 ${hint}` : '▶ npm run defend');
+}
+refreshStart();
+
+/** 결과 화면에서 package.json 을 고치러 타이틀로 (연결은 그대로 두고, 시작하면 새 판) */
+function openTitleAgain(): void {
+  titleAgain = true;
+  titlePicker.set(resultPicker.value);
+  $('screen-title').classList.add('is-again');
+  $('screen-result').classList.add('hidden');
+  $('screen-title').classList.remove('hidden');
+  refreshStart();
+  // 고른 도구에 초점 (설명 칸에 고르지 않은 도구의 설명이 뜨지 않게)
+  ($('deck-pick').querySelector('.deck-pick__opt.is-on') as HTMLElement | null)?.focus({ preventScroll: true });
+}
+function closeTitleAgain(backToResult: boolean): void {
+  titleAgain = false;
+  $('screen-title').classList.remove('is-again');
+  $('screen-title').classList.add('hidden');
+  if (!deckPick.ok) deckPick.set(storedDeck(store(DECK_KEY))); // 덜 고른 채로 돌아가면 마지막으로 다 고른 것
+  refreshResultDeck();
+  if (backToResult) {
+    resultPicker.set(titlePicker.value);
+    refreshRetry();
+    $('screen-result').classList.remove('hidden');
+  }
+}
+
+// ── 아래 독: package.json 칸 (누르면 npm update) ──
+interface SlotEl {
+  btn: HTMLButtonElement;
+  art: HTMLCanvasElement;
+  up: HTMLElement;
+  name: HTMLElement;
+  cost: HTMLElement;
+  kind: TowerId | null;
+}
+const slots: SlotEl[] = [];
+for (let i = 0; i < DECK_SIZE; i++) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'slot';
+  const art = document.createElement('canvas');
+  art.className = 'slot__art';
+  art.setAttribute('aria-hidden', 'true');
+  const up = document.createElement('span');
+  up.className = 'slot__up';
+  const name = document.createElement('span');
+  name.className = 'slot__name';
+  const cost = document.createElement('span');
+  cost.className = 'slot__cost';
+  btn.append(art, up, name, cost);
+  btn.addEventListener('click', () => onSlot(i));
+  $('deck-bar').append(btn);
+  slots.push({ btn, art, up, name, cost, kind: null });
+}
+
+function onSlot(i: number): void {
+  audio.unlock();
+  const s = current();
+  const info = s ? slotInfos(s)[i] : undefined;
+  if (!s || !info || !playing) return;
+  if (!info.ok) return deny(isOver(s) ? 'over' : info.cost === null ? 'maxup' : 'money');
+  send({ t: 'update', kind: info.kind });
+  audio.play('update');
+}
+
+function paintSlots(s: ViewState | null): void {
+  const infos = s ? slotInfos(s) : [];
+  slots.forEach((el, i) => {
+    const info = infos[i];
+    el.btn.classList.toggle('is-away', !info);
+    if (!info) return;
+    if (el.kind !== info.kind) {
+      el.kind = info.kind;
+      const src = spr.tower[info.kind];
+      el.art.width = src.width;
+      el.art.height = src.height;
+      el.art.getContext('2d')!.drawImage(src, 0, 0);
+      el.name.textContent = TOWERS[info.kind].short;
+    }
+    const def = TOWERS[info.kind];
+    setText(el.up, info.level > 0 ? `+${info.level}` : '');
+    setText(el.cost, info.cost === null ? 'MAX' : `⬆${info.cost}`);
+    el.btn.classList.toggle('is-max', info.cost === null);
+    el.btn.classList.toggle('is-bag', info.inBag);
+    setOff(el.btn, !info.ok);
+    const label = [
+      `${def.name}: npm update ${info.level}/${UPDATE.costs.length}`,
+      info.cost === null ? '끝까지 했어요' : `다음 ${info.cost} SP (힘 +${Math.round(UPDATE.bonus * 100)}%)`,
+      `맵에 ${info.owned}개`,
+      info.inBag ? '이번 바퀴에 아직 안 나왔어요 (다음 뽑기에 나올 수 있어요)' : '이번 바퀴에 이미 나왔어요',
+    ].join(' · ');
+    setAttr(el.btn, 'aria-label', label);
+    if (el.btn.title !== label) el.btn.title = label;
+  });
+}
+
+function showBanner(text: string, kind: '' | 'good' | 'bad' = '', ms = 1800): void {
+  const el = $('banner');
+  el.textContent = text;
+  el.className = `banner${kind ? ` banner--${kind}` : ''}`;
+  void el.offsetWidth;
+  window.clearTimeout(bannerTimer);
+  bannerTimer = window.setTimeout(() => el.classList.add('hidden'), ms);
+}
+
+function deny(reason: Parameters<typeof reasonText>[0]): void {
+  audio.play('deny');
+  showBanner(reasonText(reason), 'bad', reason === 'pit' || reason === 'spike' || reason === 'ulimit' ? 2400 : 1500);
+}
+
+/** 지금 화면이 보고 있는 서버 상태 (아직 없으면 null) */
+function current(): ViewState | null {
+  return view.state(performance.now());
+}
+
+function selectedTower(s: ViewState | null): Tower | undefined {
+  return s && ui.selected !== null ? s.towers.find((t) => t.id === ui.selected) : undefined;
 }
 
 /**
- * 독 위 안내 줄. 한 줄에 다 들어가지 않으면 짧은 글(아이콘 · 하는 일)로 바꾼다:
- * 좁은 화면에서 긴 이름(git push --force) 때문에 정작 하는 일이 잘려 안 보이지 않게. 글이나 폭이 바뀔 때만 잰다
+ * 독 위 안내 줄. 한 줄에 다 들어가지 않으면 짧은 글로 바꾼다:
+ * 좁은 화면에서 긴 글 때문에 정작 할 일이 잘려 안 보이지 않게. 글이나 폭이 바뀔 때만 잰다
  */
 const hintEl = $('build-hint');
 let hintW = 0;
 let hintKey = '';
 function setHint(full: string, short: string, on: boolean): void {
-  const key = `${full}\n${short}\n${hintW}`;
+  const key = `${full}\n${short}\n${hintW}\n${on}`;
   if (key === hintKey) return;
   hintKey = key;
   hintEl.classList.toggle('is-off', !on);
@@ -184,29 +311,12 @@ new ResizeObserver(() => {
   refreshUi();
 }).observe(hintEl);
 
-function chooseBuild(kind: TowerId | null): void {
-  buildKind = kind;
-  if (kind) selected = null;
-  refreshUi();
-}
-
-function showBanner(text: string, kind: '' | 'good' | 'bad' = '', ms = 1800): void {
-  const el = $('banner');
-  el.textContent = text;
-  el.className = `banner${kind ? ` banner--${kind}` : ''}`;
-  void el.offsetWidth;
-  window.clearTimeout(bannerTimer);
-  bannerTimer = window.setTimeout(() => el.classList.add('hidden'), ms);
-}
-
-/** 지금 화면이 보고 있는 서버 상태 (아직 없으면 null) */
-function current(): ViewState | null {
-  return view.state(performance.now());
-}
+const INSTALL_SUB: Record<InstallBlock, string> = { over: '—', ulimit: 'ulimit 꽉 참', money: 'SP 부족', nospot: '빈칸 없음' };
 
 // ── HUD, 독 ──
 function refreshUi(): void {
   const s = current();
+  const now = performance.now();
   const money = s?.money ?? 0;
   const lives = s?.lives ?? START_LIVES;
   $('lives').textContent = `${lives}`;
@@ -214,62 +324,144 @@ function refreshUi(): void {
   $('money').textContent = `${money}`;
   const w = s?.wave ?? 0;
   $('wave').textContent = w > WIN_WAVE ? `야근 ${w - WIN_WAVE}` : `${w}/${WIN_WAVE}`;
-  for (const [id, b] of towerBtns) {
-    const locked = !!s && !isUnlocked(s, id);
-    b.classList.toggle('is-locked', locked);
-    b.title = towerTitle(id, locked);
-    (b.querySelector('.tower-btn__cost') as HTMLElement).textContent = locked ? `🔒${TOWERS[id].unlock}` : `${TOWERS[id].levels[0]!.cost}`;
-    b.disabled = !s || locked || (money < TOWERS[id].levels[0]!.cost && buildKind !== id);
-    b.classList.toggle('is-active', buildKind === id);
-    // 화면 읽기: 보이는 글('revert 🔒3')보다 뜻이 분명하게. 하는 일과 능력치는 title 이 설명으로 붙는다
-    setAttr(b, 'aria-label', locked ? `${TOWERS[id].name}, 스프린트 ${TOWERS[id].unlock} 부터` : `${TOWERS[id].name}, ${TOWERS[id].levels[0]!.cost} SP`);
-    setAttr(b, 'aria-pressed', String(buildKind === id));
-  }
+
+  // 고른 도구가 사라졌으면(합쳐지거나 지워졌거나 새 판) 놓는다. 모드가 더는 맞지 않으면 끝낸다
+  let t = selectedTower(s);
+  if (ui.selected !== null && s && !t) ui = { selected: null, mode: 'none' };
+  if (t && s && ui.mode === 'move' && s.status !== 'build') ui = { ...ui, mode: 'none' };
+  if (t && s && ui.mode === 'merge' && mergePartners(s, t).length === 0) ui = { ...ui, mode: 'none' };
+  if (s && isOver(s)) ui = { selected: null, mode: 'none' };
+  t = selectedTower(s);
+  if (armed && (now >= armed.until || armed.id !== t?.id)) armed = null;
+
+  paintSlots(s);
+
+  // 📦 npm install
+  const inst = s ? installInfo(s) : null;
+  const ib = $<HTMLButtonElement>('btn-install');
+  setOff(ib, !inst || inst.block !== null || !playing);
+  setText($('install-sub'), inst ? `${inst.block ? INSTALL_SUB[inst.block] : `${inst.cost} SP`} · ${inst.count}/${ULIMIT}` : '·');
+  setAttr(ib, 'aria-label', inst ? `npm install: ${inst.cost} SP, 도구 ${inst.count}/${ULIMIT}${inst.block ? `, ${INSTALL_SUB[inst.block]}` : ''}` : 'npm install');
+
+  // ▶ git push
   const waveBtn = $<HTMLButtonElement>('btn-wave');
   if (s?.status === 'build') {
-    waveBtn.disabled = wantPaused.shown(s.paused, performance.now());
-    waveBtn.textContent = `▶ git push · ${s.wave + 1}`;
+    waveBtn.disabled = wantPaused.shown(s.paused, now);
+    setText($('wave-main'), '▶ git push');
+    setText($('wave-sub'), `Sprint ${s.wave + 1}`);
     waveBtn.title = waveAt(s.wave + 1).name;
   } else {
     waveBtn.disabled = true;
-    waveBtn.textContent = s?.status === 'wave' ? `⏳ ${waveAt(s.wave).name}` : '—';
+    setText($('wave-main'), s?.status === 'wave' ? `⏳ Sprint ${s.wave}` : '▶ git push');
+    setText($('wave-sub'), s?.status === 'wave' ? waveAt(s.wave).name : '—');
+    waveBtn.title = s?.status === 'wave' ? waveAt(s.wave).name : '';
   }
-  const now = performance.now();
   // 누른 것은 서버가 확인할 때까지 그대로 보여 준다 (늦게 도착한 옛 상태로 깜빡이지 않게. pending.ts)
-  const speed = wantSpeed.shown(((s?.speed ?? 1) as Speed), now);
+  const speed = wantSpeed.shown((s?.speed ?? 1) as Speed, now);
   const paused = s ? wantPaused.shown(s.paused, now) : false;
   $('btn-speed').textContent = `×${speed}`;
-  // 안내 줄의 자리는 늘 차지한다 (보였다 사라질 때 독의 높이가 바뀌면 맵이 다시 커지고 작아져, 바로 누른 칸이 어긋난다)
-  const t = s && selected !== null ? s.towers.find((x) => x.id === selected) : undefined;
-  if (selected !== null && !t && s) selected = null; // 팔렸거나 새 판
-  // 고른 타워(지을 것, 또는 지은 것)가 하는 일. 지은 타워를 고르면 이름은 바로 아래 패널에 있으므로 하는 일만
-  const about = buildKind ?? t?.kind ?? null;
-  if (!about) setHint('타워를 고르고 길 옆 빈칸을 누르세요', '타워를 고르고 길 옆 빈칸을 누르세요', false);
-  else {
-    const d = TOWERS[about];
-    const short = `${d.icon} ${d.desc}`;
-    setHint(buildKind ? `${d.icon} ${d.name} · ${d.desc}` : short, short, true);
-  }
+
+  // 안내 줄: 모드 → 고른 도구가 하는 일 → 한도 · 짝 → 처음 안내 (자리는 늘 차지한다: 독의 높이가 바뀌면 맵 크기가 흔들린다)
+  const paired = s && !isOver(s) ? pairedIds(s) : new Set<number>();
+  if (ui.mode === 'merge') setHint('⤵ 반짝이는 짝을 누르면 합쳐져요 · Esc 취소', '⤵ 반짝이는 짝을 누르세요', true);
+  else if (ui.mode === 'move') setHint('git mv: 옮길 빈칸을 누르세요 · Esc 취소', '옮길 빈칸을 누르세요', true);
+  else if (t) {
+    const d = TOWERS[t.kind];
+    setHint(`${d.icon} ${d.desc}`, `${d.icon} ${d.desc}`, true);
+  } else if (inst?.block === 'ulimit') setHint(`ulimit 이 찼어요 (${ULIMIT}개): 같은 도구 · 같은 ★ 둘을 합치세요`, 'ulimit 이 찼어요: 합치거나 지우세요', true);
+  else if (paired.size) setHint('✨ 합칠 수 있는 짝이 있어요: 도구를 누르고 git merge', '✨ 합칠 짝이 있어요', true);
+  else setHint('빈칸을 누르면 📦 npm install · 도구를 누르면 합치기 · 옮기기', '빈칸을 누르면 도구가 깔려요', false);
 
   // 둘은 같은 칸에 겹쳐 있다: 보이지만 않게 해서 독의 높이가 바뀌지 않게 한다 (맵 크기가 흔들리지 않게)
   $('tower-panel').classList.toggle('is-away', !t);
-  $('build-bar').classList.toggle('is-away', !!t);
-  if (t) {
+  $('deck-bar').classList.toggle('is-away', !!t);
+  if (t && s) {
     const def = TOWERS[t.kind];
-    $('tp-name').textContent = `${def.icon} ${def.name} Lv.${t.level + 1}/${def.levels.length}`;
-    $('tp-stats').textContent = towerStats(t.kind, t.level).join(' · ');
-    const cost = upgradeCost(t);
-    const up = $<HTMLButtonElement>('tp-upgrade');
-    up.textContent = cost === null ? '최대 단계' : `⬆ 올리기 ${cost} SP`;
-    up.disabled = cost === null || money < cost;
-    $('tp-sell').textContent = t.fresh >= t.spent ? `↩️ 되돌리기 +${sellValue(t)}` : `💸 팔기 +${sellValue(t)}`;
+    const i = s.deck.indexOf(t.kind);
+    const up = i >= 0 ? (s.ups[i] ?? 0) : 0;
+    const star = document.createElement('span');
+    star.className = 'tp-star';
+    star.textContent = starText(t.level);
+    star.style.color = tierColor(t.level);
+    const parts: (string | Node)[] = [`${def.icon} ${def.name} `, star];
+    if (up > 0) {
+      const u = document.createElement('span');
+      u.className = 'tp-up';
+      u.textContent = ` +${up}`;
+      parts.push(u);
+    }
+    const nameKey = `${t.kind}:${t.level}:${up}`;
+    const nameEl = $('tp-name');
+    if (nameEl.dataset.key !== nameKey) {
+      nameEl.dataset.key = nameKey;
+      nameEl.replaceChildren(...parts);
+    }
+    setText($('tp-stats'), towerStats(t.kind, t.level, powerOf(s, t.kind)).join(' · '));
+    const partners = mergePartners(s, t).length;
+    const maxed = t.level >= MAX_STAR - 1;
+    const mb = $('tp-merge');
+    setText($('tp-merge-main'), ui.mode === 'merge' ? '✕ 취소' : '⤵ git merge');
+    setText($('tp-merge-sub'), ui.mode === 'merge' ? '짝 고르는 중' : maxed ? `★${MAX_STAR} 끝` : partners > 1 ? `짝 ${partners}개` : partners === 1 ? '합치기' : '짝 없음');
+    setOff(mb, ui.mode !== 'merge' && (partners === 0 || maxed));
+    setAttr(mb, 'aria-label', ui.mode === 'merge' ? '합치기 취소' : `git merge: 같은 도구 · 같은 ★ 짝 ${partners}개`);
+    const vb = $('tp-move');
+    setText($('tp-move-main'), ui.mode === 'move' ? '✕ 취소' : 'git mv');
+    setText($('tp-move-sub'), ui.mode === 'move' ? '빈칸 고르는 중' : s.status === 'build' ? '옮기기' : '웨이브 사이에');
+    setOff(vb, ui.mode !== 'move' && s.status !== 'build');
+    const ub = $('tp-uninstall');
+    const value = uninstallValue(t.level);
+    const isArmed = armed?.id === t.id;
+    setText($('tp-un-main'), isArmed ? '한 번 더!' : 'npm uninstall');
+    setText($('tp-un-sub'), `+${value} SP`);
+    ub.classList.toggle('is-armed', isArmed);
+    setAttr(ub, 'aria-label', isArmed ? `정말 지울까요? 한 번 더 누르면 지우고 ${value} SP 를 돌려받아요` : `npm uninstall: 지우고 ${value} SP 를 돌려받아요`);
   }
   // 멈춤 화면에 지금 하는 판의 맵 (HUD 와 독의 높이는 그대로 둔다)
   const where = `🗺️ ${mapName(s?.map ?? EMPTY.map)}`;
   const pm = $('pause-map');
   if (pm.textContent !== where) pm.textContent = where;
   // 서버가 멈춤 상태면 멈춤 화면을 띄운다 (끊겼다 다시 붙었을 때 포함)
-  if (playing && s) $('screen-pause').classList.toggle('hidden', !(paused && s.status !== 'won' && s.status !== 'lost' && s.status !== 'retired'));
+  if (playing && s) $('screen-pause').classList.toggle('hidden', !(paused && !isOver(s)));
+}
+
+/** 맵 누르기 · 버튼 · 단축키가 고른 일을 한다 (tap.ts) */
+function apply(a: Action): void {
+  switch (a.t) {
+    case 'install':
+      // 서버에 부탁한다. 깔렸는지는 다음 상태(install 일)에서 보이고 소리가 난다
+      send({ t: 'install', col: a.col, row: a.row });
+      break;
+    case 'merge':
+      send({ t: 'merge', id: a.id, other: a.other });
+      // 합친 결과는 먼저 고른 도구의 칸에 선다: 무엇이 됐는지 바로 보이게 계속 고른 채로
+      ui = { selected: a.id, mode: 'none' };
+      break;
+    case 'move':
+      send({ t: 'move', id: a.id, col: a.col, row: a.row });
+      audio.play('move');
+      ui = { selected: a.id, mode: 'none' };
+      break;
+    case 'select':
+      ui = { selected: a.id, mode: 'none' };
+      break;
+    case 'deselect':
+      ui = { selected: null, mode: 'none' };
+      break;
+    case 'cancel':
+      ui = { ...ui, mode: 'none' };
+      break;
+    case 'mode':
+      ui = { ...ui, mode: a.mode };
+      break;
+    case 'deny':
+      deny(a.reason);
+      break;
+    case 'info':
+      showBanner(reasonText(a.reason), '', a.reason === 'path' ? 1500 : 2400);
+      break;
+  }
+  if (a.t !== 'deny' && a.t !== 'info') armed = null;
+  refreshUi();
 }
 
 // ── 맵 누르기 ──
@@ -286,64 +478,57 @@ canvas.addEventListener('pointerdown', (ev) => {
   audio.unlock();
   const s = current();
   const tile = pointerTile(ev);
-  if (!s || !tile) {
-    selected = null;
-    refreshUi();
+  if (!s || !tile || !playing) {
+    apply({ t: 'deselect' });
     return;
   }
-  const [col, row] = tile;
-  const existing = towerAt(s, col, row);
-  if (existing) {
-    buildKind = null;
-    selected = selected === existing.id ? null : existing.id;
-  } else if (buildKind) {
-    const def = TOWERS[buildKind];
-    if (!canBuildAt(s, col, row)) {
-      audio.play('deny');
-      const geo = mapGeo(s.map);
-      const key = `${col},${row}`;
-      if (geo.pits.has(key)) showBanner('여기는 낭떠러지예요. 지을 수 없어요\n길 건너편에서 버그를 밀면 떨어져요', 'bad', 2200);
-      else if (geo.spikes.has(key)) showBanner('여기는 가시예요. 지을 수 없어요\n길 건너편에서 버그를 밀면 가시에 찔려요', 'bad', 2200);
-      else showBanner('여기는 버그가 지나는 길이에요. 길 옆 빈칸에 지으세요', 'bad', 1400);
-    } else if (s.money < def.levels[0]!.cost) {
-      audio.play('deny');
-      showBanner('SP 가 모자라요', 'bad', 1200);
-    } else {
-      // 서버에 부탁한다. 지어졌는지는 다음 상태에서 보인다
-      send({ t: 'build', kind: buildKind, col, row });
-      audio.play('build');
-      if (s.money - def.levels[0]!.cost < def.levels[0]!.cost) buildKind = null;
-    }
-  } else {
-    selected = null;
-  }
-  refreshUi();
+  apply(tapAction(s, ui, tile[0], tile[1]));
 });
 
 // ── 버튼 ──
-$('tp-upgrade').addEventListener('click', () => {
-  if (selected !== null) {
-    send({ t: 'upgrade', id: selected });
-    audio.play('upgrade');
+function tryInstall(): void {
+  audio.unlock();
+  const s = current();
+  if (!s || !playing) return;
+  const { block } = installInfo(s);
+  if (block) return deny(block);
+  // 칸 없이: 서버가 다음 자리(점선으로 보이는 칸)에 깐다
+  send({ t: 'install' });
+}
+function tryUninstall(): void {
+  audio.unlock();
+  const s = current();
+  const t = selectedTower(s);
+  if (!s || !t) return;
+  const now = performance.now();
+  if (t.level >= CONFIRM_LEVEL && !(armed && armed.id === t.id && now < armed.until)) {
+    armed = { id: t.id, until: now + ARM_MS };
+    refreshUi();
+    window.setTimeout(refreshUi, ARM_MS + 50);
+    return;
   }
+  armed = null;
+  send({ t: 'uninstall', id: t.id });
+  audio.play('uninstall');
+  apply({ t: 'deselect' });
+}
+$('btn-install').addEventListener('click', () => tryInstall());
+$('tp-merge').addEventListener('click', () => {
+  const s = current();
+  if (s) apply(mergeAction(s, ui));
 });
-$('tp-sell').addEventListener('click', () => {
-  if (selected !== null) {
-    send({ t: 'sell', id: selected });
-    audio.play('sell');
-  }
-  selected = null;
-  refreshUi();
+$('tp-move').addEventListener('click', () => {
+  const s = current();
+  if (s) apply(moveAction(s, ui));
 });
-$('tp-close').addEventListener('click', () => {
-  selected = null;
-  refreshUi();
-});
+$('tp-uninstall').addEventListener('click', () => tryUninstall());
+$('tp-close').addEventListener('click', () => apply({ t: 'deselect' }));
 $('btn-wave').addEventListener('click', () => tryStartWave());
 $('btn-speed').addEventListener('click', () => toggleSpeed());
 $('btn-pause').addEventListener('click', () => setPaused(true));
 $('btn-resume').addEventListener('click', () => setPaused(false));
-$('btn-quit').addEventListener('click', () => restart()); // 같은 맵으로 처음부터
+// 같은 맵 · 같은 package.json 으로 처음부터
+$('btn-quit').addEventListener('click', () => restart(view.map, view.hasKit ? view.kit.deck : currentDeck()));
 $('btn-freeze-retire').addEventListener('click', () => {
   send({ t: 'retire' });
   $('screen-freeze').classList.add('hidden');
@@ -356,10 +541,12 @@ $('btn-retire').addEventListener('click', () => {
   send({ t: 'retire' });
   $('screen-pause').classList.add('hidden');
 });
-$('btn-retry').addEventListener('click', () => restart(resultPicker.value));
+$('btn-retry').addEventListener('click', () => restart(resultPicker.value, currentDeck()));
+$('btn-deck').addEventListener('click', () => openTitleAgain());
+$('btn-title-back').addEventListener('click', () => closeTitleAgain(true));
 $('btn-start').addEventListener('click', () => startGame());
 nameInput.addEventListener('keydown', (ev) => {
-  if (ev.key === 'Enter') startGame();
+  if (ev.key === 'Enter' && !$<HTMLButtonElement>('btn-start').disabled) startGame();
 });
 
 /** 타이틀의 연결 상태 줄. 작은 화면에서는 맵 고르기에 밀려 첫 화면 아래에 있을 수 있어서, 글이 생기면 보이게 굴린다 */
@@ -371,6 +558,19 @@ function setTitleStatus(text: string): void {
 
 function startGame(): void {
   audio.unlock();
+  if (!deckPick.ok) {
+    audio.play('deny');
+    return;
+  }
+  const deck = deckPick.value;
+  rememberDeck(deck);
+  rememberMap(titlePicker.value);
+  if (titleAgain) {
+    // 결과 화면에서 고치러 왔다: 연결은 그대로 두고 새 판
+    closeTitleAgain(false);
+    restart(titlePicker.value, deck);
+    return;
+  }
   myName = sanitizeName(nameInput.value);
   if (myName === 'anonymous') {
     // 비워 두면 이 브라우저만의 익명 이름 (한 번 정하면 계속 같은 이름: 사람별 순위표에서 내 기록이 하나로 모이게)
@@ -379,9 +579,9 @@ function startGame(): void {
   store('cf-name', myName);
   nameInput.value = myName;
   setTitleStatus('서버에 연결하는 중… (잠든 서버는 깨는 데 1분쯤 걸려요)');
-  ($('btn-start') as HTMLButtonElement).disabled = true;
-  rememberMap(titlePicker.value);
-  net.start(myName, titlePicker.value);
+  connecting = true;
+  refreshStart();
+  net.start(myName, titlePicker.value, deck);
 }
 
 function refreshSoundBtn(): void {
@@ -400,7 +600,8 @@ function tryStartWave(): void {
   const s = current();
   if (s?.status === 'build') {
     send({ t: 'wave' });
-    buildKind = null;
+    // 옮기기는 웨이브 사이에만: 고르던 칸은 끝낸다
+    if (ui.mode === 'move') ui = { ...ui, mode: 'none' };
     refreshUi();
   }
 }
@@ -421,49 +622,58 @@ function toggleSpeed(): void {
 }
 function setPaused(p: boolean): void {
   const s = current();
-  if (!playing || !s || s.status === 'won' || s.status === 'lost' || s.status === 'retired') return;
+  if (!playing || !s || isOver(s)) return;
   wantPaused.set(p, performance.now());
   send({ t: 'pause', on: p });
   refreshUi();
 }
-/** 새 판. map 이 없으면 하던 판과 같은 맵 (서버가 정한다) */
-function restart(map?: MapId): void {
-  send(map ? { t: 'restart', map } : { t: 'restart' });
-  if (map) {
-    rememberMap(map);
-    titlePicker.set(map);
-    net.useMap(map); // 연결이 끊겨 이어 하기에 실패하면 새로 만들 판도 이 맵으로
-  }
-  showBanner(`🗺️ ${mapName(map ?? view.map)}`, '', 1800);
+/** 새 판: 맵과 package.json 을 함께 보낸다 */
+function restart(map: MapId, deck: readonly TowerId[]): void {
+  net.restart(map, deck);
+  rememberMap(map);
+  titlePicker.set(map);
+  showBanner(`🗺️ ${mapName(map)}`, '', 1800);
   wantSpeed.clear();
   wantPaused.clear();
   $('screen-freeze').classList.add('hidden');
-  buildKind = null;
-  selected = null;
+  ui = { selected: null, mode: 'none' };
+  armed = null;
   $('screen-pause').classList.add('hidden');
   $('screen-result').classList.add('hidden');
 }
 
+/** 게임 단축키를 받지 않는 때: 타이틀 · 결과 · 새 소식이 덮고 있을 때 */
+function overlayOpen(): boolean {
+  return ['screen-title', 'screen-result', 'screen-news'].some((id) => !$(id).classList.contains('hidden'));
+}
+
 window.addEventListener('keydown', (ev) => {
   if (ev.repeat || ev.target instanceof HTMLInputElement || board.isOpen || !$('screen-freeze').classList.contains('hidden')) return;
-  if (!playing) return;
-  const n = indexOfKey(ev.key);
-  if (n !== null && n < TOWER_IDS.length) {
-    const id = TOWER_IDS[n]!;
-    const s = current();
-    if (s && !isUnlocked(s, id)) return; // 잠긴 타워는 고를 수 없다 (버튼과 같게)
-    chooseBuild(buildKind === id ? null : id);
-  } else if (ev.key === ' ') {
+  if (!playing || overlayOpen() || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  // 한글 자판에서도 같은 자리의 키로 (ev.code)
+  const code = ev.code;
+  const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+  const isKey = (letter: string): boolean => k === letter || code === `Key${letter.toUpperCase()}`;
+  const pausedScreen = !$('screen-pause').classList.contains('hidden');
+  if (ev.key === 'Escape') {
+    if (pausedScreen) setPaused(false); // 멈춘 화면에서는 계속하기 (가려진 선택을 먼저 풀지 않는다)
+    else if (ui.mode !== 'none') apply({ t: 'cancel' });
+    else if (ui.selected !== null) apply({ t: 'deselect' });
+    else setPaused(!pausedShown());
+  } else if (isKey('p')) setPaused(!pausedShown());
+  else if (isKey('f')) toggleSpeed();
+  else if (pausedScreen) return;
+  else if (ev.key === ' ') {
     ev.preventDefault();
     tryStartWave();
-  } else if (ev.key === 'Escape') {
-    if (buildKind || selected !== null) {
-      buildKind = null;
-      selected = null;
-      refreshUi();
-    } else setPaused(!pausedShown());
-  } else if (ev.key === 'f' || ev.key === 'F') toggleSpeed();
-  else if (ev.key === 'p' || ev.key === 'P') setPaused(!pausedShown());
+  } else if (isKey('q')) tryInstall();
+  else if (isKey('m')) {
+    const s = current();
+    if (s && ui.selected !== null) apply(mergeAction(s, ui));
+  } else if (isKey('v')) {
+    const s = current();
+    if (s && ui.selected !== null) apply(moveAction(s, ui));
+  }
 });
 
 document.addEventListener('visibilitychange', () => {
@@ -476,7 +686,7 @@ document.addEventListener('visibilitychange', () => {
 // ── 순위표 ──
 const board = new Leaderboard([$('app'), $('screen-title'), $('screen-result'), $('screen-pause')], (k) => spr.tower[k]);
 // 타이틀에서는 고른 맵, 결과 화면에서는 방금 한 판의 맵 순위표부터
-$('btn-board').addEventListener('click', () => board.open(titlePicker.value));
+$('btn-board').addEventListener('click', () => board.open(titleAgain ? lastMap : titlePicker.value));
 $('btn-board2').addEventListener('click', () => board.open(lastMap));
 
 // ── 새 소식 ──
@@ -518,6 +728,29 @@ function refreshRetry(): void {
 }
 refreshRetry();
 
+/** 결과 화면의 package.json: 다음 판에 쓸 도구들의 작은 그림 */
+function refreshResultDeck(): void {
+  const deck = currentDeck();
+  const box = $('result-deck');
+  const key = deck.join(',');
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.replaceChildren(
+    ...deck.map((k) => {
+      const src = spr.tower[k];
+      const c = document.createElement('canvas');
+      c.width = src.width;
+      c.height = src.height;
+      c.className = 'deck-now__art';
+      c.title = TOWERS[k].name;
+      c.getContext('2d')!.drawImage(src, 0, 0);
+      return c;
+    }),
+  );
+  box.setAttribute('aria-label', `package.json: ${deck.map((k) => TOWERS[k].name).join(', ')}`);
+}
+refreshResultDeck();
+
 function showResult(r: RunResult): void {
   if (typeof r !== 'object' || r === null || typeof r.won !== 'boolean') return;
   const code = $('result-code');
@@ -545,6 +778,8 @@ function showResult(r: RunResult): void {
   // 다음 판의 맵: 기본은 방금 한 맵
   resultPicker.set(map);
   refreshRetry();
+  refreshResultDeck();
+  ui = { selected: null, mode: 'none' };
   $('screen-result').classList.remove('hidden');
 }
 
@@ -552,17 +787,31 @@ function showResult(r: RunResult): void {
 net.onStatus = (st, why) => {
   const el = $('net-text');
   if (st === 'online') {
+    connecting = false;
+    refreshStart();
     el.classList.add('hidden');
     return;
   }
   if (!playing) {
     setTitleStatus(why ?? (st === 'connecting' ? '서버에 연결하는 중… (잠든 서버는 깨는 데 1분쯤 걸려요)' : '연결이 끊겼어요'));
-    ($('btn-start') as HTMLButtonElement).disabled = st === 'connecting';
+    connecting = st === 'connecting';
+    refreshStart();
     return;
   }
   el.textContent = why ?? '연결이 끊겼어요. 다시 연결하는 중…';
   el.classList.remove('hidden');
 };
+
+/** 서버가 알려 준 지금 판의 package.json 을 고르는 칸에도 (이어 하기로 다른 덱의 판을 이어 가는 때 등. 고치는 중에는 건드리지 않는다) */
+function syncDeck(deck: readonly TowerId[]): void {
+  net.useDeck(deck);
+  if (titleAgain || !isDeck(deck)) return;
+  const a = sortDeck(deck).join(',');
+  if (a === deckPick.value.join(',')) return;
+  deckPick.set(deck);
+  rememberDeck(deck);
+  refreshResultDeck();
+}
 
 net.onMessage = (m: ServerMsg) => {
   const now = performance.now();
@@ -572,6 +821,7 @@ net.onMessage = (m: ServerMsg) => {
       if (isCleanName(m.name)) myName = m.name;
       if (!playing) {
         playing = true;
+        connecting = false;
         $('screen-title').classList.add('hidden');
         $('status-text').textContent = '';
         // 맵 이름은 첫 상태가 오면 알린다 (이어 하는 판은 그 판의 맵, 새 판도 서버가 만든 맵)
@@ -583,10 +833,11 @@ net.onMessage = (m: ServerMsg) => {
       if (!snap) return;
       view.push(snap, now);
       warmSpots(view.map);
-      // 이어 하기에 실패해 새 판을 만들게 되면 하던 판의 맵으로 (타이틀에서 고른 값이 아니라)
+      // 이어 하기에 실패해 새 판을 만들게 되면 하던 판의 맵 · package.json 으로 (타이틀에서 고른 값이 아니라)
       if (snap.map) net.useMap(snap.map);
+      if (snap.kit && view.hasKit) syncDeck(view.kit.deck);
       if (announce === 'resume') showBanner(`↩️ 하던 판을 이어 가요\n🗺️ ${mapName(view.map)}`, 'good', 2000);
-      else if (announce === 'new') showBanner(`🗺️ ${mapName(view.map)}\n🛠️ 길 옆에 타워를 깔고 git push 로 웨이브를 시작하세요`, '', 3200);
+      else if (announce === 'new') showBanner(`🗺️ ${mapName(view.map)}\n📦 빈칸을 눌러 도구를 깔고, git push 로 웨이브를 시작하세요`, '', 3200);
       announce = '';
       refreshUi();
       break;
@@ -601,10 +852,10 @@ net.onMessage = (m: ServerMsg) => {
 };
 
 // ── 시뮬레이션 이벤트 → 소리, 알림 ──
-function handleEvents(now: number): void {
+function handleEvents(now: number, s: ViewState | null): void {
   const evs = view.events;
   if (!evs.length) return;
-  renderer.consume(evs, now);
+  renderer.consume(evs, now, s);
   for (const e of evs) {
     switch (e.t) {
       case 'hit':
@@ -631,6 +882,12 @@ function handleEvents(now: number): void {
       case 'leak':
         audio.play('leak');
         break;
+      case 'install':
+        audio.play('install');
+        break;
+      case 'merge':
+        audio.play('merge');
+        break;
       case 'wave_start':
         audio.play('wave');
         {
@@ -644,7 +901,7 @@ function handleEvents(now: number): void {
         break;
       case 'wave_clear':
         audio.play('clear');
-        showBanner(`✔ PR Merged! 보너스 +${e.bonus} SP`, 'good', 2200);
+        showBanner(`✔ PR Merged! 보너스 +${e.bonus} SP${e.payout > 0 ? `\n💰 버그 바운티 +${e.payout} SP` : ''}`, 'good', e.payout > 0 ? 2600 : 2200);
         break;
       case 'freeze_done':
         // 깼다: 퇴근(기록 남기고 끝)할지 야근을 이어 갈지 고른다. 짓는 중이라 고르는 동안 게임은 흐르지 않는다
@@ -670,7 +927,7 @@ new ResizeObserver(resize).observe(stage);
 resize();
 refreshUi();
 
-/** 밀치는 타워를 지을 자리 · 고른 밀치는 타워가 버그를 밀어 넣을 낭떠러지 · 가시 (shove.ts). 같은 자리는 다시 계산하지 않는다 */
+/** 밀치는 도구를 놓을 자리 · 고른 밀치는 도구가 버그를 밀어 넣을 낭떠러지 · 가시 (shove.ts). 같은 자리는 다시 계산하지 않는다 */
 const hintCache = new Map<string, ReadonlyMap<string, ShoveHint>>();
 function shoveHints(map: MapId, kind: TowerId, level: number, col: number, row: number): ReadonlyMap<string, ShoveHint> | null {
   if (TOWERS[kind].attack !== 'shove') return null;
@@ -702,7 +959,7 @@ function goodSpots(map: MapId, kind: TowerId): ReadonlySet<string> | null {
   return v.size ? v : null;
 }
 
-/** 위험한 칸이 있는 맵이면 밀치는 타워의 좋은 자리를 미리 조금씩 세어 둔다: 처음 고를 때 화면이 멈칫하지 않게 */
+/** 위험한 칸이 있는 맵이면 밀치는 도구의 좋은 자리를 미리 조금씩 세어 둔다: 처음 옮길 때 화면이 멈칫하지 않게 */
 const warmed = new Set<MapId>();
 function warmSpots(map: MapId): void {
   if (warmed.has(map)) return;
@@ -735,18 +992,35 @@ function warmSpots(map: MapId): void {
 function frame(now: number): void {
   const s = view.state(now);
   audio.tempo = s?.status === 'wave' ? 1.4 : 1;
-  handleEvents(now);
+  handleEvents(now, s);
   let preview: Preview | null = null;
   let hints: ReadonlyMap<string, ShoveHint> | null = null;
-  if (s && buildKind && hover) {
-    preview = { kind: buildKind, col: hover[0], row: hover[1], ok: canBuildAt(s, hover[0], hover[1]) && s.money >= TOWERS[buildKind].levels[0]!.cost };
-    if (canBuildAt(s, hover[0], hover[1])) hints = shoveHints(s.map, buildKind, 0, hover[0], hover[1]);
-  } else if (s && selected !== null) {
-    const t = s.towers.find((x) => x.id === selected);
-    if (t) hints = shoveHints(s.map, t.kind, t.level, t.col, t.row);
+  let spots: ReadonlySet<string> | null = null;
+  let paired: ReadonlySet<number> | null = null;
+  let partners: ReadonlySet<number> | null = null;
+  let buffed: ReadonlySet<number> | null = null;
+  let next: Cell | null = null;
+  if (s && playing && !isOver(s)) {
+    const sel = selectedTower(s);
+    paired = pairedIds(s);
+    if (sel && ui.mode === 'merge') partners = new Set(mergePartners(s, sel).map((t) => t.id));
+    if (sel && ui.mode === 'move') {
+      // 옮기기: 마우스가 올라간 칸에 그 도구를 놓아 본 모양 (강제 푸시면 밀어 넣을 낭떠러지 · 가시와 좋은 자리도)
+      if (hover) {
+        const ok = s.status === 'build' && canBuildAt(s, hover[0], hover[1]);
+        preview = { col: hover[0], row: hover[1], ok, kind: sel.kind, level: sel.level };
+        if (ok) hints = shoveHints(s.map, sel.kind, sel.level, hover[0], hover[1]);
+      }
+      spots = goodSpots(s.map, sel.kind);
+    } else if (sel) {
+      hints = shoveHints(s.map, sel.kind, sel.level, sel.col, sel.row);
+      if (TOWERS[sel.kind].attack === 'buff') buffed = buffedBy(s, sel);
+    } else if (hover && canBuildAt(s, hover[0], hover[1])) {
+      preview = { col: hover[0], row: hover[1], ok: installInfo(s).block === null };
+    }
+    if (ui.mode === 'none' && installInfo(s).block === null) next = nextSpot(s);
   }
-  const spots = s && buildKind ? goodSpots(s.map, buildKind) : null;
-  renderer.draw(s ?? EMPTY, now, { preview, selected, hints, spots });
+  renderer.draw(s ?? EMPTY, now, { preview, selected: ui.selected, hints, spots, paired, partners, buffed, next });
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

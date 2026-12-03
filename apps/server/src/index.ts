@@ -14,7 +14,7 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
-import { APP_VERSION, DEFAULT_MAP, LEADERBOARD_SEASON, MAX_CLIENT_MSG_BYTES, PROTOCOL_VERSION, anonName, isMapId, isOver, parseClientMsg, type LeaderboardResponse, type ServerMsg } from '@code-freeze/shared';
+import { APP_VERSION, DEFAULT_MAP, LEADERBOARD_SEASON, MAX_CLIENT_MSG_BYTES, PROTOCOL_VERSION, anonName, deckOfIndex, isMapId, isOver, parseClientMsg, type LeaderboardResponse, type ServerMsg } from '@code-freeze/shared';
 import { Game, GameManager } from './game';
 import { Leaderboard, MemoryStore, type LeaderboardStore } from './leaderboard';
 import { IpLimiter, SECURITY_HEADERS, TokenBucket, clientIp, issueSession, originAllowed, pathnameOf, queryOf, verifySession } from './security';
@@ -269,8 +269,8 @@ function onConnection(ws: WebSocket, ip: string): void {
       }
       if (games.count >= MAX_GAMES) return fail('server_full', '서버가 가득 찼어요. 잠시 뒤에 다시 와 주세요', 4013);
       // 닉네임을 비워 보냈으면(예전 화면 등) 서버가 익명 이름을 붙인다 ('anonymous' 하나로 뭉치지 않게)
-      // 맵은 parseClientMsg 가 MAP_IDS 에 있는 것만 남겼다 (없으면 DEFAULT_MAP)
-      const g = new Game(msg.name === 'anonymous' ? anonName(randomInt(10000)) : msg.name, send, async (r) => leaderboard.record(r), Date.now(), msg.map);
+      // 맵은 parseClientMsg 가 MAP_IDS 에 있는 것만 남겼다 (없으면 DEFAULT_MAP). package.json 도 모양을 확인했다 (없으면 DEFAULT_DECK)
+      const g = new Game(msg.name === 'anonymous' ? anonName(randomInt(10000)) : msg.name, send, async (r) => leaderboard.record(r), Date.now(), msg.map, msg.deck ? deckOfIndex(msg.deck) : undefined);
       game = g;
       sockets.set(g, ws);
       games.add(g);

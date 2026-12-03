@@ -168,58 +168,84 @@ body {
   background: var(--bg);
   border-top: var(--px) solid var(--line);
 }
-.dock__towers {
+/* package.json 칸 (3.0.0): 도구 다섯. 누르면 npm update (+N 은 강화 단계, ⬆ 은 다음 값) */
+.dock__deck {
   display: grid;
-  /* 칸 수(--cols)는 main.ts 가 정한다: 자리가 넉넉하면 모든 타워를 한 줄에, 아니면 두 줄로 나눈다 (2.2.0) */
-  grid-template-columns: repeat(var(--cols, 5), minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
 }
-.tower-btn.is-locked canvas {
-  filter: grayscale(1) brightness(0.6);
-}
-.tower-btn.is-locked .tower-btn__cost {
-  color: var(--muted) !important;
-}
-.tower-btn {
+.slot {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 6px 2px 5px;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+  min-height: 60px;
+  padding: 5px 2px 4px;
   font: inherit;
   font-size: 10px;
+  line-height: 1.25;
   color: var(--text);
   background: var(--panel);
   border: 0;
   box-shadow: 0 0 0 var(--px) var(--line), inset 0 calc(var(--px) * -2) 0 rgba(0, 0, 0, 0.3);
   cursor: pointer;
-  min-width: 0;
+  touch-action: manipulation;
 }
-.tower-btn canvas {
+.slot:active:not(.is-off) {
+  transform: translateY(1px);
+}
+.slot__art {
   width: 28px;
   height: 28px;
   image-rendering: pixelated;
 }
-.tower-btn__name {
+.slot__name {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.tower-btn__cost {
+.slot__cost {
   color: var(--yellow);
   white-space: nowrap;
 }
-.tower-btn.is-active {
-  background: #3d4a3f;
-  box-shadow: 0 0 0 var(--px) var(--line), 0 0 0 calc(var(--px) * 2) var(--green);
+/* 강화 단계: 그림 오른쪽 위 */
+.slot__up {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  font-size: 10px;
+  color: var(--green);
 }
-.tower-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
+.slot__up:empty {
+  display: none;
 }
-.tower-btn:disabled .tower-btn__cost {
+/* 이번 바퀴에 아직 안 나온 도구: 왼쪽 위에 작은 점 (다음 뽑기에 나올 수 있다) */
+.slot.is-bag::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 4px;
+  height: 4px;
+  background: var(--cyan);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.slot.is-off .slot__cost {
   color: var(--red);
+}
+.slot.is-max .slot__cost {
+  color: var(--green);
+}
+.slot.is-off .slot__art {
+  opacity: 0.7;
+}
+.slot:focus-visible {
+  outline: var(--px) solid var(--yellow);
+  outline-offset: var(--px);
 }
 
 .dock__actions {
@@ -230,8 +256,8 @@ body {
 .panel-tower {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px;
+  gap: 5px;
+  padding: 6px;
   background: var(--panel);
   box-shadow: 0 0 0 var(--px) var(--line);
 }
@@ -239,6 +265,7 @@ body {
   display: flex;
   flex-direction: column;
   font-size: 12px;
+  line-height: 1.35;
 }
 .panel-tower__info > * {
   white-space: nowrap;
@@ -246,20 +273,40 @@ body {
   text-overflow: ellipsis;
 }
 .panel-tower__info b {
-  color: var(--yellow);
+  font-weight: normal;
+  color: var(--text);
+}
+.panel-tower__info #tp-stats {
+  font-size: 11px;
+}
+.tp-star {
+  letter-spacing: 0;
+}
+.tp-up {
+  color: var(--green);
 }
 .panel-tower__btns {
   display: flex;
   gap: 6px;
 }
 .panel-tower__btns .btn {
-  white-space: nowrap;
-  padding-left: 6px;
-  padding-right: 6px;
-  font-size: 12px;
+  padding: 5px 4px;
+  font-size: 11px;
+  min-width: 0;
 }
 .panel-tower__btns .btn:not(.btn--icon) {
-  flex: 1;
+  flex: 1 1 auto;
+}
+.panel-tower__btns .btn--icon {
+  min-width: 40px;
+}
+/* 지우기를 한 번 더 누르라고 할 때 (★3 부터) */
+.btn.is-armed {
+  color: var(--line);
+  background: var(--red);
+}
+.btn.is-armed small {
+  color: #5a2333;
 }
 
 /* ── 버튼 ── */
@@ -295,6 +342,46 @@ body {
 }
 .btn--icon {
   min-width: 46px;
+}
+/* 두 줄 버튼: 위에 명령, 아래에 값이나 까닭 */
+.btn--two {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding-top: 5px;
+  padding-bottom: 6px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.btn--two small {
+  font-size: 10px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.btn--go {
+  color: var(--line);
+  background: var(--blue);
+}
+.btn--go small {
+  color: #26395c;
+}
+/* 누르면 까닭을 알려 주는 "지금은 못 함" (disabled 는 눌러도 아무 말이 없다) */
+.btn.is-off {
+  opacity: 0.5;
+}
+.btn.is-off:active {
+  transform: none;
+}
+.btn:focus-visible {
+  outline: var(--px) solid var(--yellow);
+  outline-offset: var(--px);
+}
+.dock__actions .btn--two {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 /* ── 덮는 화면 ── */
@@ -425,7 +512,7 @@ body {
 .dock__hint.is-off {
   color: var(--muted);
 }
-/* 타워 고르기 줄과 타워 패널은 한 칸에 겹친다: 높이는 둘 중 큰 쪽으로 늘 같다 (바뀌면 맵 크기가 흔들린다) */
+/* package.json 칸과 도구 패널은 한 칸에 겹친다: 높이는 둘 중 큰 쪽으로 늘 같다 (바뀌면 맵 크기가 흔들린다) */
 .dock__slot {
   display: grid;
 }
@@ -760,18 +847,65 @@ body {
     -webkit-line-clamp: 4;
     line-clamp: 4;
   }
-  .tower-btn {
+  .slot {
     font-size: 11px;
   }
+  /* 큰 화면: 버튼 셋을 두 줄로 (npm install 을 크게, 그 아래 git push 와 빠르기) */
   .dock__actions {
     width: 240px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'install install' 'wave speed';
+    gap: 6px;
+  }
+  #btn-install {
+    grid-area: install;
+  }
+  #btn-wave {
+    grid-area: wave;
+  }
+  #btn-speed {
+    grid-area: speed;
+  }
+}
+/*
+ * 타이틀 두 칸: 왼쪽에 이름과 시작 버튼, 오른쪽에 맵과 package.json 고르기.
+ * 가로 폰(낮은 화면)과 높이가 넉넉하지 않은 가로 큰 화면(노트북 1366×657 · 1280×600, 태블릿 1024×768 등)에서.
+ * 한 칸으로 쌓으면 package.json 고르기(3.0.0) 때문에 시작 버튼이 첫 화면 밖으로 밀린다
+ */
+@media (orientation: landscape) and (max-height: 500px), (orientation: landscape) and (min-width: 720px) and (max-height: 900px) {
+  .panel.panel--title {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    grid-template-areas: 'intro play' 'go play' 'foot play';
+    align-items: start;
+    column-gap: 18px;
+    width: min(100%, 720px);
+  }
+  .title__intro {
+    grid-area: intro;
+  }
+  .title__play {
+    grid-area: play;
+  }
+  .title__go {
+    grid-area: go;
+    margin-top: 10px;
+  }
+  .title__foot {
+    grid-area: foot;
+    align-self: end;
+  }
+  .panel--title .field:last-child {
+    margin-bottom: 0;
   }
 }
 /* 가로 폰: 맵을 왼쪽에 화면 높이 가득, HUD 와 독은 오른쪽 세로 칸으로 */
 @media (orientation: landscape) and (max-height: 500px) {
   .app {
     display: grid;
-    /* 타워 버튼 다섯 개가 한 줄에 들어가게 (2.2.0: 타워 10). 맵은 높이에 맞춰 작아서 왼쪽 칸이 줄어도 된다 */
+    /* package.json 칸 다섯과 버튼 셋이 한 줄에 들어가게. 맵은 높이에 맞춰 작아서 왼쪽 칸이 줄어도 된다 */
     grid-template-columns: 1fr minmax(300px, 44%);
     grid-template-rows: auto 1fr;
   }
@@ -808,29 +942,45 @@ body {
     line-clamp: 2;
   }
   .panel--title .story,
-  .panel--title .title-art {
+  .panel--title .title-art,
+  .panel--title .prompt,
+  .panel--title .hint {
     display: none;
   }
-  /* 타이틀은 두 칸: 왼쪽에 이름, 오른쪽에 맵 고르기와 시작 버튼 (낮은 화면에서도 스크롤 없이 시작할 수 있게) */
+  /* 타이틀은 두 칸 (아래 '타이틀 두 칸'). 바로 하는 법(.hint)은 게임 안 안내 줄에도 나온다 */
+  /* 오른쪽 칸을 조금 넓게: package.json 칸 여섯에 가장 긴 짧은 이름(강제 푸시)이 잘리지 않게 (568 · 640 · 667px 폭). 그만큼 둘레 여백을 줄인다 */
+  #screen-title {
+    padding: 8px;
+  }
   .panel.panel--title {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-areas: 'intro play' 'foot play';
-    align-items: start;
-    column-gap: 18px;
-    width: min(100%, 720px);
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 1.2fr);
+    column-gap: 14px;
+    padding: 12px;
   }
-  .title__intro {
-    grid-area: intro;
+  .panel--title .deck-pick {
+    gap: 3px;
   }
-  .title__play {
-    grid-area: play;
+  .panel--title .logo {
+    font-size: 24px;
   }
-  .title__foot {
-    grid-area: foot;
+  .panel--title .tagline {
+    margin-bottom: 8px;
+    font-size: 12px;
   }
-  .panel--title .field:last-child {
-    margin-bottom: 0;
+  .panel--title .field {
+    margin-bottom: 8px;
+  }
+  .panel--title .map-info {
+    min-height: 0;
+  }
+  .panel--title .deck-pick__opt {
+    min-height: 0;
+    padding: 3px 0;
+  }
+  /* .deck-pick__opt .deck-pick__art (아래, 같은 무게) 보다 무겁게 해야 작아진다 */
+  .panel--title .deck-pick__opt .deck-pick__art {
+    width: 24px;
+    height: 24px;
   }
   /* 결과도 두 칸: 왼쪽에 결과, 오른쪽에 다음 판의 맵과 버튼 */
   .panel.panel--result {
@@ -843,13 +993,42 @@ body {
   .panel--result .rank {
     margin-bottom: 0;
   }
+  /* package.json 줄(3.0.0)이 생겨 오른쪽 칸이 길어졌다: 여백을 줄여 순위표 버튼까지 첫 화면에 (640×360 부터) */
+  #screen-result {
+    padding: 8px;
+  }
+  .panel.panel--result {
+    padding-top: 12px;
+    padding-bottom: 12px;
+  }
+  .panel--result .field--next {
+    margin-bottom: 8px;
+  }
+  .panel--result .buttons {
+    gap: 8px;
+  }
+  /* 오른쪽 칸의 맵 넷: 가장 긴 이름(/dev/null)이 잘리지 않게 사이를 조금 좁힌다 (568px 폭) */
+  .panel--result .map-pick {
+    gap: 4px;
+  }
+  .panel--result .map-pick--small .map-pick__opt {
+    padding-left: 2px;
+    padding-right: 2px;
+  }
 }
-/* 낮은 세로 화면 (작은 폰): 꾸밈 그림을 빼고 여백을 줄여 시작 버튼이 첫 화면에 들어오게 */
-@media (orientation: portrait) and (max-height: 640px) {
+/* 보통 세로 폰 (3.0.0: package.json 고르기가 생겨 길어졌다): 꾸밈 그림을 빼서 시작 버튼이 첫 화면에 들어오게 */
+@media (orientation: portrait) and (max-height: 860px) {
+  .panel--title .title-art {
+    display: none;
+  }
+}
+/* 낮은 세로 화면 (작은 폰, 3.0.0 부터 700px 까지): 꾸밈 그림을 빼고 여백을 줄여 시작 버튼이 첫 화면에 들어오게 */
+@media (orientation: portrait) and (max-height: 700px) {
   .panel--title {
     padding: 12px 12px 14px;
   }
-  .panel--title .title-art {
+  .panel--title .title-art,
+  .panel--title .prompt {
     display: none;
   }
   .panel--title .logo {
@@ -866,67 +1045,6 @@ body {
   .panel--title .field {
     margin-bottom: 8px;
   }
-}
-
-/*
- * 좁은 화면: 두 줄이 되므로 버튼을 낮게 (그림과 값을 나란히, 그 아래에 이름). 누르는 칸은 높이 40px 이상
- * (2.2.0: 타워 10 = 다섯씩 두 줄. 320px 폭에서도 이름이 들어가게)
- */
-@media (max-width: 639px), (max-height: 500px) {
-  .tower-btn {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 1fr);
-    grid-template-areas: '. art cost .' 'name name name name';
-    column-gap: 2px;
-    row-gap: 1px;
-    align-items: center;
-    min-height: 42px;
-    padding: 4px 2px 3px;
-    line-height: 1.2;
-  }
-  .tower-btn canvas {
-    grid-area: art;
-    width: 24px !important;
-    height: 24px !important;
-  }
-  .tower-btn__cost {
-    grid-area: cost;
-    align-self: end;
-  }
-  .tower-btn__name {
-    grid-area: name;
-    display: block !important;
-    text-align: center;
-  }
-}
-/*
- * 넓은 화면이라도 버튼 줄이 두 줄이면 (768~999px 폭: 독 칸이 좁아 다섯씩 두 줄) 위와 같은 낮은 버튼으로.
- * 큰 버튼이 두 줄로 쌓이면 독이 높아져 맵이 한 배율 작아진다. is-two-rows 는 main.ts 의 fitTowerBar 가 붙인다 (2.2.0)
- */
-.dock__towers.is-two-rows .tower-btn {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 1fr);
-  grid-template-areas: '. art cost .' 'name name name name';
-  column-gap: 2px;
-  row-gap: 1px;
-  align-items: center;
-  min-height: 42px;
-  padding: 4px 2px 3px;
-  line-height: 1.2;
-}
-.dock__towers.is-two-rows .tower-btn canvas {
-  grid-area: art;
-  width: 24px !important;
-  height: 24px !important;
-}
-.dock__towers.is-two-rows .tower-btn__cost {
-  grid-area: cost;
-  align-self: end;
-}
-.dock__towers.is-two-rows .tower-btn__name {
-  grid-area: name;
-  display: block !important;
-  text-align: center;
 }
 
 /* ── 순위표: 시즌 탭, 타워 그림 ── */
@@ -1133,4 +1251,187 @@ body {
   image-rendering: pixelated;
   background: var(--bg);
   box-shadow: 0 0 0 1px var(--line);
+}
+
+/* ── package.json 고르기 (3.0.0): 타이틀. 도구 12개 가운데 5개 ── */
+.field--deck {
+  gap: 6px;
+}
+.field--deck small {
+  color: var(--muted);
+}
+.deck-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.deck-count {
+  flex: none;
+  font-weight: normal;
+  font-size: 12px;
+  color: var(--green);
+}
+.deck-count.is-bad {
+  color: var(--orange);
+}
+.deck-pick {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 5px;
+  padding: var(--px);
+}
+.deck-pick__opt {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 5px 1px 3px;
+  font: inherit;
+  font-size: 10px;
+  line-height: 1.2;
+  color: var(--muted);
+  background: var(--bg-2);
+  border: 0;
+  box-shadow: 0 0 0 var(--px) var(--line), inset 0 calc(var(--px) * -2) 0 rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.deck-pick__opt:active {
+  transform: translateY(1px);
+}
+.deck-pick__opt .deck-pick__art {
+  width: 28px;
+  height: 28px;
+  image-rendering: pixelated;
+  opacity: 0.55;
+}
+.deck-pick__opt.is-on {
+  color: var(--text);
+  background: #3d4a3f;
+  box-shadow: 0 0 0 var(--px) var(--line), 0 0 0 calc(var(--px) * 2) var(--green);
+}
+.deck-pick__opt.is-on .deck-pick__art {
+  opacity: 1;
+}
+/* 고른 칸: 오른쪽 위에 ✓ */
+.deck-pick__opt.is-on::after {
+  content: '✓';
+  position: absolute;
+  top: 0;
+  right: 2px;
+  font-size: 10px;
+  color: var(--green);
+}
+.deck-pick__opt.is-deny {
+  box-shadow: 0 0 0 var(--px) var(--line), 0 0 0 calc(var(--px) * 2) var(--red);
+  animation: shake 0.3s steps(4);
+}
+@keyframes shake {
+  25% {
+    transform: translateX(-2px);
+  }
+  75% {
+    transform: translateX(2px);
+  }
+}
+.deck-pick__opt:focus-visible {
+  outline: var(--px) solid var(--yellow);
+  outline-offset: calc(var(--px) * 3);
+}
+.deck-pick__name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.deck-info {
+  min-height: 3em;
+}
+.deck-info b {
+  display: inline;
+}
+.deck-info b::after {
+  content: ' · ';
+  color: var(--muted);
+}
+.deck-info.is-warn {
+  color: var(--orange);
+}
+/* 보통 폰 폭: 여섯 칸에 가장 긴 짧은 이름(강제 푸시)이 들어가게 타이틀 좌우 여백을 줄인다 */
+@media (max-width: 400px) {
+  .panel.panel--title {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .deck-pick {
+    gap: 4px;
+  }
+}
+/* 아주 좁은 화면: 넷씩 세 줄 (이름이 잘리지 않게) */
+@media (max-width: 340px) {
+  .deck-pick {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+/* 결과 화면에서 package.json 을 고치러 왔을 때: 이름은 그대로 쓰므로 감추고, 돌아가기 버튼을 보인다 */
+.title__back {
+  display: none;
+}
+.is-again .title__back {
+  display: block;
+}
+.is-again .field--name {
+  display: none;
+}
+
+/* ── 결과 화면: 다음 판의 package.json ── */
+.field--deck-now small {
+  color: var(--muted);
+}
+.deck-now {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.deck-now__list {
+  flex: 1;
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px 6px;
+  background: var(--bg-2);
+  box-shadow: 0 0 0 var(--px) var(--line);
+}
+.deck-now__art {
+  width: 28px;
+  height: 28px;
+  image-rendering: pixelated;
+}
+.deck-now__edit {
+  flex: none;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+/* ── 순위표 (3.0.0): ★ 와 package.json ── */
+.row__item b.row__star {
+  font-size: 10px;
+}
+.row__deck {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin: 1px 0;
+}
+.row__deck small {
+  margin-right: 2px;
+  font-size: 10px;
+}
+.row__deck .row__sprite {
+  opacity: 0.85;
 }

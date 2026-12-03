@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <meta name="theme-color" content="#1e1e2e" />
-    <meta name="description" content="코드 프리즈 전날 밤, prod 로 몰려오는 버그를 막는 개발자 픽셀아트 타워디펜스" />
+    <meta name="description" content="npm install 로 무작위 도구를 깔고 git merge 로 합쳐서 prod 로 몰려오는 버그를 막는 개발자 픽셀아트 랜덤 디펜스" />
     <title>CODE FREEZE</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
   </head>
@@ -25,21 +25,23 @@
       <footer class="dock">
         <p id="build-hint" class="dock__hint is-off"></p>
         <div class="dock__slot">
-        <div id="build-bar" class="dock__towers"></div>
-        <div id="tower-panel" class="panel-tower is-away">
-          <div class="panel-tower__info">
-            <b id="tp-name">·</b>
-            <span id="tp-stats" class="muted">·</span>
+          <div id="deck-bar" class="dock__deck" role="group" aria-label="package.json 도구 (누르면 npm update)"></div>
+          <div id="tower-panel" class="panel-tower is-away">
+            <div class="panel-tower__info">
+              <b id="tp-name">·</b>
+              <span id="tp-stats" class="muted">·</span>
+            </div>
+            <div class="panel-tower__btns">
+              <button id="tp-merge" class="btn btn--primary btn--two" type="button"><span id="tp-merge-main">⤵ git merge</span><small id="tp-merge-sub">합치기</small></button>
+              <button id="tp-move" class="btn btn--two" type="button"><span id="tp-move-main">git mv</span><small id="tp-move-sub">옮기기</small></button>
+              <button id="tp-uninstall" class="btn btn--two" type="button"><span id="tp-un-main">npm uninstall</span><small id="tp-un-sub">지우기</small></button>
+              <button id="tp-close" class="btn btn--icon" type="button" aria-label="고른 도구 놓기">✕</button>
+            </div>
           </div>
-          <div class="panel-tower__btns">
-            <button id="tp-upgrade" class="btn btn--primary" type="button">⬆</button>
-            <button id="tp-sell" class="btn" type="button">💸</button>
-            <button id="tp-close" class="btn btn--icon" type="button" aria-label="닫기">✕</button>
-          </div>
-        </div>
         </div>
         <div class="dock__actions">
-          <button id="btn-wave" class="btn btn--primary btn--wide" type="button">▶ git push --wave</button>
+          <button id="btn-install" class="btn btn--primary btn--two" type="button"><span>📦 npm install</span><small id="install-sub">·</small></button>
+          <button id="btn-wave" class="btn btn--go btn--two" type="button"><span id="wave-main">▶ git push</span><small id="wave-sub">·</small></button>
           <button id="btn-speed" class="btn btn--icon" type="button" aria-label="빠르기">×1</button>
         </div>
       </footer>
@@ -53,11 +55,11 @@
         <h1 class="logo">CODE FREEZE</h1>
         <p id="tagline" class="tagline"></p>
         <ul class="story">
-          <li>내일부터 연말 <b>코드 프리즈</b>. 오늘 밤만 버티면 연휴다.</li>
-          <li>그런데 브랜치를 따라 버그가 <b>prod</b> 로 몰려온다.</li>
-          <li>길 옆에 개발 도구를 깔아 30번의 스프린트를 막아라.</li>
+          <li>연휴 첫날 새벽, 사내 <b>패키지 저장소</b>가 꼬였다.</li>
+          <li><b>npm install</b> 할 때마다 무엇이 깔릴지 모른다.</li>
+          <li>깔리는 대로 <b>합쳐서</b> <b>prod</b> 를 지켜라.</li>
         </ul>
-        <label class="field">
+        <label class="field field--name">
           <span>git config user.name</span>
           <input id="name-input" type="text" maxlength="12" autocomplete="nickname" spellcheck="false" placeholder="닉네임" />
         </label>
@@ -68,15 +70,23 @@
           <div id="map-pick" class="map-pick" aria-labelledby="map-label"></div>
           <p id="map-info" class="map-info"></p>
         </div>
+        <div class="field field--deck">
+          <span id="deck-label" class="deck-head"><span>npm init <small id="deck-sub">package.json 도구 고르기</small></span><b id="deck-count" class="deck-count">0/0</b></span>
+          <div id="deck-pick" class="deck-pick" aria-labelledby="deck-label"></div>
+          <p id="deck-info" class="map-info deck-info" aria-live="polite"></p>
+        </div>
+        </div>
+        <div class="title__go">
         <div class="buttons">
           <button id="btn-start" class="btn btn--primary btn--wide" type="button">▶ npm run defend</button>
           <button id="btn-board" class="btn btn--wide" type="button">🏆 git log --top <small>순위표</small></button>
+          <button id="btn-title-back" class="btn btn--wide title__back" type="button">↩ 결과로 돌아가기</button>
         </div>
         <p id="status-text" class="status" role="status"></p>
         </div>
         <div class="title__foot">
-        <p id="key-hint" class="hint hint--keys">1~9·0 타워 고르기 · Space 웨이브 시작 · Esc 취소 · F 빠르기</p>
-        <p class="hint hint--touch">아래에서 타워를 고르고 길 옆 빈칸을 누르세요</p>
+        <p id="key-hint" class="hint hint--keys">빈칸 클릭 · Q 깔기 · M 합치기 · V 옮기기 · Space 웨이브 · F 빠르기 · P 멈춤 · Esc 취소</p>
+        <p class="hint hint--touch">빈칸을 누르면 도구가 깔려요. 도구를 누르면 합치기 · 옮기기 · 지우기</p>
         <p class="version"><button id="btn-version" class="link" type="button" aria-haspopup="dialog"></button></p>
         </div>
       </div>
@@ -122,6 +132,13 @@
           <span id="map-label2">git checkout <small>다음 판의 맵</small></span>
           <div id="map-pick2" class="map-pick map-pick--small" aria-labelledby="map-label2"></div>
           <p id="map-info2" class="map-info"></p>
+        </div>
+        <div class="field field--next field--deck-now">
+          <span id="deck-now-label">package.json <small>다음 판의 도구</small></span>
+          <div class="deck-now">
+            <span id="result-deck" class="deck-now__list" aria-labelledby="deck-now-label"></span>
+            <button id="btn-deck" class="btn deck-now__edit" type="button">✎ 고치기</button>
+          </div>
         </div>
         <div class="buttons">
           <button id="btn-retry" class="btn btn--primary btn--wide" type="button">↻ 다시 하기</button>

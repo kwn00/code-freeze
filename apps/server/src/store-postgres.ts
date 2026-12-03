@@ -9,9 +9,10 @@
  * - TLS: 주소에 sslmode=require 가 있으면 pg 가 인증서 검증을 켠 채로 접속한다. 검증을 끄는 옵션은 쓰지 않는다.
  * - 기록은 지우지 않는다 (CLAUDE.md). DELETE·TRUNCATE·DROP 을 쓰지 않는다.
  * - 맵(2.1.0): 2.1.0 전의 기록은 map 이 NULL 이고 main 맵(DEFAULT_MAP)으로 읽는다. 예전 행은 고치지 않는다.
+ * - package.json(3.0.0): 3.0.0 전의 기록은 deck 이 NULL 이다. 예전 행은 고치지 않는다.
  */
 import pg from 'pg';
-import { DEFAULT_MAP, isBoardTowers } from '@code-freeze/shared';
+import { DEFAULT_MAP, isBoardTowers, isDeckIndex } from '@code-freeze/shared';
 import type { LeaderboardStore, RunRecord } from './leaderboard';
 
 const POOL_MAX = 2;
@@ -41,6 +42,8 @@ const ADD_TOWERS = `ALTER TABLE runs ADD COLUMN IF NOT EXISTS towers jsonb`;
 const ADD_TIME = `ALTER TABLE runs ADD COLUMN IF NOT EXISTS play_seconds integer`;
 /** 판의 맵 (2.1.0 에 더한 열). 예전 기록은 NULL 로 남고 DEFAULT_MAP 으로 읽는다: 기존 행은 건드리지 않는다 */
 const ADD_MAP = `ALTER TABLE runs ADD COLUMN IF NOT EXISTS map text`;
+/** 판의 package.json (3.0.0 에 더한 열, 도구 번호 배열). 예전 기록은 NULL 로 남는다: 기존 행은 건드리지 않는다 */
+const ADD_DECK = `ALTER TABLE runs ADD COLUMN IF NOT EXISTS deck jsonb`;
 const CREATE_INDEX = `CREATE INDEX IF NOT EXISTS runs_top ON runs (season, cleared DESC, lives DESC, kills DESC, ended_at ASC)`;
 
 interface Row {
@@ -55,6 +58,7 @@ interface Row {
   ended_at: string;
   towers: unknown;
   play_seconds: number | null;
+  deck: unknown;
 }
 
 export function createPostgresStore(url: string): LeaderboardStore {
@@ -93,6 +97,7 @@ export function createPostgresStore(url: string): LeaderboardStore {
       await c.query(ADD_TOWERS);
       await c.query(ADD_TIME);
       await c.query(ADD_MAP);
+      await c.query(ADD_DECK);
       await c.query(CREATE_INDEX);
     }).catch((err) => {
       schema = null; // 다음 사용 때 다시
@@ -105,7 +110,7 @@ export function createPostgresStore(url: string): LeaderboardStore {
     persistent: true,
     async top(season, limit, view = 'all', map = DEFAULT_MAP) {
       await ensureSchema();
-      const cols = 'id, season, app_version, name, cleared, lives, kills, won, ended_at, towers, play_seconds';
+      const cols = 'id, season, app_version, name, cleared, lives, kills, won, ended_at, towers, play_seconds, deck';
       // 맵이 없는(NULL) 예전 기록은 DEFAULT_MAP 의 기록이다
       const where = 'season = $1 AND COALESCE(map, $2) = $3';
       // 'best': 닉네임마다 순위가 가장 높은 기록 하나 (DISTINCT ON 은 같은 name 안에서 ORDER 의 첫 줄을 남긴다)
@@ -129,6 +134,7 @@ export function createPostgresStore(url: string): LeaderboardStore {
           // 저장된 값도 모양을 확인하고 쓴다 (틀리면 타워 없이)
           ...(isBoardTowers(r.towers) ? { towers: r.towers } : {}),
           ...(r.play_seconds !== null ? { time: r.play_seconds } : {}),
+          ...(isDeckIndex(r.deck) ? { deck: r.deck } : {}),
         }),
       );
     },
@@ -136,9 +142,9 @@ export function createPostgresStore(url: string): LeaderboardStore {
       await ensureSchema();
       await tx((c) =>
         c.query(
-          `INSERT INTO runs (id, season, app_version, name, cleared, lives, kills, won, ended_at, towers, play_seconds, map)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (id) DO NOTHING`,
-          [r.id, r.season, r.version, r.name, r.cleared, r.lives, r.kills, r.won, r.endedAt, r.towers ? JSON.stringify(r.towers) : null, r.time ?? null, r.map],
+          `INSERT INTO runs (id, season, app_version, name, cleared, lives, kills, won, ended_at, towers, play_seconds, map, deck)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT (id) DO NOTHING`,
+          [r.id, r.season, r.version, r.name, r.cleared, r.lives, r.kills, r.won, r.endedAt, r.towers ? JSON.stringify(r.towers) : null, r.time ?? null, r.map, r.deck ? JSON.stringify(r.deck) : null],
         ),
       );
     },
