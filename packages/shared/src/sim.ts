@@ -648,14 +648,14 @@ export function step(s: State): void {
   // 나오기
   while (s.queue.length && s.queue[0]!.at <= s.waveTime) spawn(s, s.queue.shift()!.kind);
 
-  // 커피 (3.0.0): 도구마다 이번 틱에 받는 가장 센 커피 하나 (자기보다 높은 ★ 에는 듣지 않는다)
+  // 커피 (3.0.0): 도구마다 이번 틱에 받는 가장 센 커피 하나 (여러 대가 겹치지 않는다)
   const haste = new Map<number, number>();
   for (const c of s.towers) {
     const cl = TOWERS[c.kind].levels[c.level]!;
     if (!cl.haste) continue;
     const h = cl.haste * powerOf(s, c.kind);
     for (const t of s.towers) {
-      if (t === c || t.level > c.level) continue;
+      if (t === c) continue;
       if ((t.col - c.col) ** 2 + (t.row - c.row) ** 2 > cl.range * cl.range) continue;
       if (h > (haste.get(t.id) ?? 0)) haste.set(t.id, h);
     }
