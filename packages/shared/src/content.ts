@@ -165,7 +165,7 @@ export interface TowerLevel {
   stun?: number;
   /** 튕기기: 처음 맞힌 뒤 가까운 버그에게 이만큼 더 (로드 밸런서). 튕길 때마다 피해 ×0.8 */
   chain?: number;
-  /** 뒤로 밀기: 맞은 버그를 길을 따라 이만큼(칸) 뒤로 (git revert. 무거운 버그는 절반. 한 버그는 모두 합쳐 KNOCK_RULES.budget 칸까지) */
+  /** 뒤로 밀기: 맞은 버그를 길을 따라 이만큼(칸) 뒤로 (git revert. 무거운 버그는 절반. 한 버그는 모두 합쳐 KNOCK_RULES.pushes 번, KNOCK_RULES.budget 칸까지) */
   knock?: number;
 }
 
@@ -304,14 +304,14 @@ export const TOWERS: Record<TowerId, TowerDef> = {
       { cost: 420, damage: 90, range: 3.5, cooldown: 0.9, chain: 7 },
     ],
   },
-  // 2.2.0 밀치는 타워. revert: 앞선 버그를 길 뒤로 되돌려 다른 타워가 더 오래 쏘게 한다 (한 버그는 모두 합쳐 KNOCK_RULES.budget 칸까지).
+  // 2.2.0 밀치는 타워. revert: 앞선 버그를 길 뒤로 되돌려 다른 타워가 더 오래 쏘게 한다 (한 버그는 모두 합쳐 KNOCK_RULES.pushes 번, KNOCK_RULES.budget 칸까지. 2.3.0 에 횟수 한도를 더했다).
   // force: 바로 옆 길의 버그를 건너편으로 밀친다. 보통 맵에서는 벽에 부딪혀 다치고, /dev/null 에서는 낭떠러지로 떨어지거나 가시에 찔린다
   revert: {
     id: 'revert',
     name: 'git revert',
     short: 'revert',
     icon: '⏪',
-    desc: '앞선 버그를 길 뒤로 되돌린다 (한 버그는 3칸까지)',
+    desc: '앞선 버그를 뒤로 되돌린다 (한 버그는 2번, 3칸까지)',
     attack: 'knock',
     unlock: 3,
     levels: [
