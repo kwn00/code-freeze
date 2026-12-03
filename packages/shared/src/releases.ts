@@ -21,6 +21,18 @@ export interface ReleaseNote {
 /** 최신 버전이 맨 위 */
 export const RELEASES: readonly ReleaseNote[] = [
   {
+    version: '3.0.0',
+    date: '2026-12-03',
+    title: '시즌 3: 무엇이 나올지 몰라요',
+    items: [
+      '시즌 3 시작! 시즌 1·2 기록은 순위표의 시즌 탭에 그대로 있어요.',
+      'package.json 에 도구 5종을 담고, npm install 로 그중 하나를 무작위로 깔아요.',
+      '같은 도구·같은 ★ 둘을 합치면 ★ 이 올라요 (★6 까지). 종류는 다시 뽑혀요.',
+      '웨이브 사이에 git mv 로 옮기고, npm update 로 한 종류를 통째로 세게 해요.',
+      '새 도구: ☕ 커피 머신(둘레를 빠르게)과 💰 버그 바운티(웨이브마다 SP).',
+    ],
+  },
+  {
     version: '2.3.0',
     date: '2026-12-03',
     title: 'git revert 가 약해졌어요',
@@ -139,7 +151,7 @@ export const RELEASES: readonly ReleaseNote[] = [
 export const APP_VERSION = RELEASES[0]!.version;
 
 /** 리더보드 시즌 = 게임 버전의 메이저. 시즌을 바꾸려면 메이저를 올린다 (사용자 승인 필요) */
-export const LEADERBOARD_SEASON = 2;
+export const LEADERBOARD_SEASON = 3;
 
 function parseVersion(v: unknown): [number, number, number] | null {
   if (typeof v !== 'string') return null;
