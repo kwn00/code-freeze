@@ -45,9 +45,11 @@ const CHAIN_JUMP = 1.8;
 /**
  * 뒤로 밀기 규칙 (git revert, 2.2.0): 밀린 버그는 immune 초 동안 다시 밀리지 않는다.
  * 무거운 버그·보스는 heavy 배만큼만 밀린다.
- * 한 버그는 모두 합쳐 budget 칸까지만 밀린다 (여러 개를 엇갈려 지어도 영원히 묶어 두지 못하게: 웨이브는 언제나 끝난다)
+ * 한 버그는 모두 합쳐 pushes 번, budget 칸까지만 밀린다 (여러 개를 엇갈려 지어도 영원히 묶어 두지 못하게: 웨이브는 언제나 끝난다).
+ * pushes 는 2.3.0: 싼 revert 를 여러 개 쌓아 같은 버그(특히 덜 밀리는 보스)를 몇 번이고 다시 미는 것을 막는다.
+ * 몇 개를 짓든 한 버그는 두 번만 밀리므로, 많이 짓기보다 올려서(한 번에 더 멀리) 쓰는 편이 낫다
  */
-export const KNOCK_RULES = { immune: 2.0, heavy: 0.5, budget: 3 };
+export const KNOCK_RULES = { immune: 2.0, heavy: 0.5, budget: 3, pushes: 2 };
 /**
  * 옆으로 밀치기 규칙 (git push --force, 2.2.0): 가시에 부딪히면 피해 × spike (갑옷 무시).
  * 낭떠러지로 떨어진 버그는 쓰러진 것으로 치고 SP 를 준다. splitOnFall 이 false 면 쓰러질 때 나오는 것(Merge Conflict 의 버그 등)이 나오지 않는다.
@@ -78,6 +80,8 @@ export interface Enemy {
   knockImmune: number;
   /** 지금까지 뒤로 밀린 거리의 합 (칸). KNOCK_RULES.budget 에 닿으면 더 밀리지 않는다. 없으면 0. 2.2.0 */
   knocked?: number;
+  /** 지금까지 뒤로 밀린 횟수. KNOCK_RULES.pushes 에 닿으면 더 밀리지 않는다. 없으면 0. 2.3.0 */
+  knocks?: number;
   /** 낭떠러지로 떨어졌다: 밀쳐진 방향 (쓰러짐을 처리할 때 'fall' 로 알린다). 2.2.0 */
   fell?: [number, number];
 }
@@ -448,9 +452,9 @@ export function knockRoom(e: Enemy): number {
   return Math.max(0, KNOCK_RULES.budget - (e.knocked ?? 0));
 }
 
-/** 지금 뒤로 밀 수 있는가: 면역이 끝났고, 밀릴 거리가 남았고, 맵 입구보다 앞에 있다 (입구에서는 더 뒤로 갈 곳이 없다) */
+/** 지금 뒤로 밀 수 있는가: 면역이 끝났고, 밀릴 횟수와 거리가 남았고, 맵 입구보다 앞에 있다 (입구에서는 더 뒤로 갈 곳이 없다) */
 function knockable(e: Enemy): boolean {
-  return e.knockImmune <= 0 && knockRoom(e) > 1e-9 && e.dist > ENTER_DIST + 1e-9;
+  return e.knockImmune <= 0 && (e.knocks ?? 0) < KNOCK_RULES.pushes && knockRoom(e) > 1e-9 && e.dist > ENTER_DIST + 1e-9;
 }
 
 /** 사거리 안에서 prod 에 가장 가까운(가장 멀리 간) 버그. knock 이면 지금 밀 수 있는 버그(knockable)를 먼저 고른다 */
@@ -600,12 +604,13 @@ export function step(s: State): void {
       s.events.push({ t: 'beam', x1: x, y1: y, x2: tx, y2: ty, tower: t.kind });
     } else if (def.attack === 'knock') {
       // 맞히고 길 뒤로 민다 (맵 입구보다 뒤로는 밀지 않는다). 밀린 버그는 KNOCK_RULES.immune 초 동안 다시 밀리지 않고,
-      // 모두 합쳐 KNOCK_RULES.budget 칸까지만 밀린다
+      // 모두 합쳐 KNOCK_RULES.pushes 번, KNOCK_RULES.budget 칸까지만 밀린다 (어느 revert 가 밀었든 함께 센다)
       damage(target, lv.damage, !!lv.pierce);
       s.events.push({ t: 'beam', x1: x, y1: y, x2: tx, y2: ty, tower: t.kind });
       if (target.hp > 0 && lv.knock && knockable(target)) {
         const back = Math.min(lv.knock * (isHeavy(target) ? KNOCK_RULES.heavy : 1), knockRoom(target), target.dist - ENTER_DIST);
         target.knocked = (target.knocked ?? 0) + back;
+        target.knocks = (target.knocks ?? 0) + 1;
         target.dist -= back;
         target.knockImmune = KNOCK_RULES.immune;
         const [kx, ky] = pointOn(geo, target.dist);

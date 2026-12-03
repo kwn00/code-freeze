@@ -21,6 +21,16 @@ export interface ReleaseNote {
 /** 최신 버전이 맨 위 */
 export const RELEASES: readonly ReleaseNote[] = [
   {
+    version: '2.3.0',
+    date: '2026-12-03',
+    title: 'git revert 가 약해졌어요',
+    items: [
+      'git revert: 한 버그는 revert 가 몇 개든 모두 합쳐 두 번까지만 밀려요.',
+      '보스와 무거운 버그는 원래 절반만 밀려서, 이제 훨씬 덜 뒤로 가요.',
+      '싼 revert 를 여러 개 깔기보다 몇 개를 올려 쓰는 편이 좋아요.',
+    ],
+  },
+  {
     version: '2.2.0',
     date: '2026-12-01',
     title: '밀치는 타워와 낭떠러지 맵',

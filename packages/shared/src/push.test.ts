@@ -121,6 +121,48 @@ test(`git revert: 한 버그는 모두 합쳐 ${KNOCK_RULES.budget}칸까지만 
   assert.ok(back.dist < 1.5, '뒤의 버그를 밀었다');
 });
 
+test(`git revert: 한 버그는 revert 가 몇 개든 모두 합쳐 ${KNOCK_RULES.pushes}번까지만 밀린다 (2.3.0). 싼 1단계는 칸 한도보다 횟수 한도에 먼저 닿는다`, () => {
+  const s = waveState();
+  const a = build(s, 'revert', 0, 1)!; // main: 1열 세로 길(0~2행) 왼쪽
+  const b = build(s, 'revert', 2, 1)!; // 같은 길의 오른쪽
+  assert.ok(a && b);
+  const lv = TOWERS.revert.levels[0]!;
+  const e = enemy(s, 'bug', 2.5, 1e9);
+  let pushes = 0;
+  for (let i = 0; i < 10; i++) {
+    // 면역을 매번 풀고 같은 자리에 둔다. 두 revert 가 번갈아 쏜다: 누가 밀었든 횟수는 함께 센다
+    a.cd = i % 2 ? 99 : 0;
+    b.cd = i % 2 ? 0 : 99;
+    e.knockImmune = 0;
+    e.dist = 2.5;
+    s.events.length = 0;
+    step(s);
+    pushes += kinds(s, 'knock').length;
+  }
+  assert.equal(pushes, KNOCK_RULES.pushes);
+  assert.equal(e.knocks, KNOCK_RULES.pushes);
+  assert.ok(Math.abs(e.knocked! - KNOCK_RULES.pushes * lv.knock!) < 1e-9 && e.knocked! < KNOCK_RULES.budget, `${e.knocked}`);
+  // 무거운 버그(보스)도 같다: 절반씩 두 번
+  const s2 = waveState();
+  const c = build(s2, 'revert', 0, 1)!;
+  const boss = enemy(s2, 'boss_bug', 2.5, 1e9);
+  for (let i = 0; i < 10; i++) {
+    c.cd = 0;
+    boss.knockImmune = 0;
+    boss.dist = 2.5;
+    step(s2);
+  }
+  assert.equal(boss.knocks, KNOCK_RULES.pushes);
+  assert.ok(Math.abs(boss.knocked! - KNOCK_RULES.pushes * lv.knock! * KNOCK_RULES.heavy) < 1e-9, `${boss.knocked}`);
+  // 다 밀린 버그 대신 아직 밀 수 있는 뒤의 버그를 민다
+  const back = enemy(s, 'bug', 1.5, 1e9);
+  a.cd = 0;
+  b.cd = 99;
+  e.knockImmune = 0;
+  step(s);
+  assert.ok(back.dist < 1.5, '뒤의 버그를 밀었다');
+});
+
 /**
  * 붙잡아 두기 판: 빈칸마다 revert·revert·러버덕·프리즈를 4단계로 짓고, 피해로는 쓰러지지 않는 버그 넷(회복하는 보스, 가장 느린 보스, 무거운 버그, 빠른 버그)을
  * 입구에 둔다. 넷이 모두 prod 에 닿을 때까지 걸린 게임 안 시간 (초, limit 에서 멈춘다)
@@ -149,17 +191,24 @@ for (const map of MAP_IDS) {
   test(`${map}: 밀기·느리게·얼리기를 빈칸마다 4단계로 쌓아도 버그는 10분 안에 prod 에 닿는다 (웨이브가 끝없이 길어지지 않는다)`, () => {
     const { sec, slow } = holdSeconds(map, 600);
     assert.ok(sec < 600, `${sec}초가 지나도 남아 있다`);
-    for (const e of slow) assert.ok((e.knocked ?? 0) <= KNOCK_RULES.budget + 1e-9, `${e.kind} ${e.knocked}`);
+    for (const e of slow) assert.ok((e.knocked ?? 0) <= KNOCK_RULES.budget + 1e-9 && (e.knocks ?? 0) <= KNOCK_RULES.pushes, `${e.kind} ${e.knocked} ${e.knocks}`);
   });
 }
 
-test('붙잡아 두기: 밀리는 거리에 끝(KNOCK_RULES.budget)이 없으면 같은 판이 버그를 10분 넘게 붙잡는다 (그래서 이 규칙이 있다)', () => {
-  const budget = KNOCK_RULES.budget;
+test('붙잡아 두기: 밀리는 거리와 횟수에 끝(KNOCK_RULES.budget·pushes)이 없으면 같은 판이 버그를 10분 넘게 붙잡는다 (그래서 이 규칙이 있다). 둘 중 하나만 있어도 웨이브는 끝난다', () => {
+  const { budget, pushes } = KNOCK_RULES;
   try {
     KNOCK_RULES.budget = Infinity;
+    KNOCK_RULES.pushes = Infinity;
     assert.equal(holdSeconds('main', 600).sec, 600);
+    KNOCK_RULES.pushes = pushes;
+    assert.ok(holdSeconds('main', 600).sec < 600, '횟수 한도만으로도 끝난다');
+    KNOCK_RULES.budget = budget;
+    KNOCK_RULES.pushes = Infinity;
+    assert.ok(holdSeconds('main', 600).sec < 600, '칸 한도만으로도 끝난다');
   } finally {
     KNOCK_RULES.budget = budget;
+    KNOCK_RULES.pushes = pushes;
   }
 });
 
@@ -178,8 +227,9 @@ test('git revert: 입구에 선 버그는 밀지 않고(더 뒤로 갈 곳이 �
   assert.ok(Math.abs(near.knocked! - 0.2) < 1e-9, `${near.knocked}`);
 });
 
-test('타워 설명의 숫자가 규칙과 같다 (revert 가 한 버그를 미는 칸 수)', () => {
+test('타워 설명의 숫자가 규칙과 같다 (revert 가 한 버그를 미는 칸 수와 횟수)', () => {
   assert.ok(TOWERS.revert.desc.includes(`${KNOCK_RULES.budget}칸`), TOWERS.revert.desc);
+  assert.ok(TOWERS.revert.desc.includes(`${KNOCK_RULES.pushes}번`), TOWERS.revert.desc);
 });
 
 test('git push --force: 위아래·옆으로 붙은 길 칸의 버그만 민다 (대각선 칸이나 두 칸 떨어진 길에는 닿지 않는다)', () => {
