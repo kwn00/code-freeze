@@ -225,7 +225,7 @@ test('git revert: 입구 바로 앞(한 번 밀 거리의 절반이 안 남은 �
     assert.equal(e.knocks ?? 0, 0);
     assert.ok(e.hp < 1e6, '맞기는 한다');
   }
-  // 절반 넘게 들어왔으면 남은 만큼(입구까지) 밀고 한 번으로 센다. 무거운 버그는 미는 거리가 절반이라 기준도 절반이다
+  // 절반 이상 들어왔으면 남은 만큼(입구까지) 밀고 한 번으로 센다. 무거운 버그는 미는 거리가 절반이라 기준도 절반이다
   for (const [kind, gap] of [['bug', lv.knock! / 2 + 0.01], ['tech_debt', (lv.knock! * KNOCK_RULES.heavy) / 2 + 0.01]] as const) {
     const s = waveState();
     build(s, 'revert', 0, 0);
@@ -243,6 +243,25 @@ test('git revert: 입구 바로 앞(한 번 밀 거리의 절반이 안 남은 �
   step(s);
   assert.equal(fresh.knocks ?? 0, 0);
   assert.equal(further.knocks, 1, '밀 수 있는 버그를 밀었다');
+  // 겨냥할 때도 입구 기준을 본다: 더 앞선 보통 버그는 아직 절반이 안 들어와 못 밀고, 뒤의 무거운 버그는 (미는 거리가 절반이라) 밀 수 있다 → 무거운 버그를 민다
+  const s3 = waveState();
+  build(s3, 'revert', 0, 0);
+  const front = enemy(s3, 'bug', ENTER_DIST + lv.knock! / 2 - 0.05, 1e6);
+  const heavy = enemy(s3, 'tech_debt', ENTER_DIST + (lv.knock! * KNOCK_RULES.heavy) / 2 + 0.05, 1e6);
+  step(s3);
+  assert.equal(heavy.knocks, 1, '밀 수 있는 무거운 버그를 밀었다');
+  assert.equal(front.knocks ?? 0, 0);
+  assert.equal(front.hp, 1e6, '앞의 버그는 겨냥하지 않았다');
+  // 밀 수 있는 버그가 없으면 가장 앞선 버그를 맞히기만 한다 (입구 바로 앞의 새 버그를 맞히지 않는다)
+  const s4 = waveState();
+  build(s4, 'revert', 0, 0);
+  const spent = enemy(s4, 'bug', ENTER_DIST + 1.5, 1e6);
+  spent.knocks = KNOCK_RULES.pushes;
+  const gate = enemy(s4, 'bug', ENTER_DIST + 0.03, 1e6);
+  step(s4);
+  assert.equal(kinds(s4, 'knock').length, 0);
+  assert.ok(spent.hp < 1e6, '다 밀린 앞 버그를 맞혔다');
+  assert.equal(gate.hp, 1e6, '입구의 버그는 맞히지 않았다');
 });
 
 test('타워 설명의 숫자가 규칙과 같다 (revert 가 한 버그를 미는 칸 수와 횟수)', () => {

@@ -459,7 +459,7 @@ function knockFull(e: Enemy, knock: number): number {
 }
 
 /**
- * 지금 뒤로 밀 수 있는가: 면역이 끝났고, 밀릴 횟수와 거리가 남았고, 맵 입구에서 한 번 밀 거리(knockFull)의 절반 넘게 들어와 있다.
+ * 지금 뒤로 밀 수 있는가: 면역이 끝났고, 밀릴 횟수와 거리가 남았고, 맵 입구에서 한 번 밀 거리(knockFull)의 절반 이상 들어와 있다.
  * 입구 바로 앞의 버그는 뒤로 갈 곳이 거의 없어서 밀지 않고 맞히기만 한다 (2.3.0: 거의 못 밀고 두 번 중 한 번을 버리지 않게)
  */
 function knockable(e: Enemy, knock: number): boolean {

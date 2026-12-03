@@ -28,6 +28,7 @@ export const RELEASES: readonly ReleaseNote[] = [
       'git revert: 한 버그는 revert 가 몇 개든 모두 합쳐 두 번까지만 밀려요.',
       '보스와 무거운 버그는 원래 절반만 밀려서, 이제 훨씬 덜 뒤로 가요.',
       'revert 를 여러 개 깔아도 두 번이 끝이에요. 올리면 한 번에 더 멀리 밀어요.',
+      '입구에 막 들어온 버그는 밀지 않고 맞히기만 해요.',
     ],
   },
   {
