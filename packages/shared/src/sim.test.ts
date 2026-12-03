@@ -1,10 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { COLS, DEFAULT_MAP, ENEMIES, MAPS, MAP_IDS, ROWS, START_LIVES, START_MONEY, TOWERS, WAVES } from './content';
-import { build, canBuildAt, mapGeo, newGame, pathPoint, sell, startWave, step, upgrade, type State } from './sim';
+import { COLS, DEFAULT_MAP, ENEMIES, MAPS, MAP_IDS, ROWS, START_LIVES, START_MONEY, WAVES, installCost, uninstallValue, type TowerId } from './content';
+import { canBuildAt, install, mapGeo, newGame, pathPoint, startWave, step, uninstall, type State, type Tower } from './sim';
+import { seededRng } from './rng';
 
 function runWave(s: State, maxSteps = 30 * 600): void {
   for (let i = 0; i < maxSteps && s.status === 'wave'; i++) step(s);
+}
+/** 정한 도구를 정한 ★ 로 그 칸에 바로 세운다 (뽑기·돈을 거치지 않고 규칙만 볼 때). level 은 ★-1 */
+function place(s: State, kind: TowerId, col: number, row: number, level = 0): Tower {
+  assert.ok(canBuildAt(s, col, row), `${col},${row} 에 놓을 수 없다`);
+  const t: Tower = { id: s.nextId++, kind, col, row, level, cd: 0, aim: Math.PI / 2 };
+  s.towers.push(t);
+  return t;
 }
 
 test('모든 맵: 길은 꺾임점마다 가로나 세로로만 움직이고, 맵 바로 바깥에서 들어와 맵 안에서 끝난다', () => {
@@ -79,8 +87,11 @@ test('길 위에는 지을 수 없고, 같은 칸에 두 번 지을 수 없다',
   }
   const s = newGame();
   assert.equal(s.map, DEFAULT_MAP);
-  assert.ok(build(s, 'log', 0, 0));
-  assert.equal(build(s, 'log', 0, 0), null);
+  const rng = seededRng(1);
+  assert.ok(install(s, rng, 0, 0));
+  assert.equal(canBuildAt(s, 0, 0), false);
+  assert.equal(install(s, rng, 0, 0), null);
+  assert.equal(s.towers.length, 1);
   assert.equal(canBuildAt(s, -1, 0), false);
   assert.equal(canBuildAt(s, 0.5, 0), false);
 });
@@ -90,21 +101,22 @@ test('main 맵의 길은 2.0.0 과 같다 (예전 기록과 같은 맵)', () => 
   assert.deepEqual(MAPS.main.path, [[1, -1], [1, 2], [7, 2], [7, 5], [1, 5], [1, 8], [7, 8], [7, 10], [4, 10], [4, 12]]);
 });
 
-test('돈이 모자라면 짓지도 올리지도 못하고, 웨이브가 시작된 뒤에 팔면 70% 를 돌려받는다', () => {
+test('돈이 모자라면 깔지 못하고, 지우면 uninstallValue 만 돌려받는다 (시즌 3: 원가·70% 되돌리기는 없다)', () => {
   const s = newGame();
-  s.money = 10;
-  assert.equal(build(s, 'ai', 0, 0), null);
+  const rng = seededRng(2);
+  s.money = installCost(0) - 1;
+  assert.equal(install(s, rng, 0, 0), null);
+  assert.equal(s.money, installCost(0) - 1);
   s.money = 1000;
-  const t = build(s, 'log', 0, 0)!;
-  assert.equal(s.money, 1000 - TOWERS.log.levels[0]!.cost);
-  for (let i = 1; i < TOWERS.log.levels.length; i++) assert.ok(upgrade(s, t.id));
-  assert.equal(upgrade(s, t.id), false, '최대 단계');
-  const spent = TOWERS.log.levels.reduce((a, l) => a + l.cost, 0);
-  startWave(s); // 웨이브가 시작된 뒤에 팔면 70% (그 전에는 원가: 아래 테스트)
+  const t = install(s, rng, 0, 0)!;
+  assert.ok(t);
+  assert.equal(s.money, 1000 - installCost(0));
+  startWave(s);
   const before = s.money;
-  assert.ok(sell(s, t.id));
-  assert.equal(s.money, before + Math.floor(spent * 0.7));
+  assert.ok(uninstall(s, t.id));
+  assert.equal(s.money, before + uninstallValue(t.level));
   assert.equal(s.towers.length, 0);
+  assert.equal(uninstall(s, t.id), false, '이미 지운 것');
 });
 
 test('타워가 없으면 첫 웨이브 버그가 모두 prod 에 닿는다', () => {
@@ -119,13 +131,13 @@ test('타워가 없으면 첫 웨이브 버그가 모두 prod 에 닿는다', ()
 
 test('타워를 깔면 첫 웨이브를 하나도 새지 않고 막는다', () => {
   const s = newGame();
-  build(s, 'log', 2, 1);
-  build(s, 'log', 6, 3);
+  place(s, 'log', 2, 1);
+  place(s, 'log', 6, 3);
   startWave(s);
   runWave(s);
   assert.equal(s.lives, START_LIVES);
   assert.equal(s.status, 'build');
-  assert.ok(s.money > START_MONEY - 100);
+  assert.ok(s.money > START_MONEY, '잡은 SP 와 웨이브 보너스를 받았다');
 });
 
 test('머지 충돌은 쓰러지면 버그 둘로 갈라진다', () => {
@@ -145,8 +157,8 @@ test('머지 충돌은 쓰러지면 버그 둘로 갈라진다', () => {
 test('같은 입력이면 같은 결과 (결정론)', () => {
   const play = (): string => {
     const s = newGame();
-    build(s, 'log', 2, 1);
-    build(s, 'duck', 6, 3);
+    place(s, 'log', 2, 1);
+    place(s, 'duck', 6, 3);
     startWave(s);
     runWave(s);
     return JSON.stringify([s.lives, s.money, s.kills, s.time.toFixed(4)]);
@@ -163,38 +175,3 @@ test('타워 없이 버티기만 하면 진다', () => {
   assert.equal(s.status, 'lost');
 });
 
-
-test('웨이브 전에 지은 것은 웨이브 전에 팔면 원가로, 웨이브가 시작되면 70%', () => {
-  const s = newGame();
-  const cost = TOWERS.log.levels[0]!.cost;
-  const up = TOWERS.log.levels[1]!.cost;
-  // 짓고 바로 팔기: 원가
-  let t = build(s, 'log', 0, 0)!;
-  assert.ok(sell(s, t.id));
-  assert.equal(s.money, START_MONEY);
-  // 짓고 올리고 팔기: 둘 다 원가
-  t = build(s, 'log', 0, 0)!;
-  upgrade(s, t.id);
-  sell(s, t.id);
-  assert.equal(s.money, START_MONEY);
-  // 웨이브를 넘긴 타워: 70%
-  t = build(s, 'log', 0, 0)!;
-  startWave(s);
-  const before = s.money;
-  sell(s, t.id);
-  assert.equal(s.money, before + Math.floor(cost * 0.7));
-  // 웨이브 중에 지은 것도 70%
-  const t2 = build(s, 'log', 0, 0)!;
-  const b2 = s.money;
-  sell(s, t2.id);
-  assert.equal(s.money, b2 + Math.floor(cost * 0.7));
-  // 웨이브를 넘긴 타워를 다음 짓는 시간에 올렸다면: 올린 값만 원가
-  s.status = 'build';
-  const t3 = build(s, 'log', 0, 0)!;
-  startWave(s);
-  s.status = 'build';
-  s.money = 1000;
-  upgrade(s, t3.id);
-  sell(s, t3.id);
-  assert.equal(s.money, 1000 - up + up + Math.floor(cost * 0.7));
-});

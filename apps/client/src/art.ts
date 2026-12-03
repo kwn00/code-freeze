@@ -455,6 +455,40 @@ const TOWER_FORCE = [
   ...DESK,
 ];
 
+/** 커피 머신 (3.0.0): 김이 나는 에스프레소 머신과 잔 */
+const TOWER_COFFEE = [
+  '....l..l......',
+  '.kkkkkkkkkkkk.',
+  'kmmmmmmmmmmmmk',
+  'kmkkkkkkkkkkmk',
+  'kmkukkkkkgkkmk',
+  'kmkkkkkkkkkkmk',
+  'kmmmmkddkmmmmk',
+  'kmkxxxkkxxxkmk',
+  'kmkxkwwwwkxkmk',
+  'kmkxkhhhhkkkmk',
+  'kmkxkwwwwkxkmk',
+  'kmmkkkkkkkkmmk',
+  ...DESK,
+];
+
+/** 버그 바운티 (3.0.0): 버그 그림이 붙은 현상금 종이와 금화 */
+const TOWER_BOUNTY = [
+  '.kkkkkkkkkk...',
+  '.kttttttttTk..',
+  '.ktkk.kk.tTk..',
+  '.ktkRrrRktTk..',
+  '.kkrkrrkrkTk..',
+  '.ktkRrrRktTk..',
+  '.kttkkkktTTk..',
+  '.ktTTttTTtTkk.',
+  '.ktttttttkyyk.',
+  '.kTTTTTTkyYyyk',
+  '..kkkkkkkyYyyk',
+  '........kkyyk.',
+  ...DESK,
+];
+
 export const TOWER_ART: Record<TowerId, string[]> = {
   log: TOWER_LOG,
   duck: TOWER_DUCK,
@@ -466,7 +500,88 @@ export const TOWER_ART: Record<TowerId, string[]> = {
   lb: TOWER_LB,
   revert: TOWER_REVERT,
   force: TOWER_FORCE,
+  coffee: TOWER_COFFEE,
+  bounty: TOWER_BOUNTY,
 };
+
+// ── ★ (3.0.0): 등급마다 색 하나 (모두 PAL). 타워 받침(책상)과 ★ 표시가 이 색이 된다 ──
+
+/** ★1 회색 · ★2 초록 · ★3 파랑 · ★4 보라 · ★5 노랑 · ★6 빨강 (PAL 의 글자) */
+export const TIER_CHARS: readonly string[] = ['n', 'g', 'b', 'p', 'y', 'r'];
+
+/** 등급 색 (level: ★-1). 범위를 넘으면 가까운 끝 */
+export function tierColor(level: number): string {
+  const i = Math.max(0, Math.min(TIER_CHARS.length - 1, Math.floor(level) || 0));
+  return PAL[TIER_CHARS[i]!]!;
+}
+
+/** 타워 그림의 받침(아래 두 줄, DESK)을 등급 색으로 칠한다. 받침이 없는 그림은 그대로 */
+export function tierArt(rows: readonly string[], level: number): string[] {
+  const ch = TIER_CHARS[Math.max(0, Math.min(TIER_CHARS.length - 1, level))]!;
+  const n = rows.length;
+  if (n < 2 || rows[n - 2] !== DESK[0] || rows[n - 1] !== DESK[1]) return [...rows];
+  return [...rows.slice(0, n - 2), DESK[0]!.replace(/m/g, ch), DESK[1]!];
+}
+
+/** 3×5 숫자 (★ 표시용). '#' 은 칠할 자리 */
+const DIGITS: Record<number, readonly string[]> = {
+  1: ['.#.', '##.', '.#.', '.#.', '###'],
+  2: ['###', '..#', '###', '#..', '###'],
+  3: ['###', '..#', '###', '..#', '###'],
+  4: ['#.#', '#.#', '###', '..#', '..#'],
+  5: ['###', '#..', '###', '..#', '###'],
+  6: ['###', '#..', '###', '#.#', '###'],
+  7: ['###', '..#', '.#.', '.#.', '.#.'],
+  8: ['###', '#.#', '###', '#.#', '###'],
+  9: ['###', '#.#', '###', '..#', '###'],
+};
+/** 작은 별 (5×5, 숫자와 같은 높이). 3×3 은 + 로 보여서 npm update 의 +N 과 헷갈린다 */
+const STAR_PIP = ['..#..', '..#..', '#####', '.###.', '.#.#.'];
+
+/** 칠한 자리 둘레(8방향)에 외곽선 'k' 를 두른다 (그림이 사방으로 한 칸씩 커진다) */
+export function outlined(rows: readonly string[]): string[] {
+  const h = rows.length + 2;
+  const w = Math.max(...rows.map((r) => r.length)) + 2;
+  const at = (x: number, y: number): string => rows[y - 1]?.[x - 1] ?? '.';
+  const out: string[] = [];
+  for (let y = 0; y < h; y++) {
+    let line = '';
+    for (let x = 0; x < w; x++) {
+      const c = at(x, y);
+      if (c !== '.') line += c;
+      else {
+        let near = false;
+        for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1; dx++) if (at(x + dx, y + dy) !== '.') near = true;
+        line += near ? 'k' : '.';
+      }
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+/** ★ 표시: 작은 별 + 숫자 (★-1 = level), 등급 색에 외곽선. 타워 칸 오른쪽 아래에 그린다 */
+export function starBadge(level: number): string[] {
+  const n = Math.max(1, Math.min(9, level + 1));
+  const ch = TIER_CHARS[Math.max(0, Math.min(TIER_CHARS.length - 1, level))]!;
+  const digit = DIGITS[n]!;
+  const rows = STAR_PIP.map((s, i) => `${s}.${digit[i]}`.replace(/#/g, ch));
+  return outlined(rows);
+}
+
+/** npm install 효과: 위에서 떨어지는 택배 상자 (테이프는 노랑) */
+export const PACKAGE_BOX = [
+  '.kkkkkkkkkk.',
+  'kttttyyttttk',
+  'kttttyyttttk',
+  'kkkkkyykkkkk',
+  'kTTTTTTTTTTk',
+  'kTkkkTTTTTTk',
+  'kTkwkTTTTTTk',
+  'kTkkkTTTTTTk',
+  'kTTTTTTTTTTk',
+  '.kkkkkkkkkk.',
+];
 
 /** 탄 */
 export const SHOT_ART: Partial<Record<TowerId, string[]>> = {

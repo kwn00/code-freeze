@@ -2,8 +2,8 @@
  * 효과음과 배경음악. 소리 파일 없이 Web Audio 로 그 자리에서 만든다 (Friday Deploy 와 같은 칩튠 방식).
  * 브라우저는 사용자가 화면을 한 번 누르기 전에는 소리를 내지 못하게 해서, 처음 누를 때 unlock() 으로 깨운다.
  */
-type Wave = OscillatorType | 'noise';
-interface Tone {
+export type Wave = OscillatorType | 'noise';
+export interface Tone {
   wave: Wave;
   f: number;
   to?: number;
@@ -12,16 +12,61 @@ interface Tone {
   vol: number;
 }
 
-export type SfxId = 'shoot' | 'hit' | 'kill' | 'leak' | 'build' | 'upgrade' | 'sell' | 'wave' | 'clear' | 'boss' | 'won' | 'lost' | 'deny' | 'knock' | 'shove' | 'slam' | 'spike' | 'fall';
+export type SfxId =
+  | 'shoot'
+  | 'hit'
+  | 'kill'
+  | 'leak'
+  | 'install'
+  | 'merge'
+  | 'move'
+  | 'update'
+  | 'uninstall'
+  | 'wave'
+  | 'clear'
+  | 'boss'
+  | 'won'
+  | 'lost'
+  | 'deny'
+  | 'knock'
+  | 'shove'
+  | 'slam'
+  | 'spike'
+  | 'fall';
 
-const SFX: Record<SfxId, { tones: Tone[]; gap: number }> = {
+export const SFX: Record<SfxId, { tones: Tone[]; gap: number }> = {
   shoot: { tones: [{ wave: 'square', f: 880, to: 660, dur: 0.04, vol: 0.05 }], gap: 60 },
   hit: { tones: [{ wave: 'noise', f: 2400, dur: 0.05, vol: 0.08 }], gap: 50 },
   kill: { tones: [{ wave: 'square', f: 520, to: 1040, dur: 0.07, vol: 0.08 }], gap: 40 },
   leak: { tones: [{ wave: 'sawtooth', f: 200, to: 70, dur: 0.3, vol: 0.18 }], gap: 150 },
-  build: { tones: [{ wave: 'square', f: 392, dur: 0.06, vol: 0.1 }, { wave: 'square', f: 587, at: 0.06, dur: 0.08, vol: 0.1 }], gap: 0 },
-  upgrade: { tones: [392, 494, 587, 784].map((f, i) => ({ wave: 'square' as const, f, at: i * 0.05, dur: 0.06, vol: 0.09 })), gap: 0 },
-  sell: { tones: [{ wave: 'triangle', f: 660, to: 330, dur: 0.12, vol: 0.14 }], gap: 0 },
+  // 3.0.0
+  /** npm install: 상자가 툭 떨어지고(낮은 퍽) 뚜껑이 열리며 띵-똥 */
+  install: {
+    tones: [
+      { wave: 'noise', f: 180, dur: 0.05, vol: 0.12 },
+      { wave: 'square', f: 140, to: 90, dur: 0.05, vol: 0.06 },
+      { wave: 'square', f: 523, at: 0.07, dur: 0.06, vol: 0.08 },
+      { wave: 'square', f: 784, at: 0.13, dur: 0.1, vol: 0.08 },
+    ],
+    gap: 60,
+  },
+  /** git merge: 둘이 빨려 들어가는 휘익 소리 뒤에 반짝이는 세 음 */
+  merge: {
+    tones: [
+      { wave: 'triangle', f: 196, to: 880, dur: 0.16, vol: 0.12 },
+      { wave: 'noise', f: 5000, at: 0.02, dur: 0.12, vol: 0.03 },
+      { wave: 'square', f: 784, at: 0.17, dur: 0.06, vol: 0.08 },
+      { wave: 'square', f: 1047, at: 0.22, dur: 0.06, vol: 0.08 },
+      { wave: 'square', f: 1568, at: 0.27, dur: 0.12, vol: 0.07 },
+    ],
+    gap: 80,
+  },
+  /** git mv: 짧은 두 음 (2.x 의 짓기 소리) */
+  move: { tones: [{ wave: 'square', f: 392, dur: 0.06, vol: 0.1 }, { wave: 'square', f: 587, at: 0.06, dur: 0.08, vol: 0.1 }], gap: 0 },
+  /** npm update: 오르는 네 음 (2.x 의 올리기 소리) */
+  update: { tones: [392, 494, 587, 784].map((f, i) => ({ wave: 'square' as const, f, at: i * 0.05, dur: 0.06, vol: 0.09 })), gap: 0 },
+  /** npm uninstall: 내려가는 소리 (2.x 의 팔기 소리) */
+  uninstall: { tones: [{ wave: 'triangle', f: 660, to: 330, dur: 0.12, vol: 0.14 }], gap: 0 },
   wave: { tones: [{ wave: 'square', f: 330, dur: 0.1, vol: 0.1 }, { wave: 'square', f: 440, at: 0.12, dur: 0.18, vol: 0.1 }], gap: 0 },
   clear: { tones: [523, 659, 784, 1047].map((f, i) => ({ wave: 'triangle' as const, f, at: i * 0.08, dur: 0.12, vol: 0.16 })), gap: 0 },
   boss: { tones: [{ wave: 'sawtooth', f: 110, dur: 0.4, vol: 0.14 }, { wave: 'sawtooth', f: 104, at: 0.45, dur: 0.5, vol: 0.14 }], gap: 500 },

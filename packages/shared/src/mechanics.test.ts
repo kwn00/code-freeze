@@ -1,14 +1,22 @@
-/** 0.2.0 의 규칙: 해금, 야근, 얼림, 줄 뚫기, 튕기기, 사라지기, 낳기, 빨라지기, 버그 수 상한, 퇴근 */
+/** 0.2.0 의 규칙: 야근, 얼림, 줄 뚫기, 튕기기, 사라지기, 낳기, 빨라지기, 버그 수 상한, 퇴근 (해금은 3.0.0 에 없앴다) */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ENEMIES, TOWERS, WAVES, WIN_WAVE, baseHpWithSplits, hpBudgetAt, hpScaleAt, normalHpScaleAt, waveAt } from './content';
-import { MAX_ENEMIES, build, clearedOf, isPhased, isUnlocked, newGame, recordedTime, retire, startWave, step, type Enemy, type State } from './sim';
+import { ENEMIES, TOWERS, WAVES, WIN_WAVE, baseHpWithSplits, hpBudgetAt, hpScaleAt, normalHpScaleAt, waveAt, type TowerId } from './content';
+import { MAX_ENEMIES, canBuildAt, clearedOf, install, isPhased, merge, move, newGame, recordedTime, retire, startWave, step, uninstall, update, type Enemy, type State, type Tower } from './sim';
 import { parseClientMsg } from './protocol';
+import { seededRng } from './rng';
 
 function enemy(s: State, kind: Enemy['kind'], dist: number, hp?: number): Enemy {
   const e: Enemy = { id: s.nextId++, kind, hp: hp ?? ENEMIES[kind].hp, maxHp: hp ?? ENEMIES[kind].hp, dist, slow: 1, burnDps: 0, burnLeft: 0, flash: 0, stunLeft: 0, stunImmune: 0, age: 0, knockImmune: 0 };
   s.enemies.push(e);
   return e;
+}
+/** 정한 도구를 정한 ★ 로 그 칸에 바로 세운다 (뽑기·돈을 거치지 않고 규칙만 볼 때). level 은 ★-1 */
+function place(s: State, kind: TowerId, col: number, row: number, level = 0): Tower {
+  assert.ok(canBuildAt(s, col, row), `${col},${row} 에 놓을 수 없다`);
+  const t: Tower = { id: s.nextId++, kind, col, row, level, cd: 0, aim: Math.PI / 2 };
+  s.towers.push(t);
+  return t;
 }
 function waveState(): State {
   const s = newGame();
@@ -17,16 +25,6 @@ function waveState(): State {
   s.money = 1e6;
   return s;
 }
-
-test('새 타워는 정해진 스프린트부터 지을 수 있고, 서버가 확인한다', () => {
-  const s = newGame();
-  s.money = 1e6;
-  assert.equal(isUnlocked(s, 'regex'), false);
-  assert.equal(build(s, 'regex', 0, 0), null, '해금 전에는 못 짓는다');
-  s.wave = (TOWERS.regex.unlock ?? 1) - 1; // 짓는 중: 다음 스프린트가 해금 스프린트
-  assert.ok(build(s, 'regex', 0, 0));
-  assert.equal(build(s, 'lb', 8, 0), null);
-});
 
 test('30 스프린트 뒤에도 웨이브가 끝없이 나오고, 같은 번호면 언제나 같다 (결정론)', () => {
   assert.equal(WAVES.length, WIN_WAVE);
@@ -62,17 +60,29 @@ test('퇴근: 막은 스프린트까지로 끝난다 (웨이브 중이면 그 �
   assert.equal(clearedOf(s), 12);
   assert.equal(retire(s), false, '한 번만');
   const w = newGame();
+  w.money = 1e6;
+  const a = place(w, 'log', 0, 0);
+  const b = place(w, 'log', 0, 1);
   w.wave = 12;
   startWave(w);
   retire(w);
   assert.equal(clearedOf(w), 12);
-  assert.equal(build(w, 'log', 0, 0), null, '끝난 판은 바꿀 수 없다');
+  // 끝난 판은 바꿀 수 없다
+  const rng = seededRng(1);
+  const money = w.money;
+  assert.equal(install(w, rng, 0, 2), null);
+  assert.equal(merge(w, rng, a.id, b.id), null);
+  assert.equal(update(w, w.deck[0]!), false);
+  assert.equal(uninstall(w, a.id), false);
+  assert.equal(move(w, a.id, 0, 3), false);
+  assert.equal(w.money, money);
+  assert.equal(w.towers.length, 2);
   assert.deepEqual(parseClientMsg('{"t":"retire"}'), { t: 'retire' });
 });
 
 test('코드 프리즈는 둘레를 얼리고(보스는 절반), 얼면 움직이지 않는다', () => {
   const s = waveState();
-  const t = build(s, 'freeze', 2, 1)!;
+  const t = place(s, 'freeze', 2, 1);
   const bug = enemy(s, 'bug', 3, 1e6); // (1.5, 2.5) 근처: 사거리 안
   const boss = enemy(s, 'boss_bug', 3.2, 1e6);
   step(s);
@@ -85,12 +95,9 @@ test('코드 프리즈는 둘레를 얼리고(보스는 절반), 얼면 움직�
 });
 
 test('정규표현식은 한 줄 위의 버그를 모두 맞힌다', () => {
-  const s = waveState();
-  s.wave = 6;
-  build(s, 'regex', 4, 3); // 아래로 길(4,5) 줄 위: (1..7,5) 가로 줄의 위쪽
-  // (7,2)→(7,5) 세로 구간에 셋을 세워 두고, 타워 (6,4) 에서 쏘면 세로로 뚫린다
+  // (7,2)→(7,5) 세로 구간에 셋을 세워 두고, 바로 아래 칸 (7,6) 에서 쏘면 세로로 뚫린다
   const s2 = waveState();
-  build(s2, 'regex', 7, 6);
+  place(s2, 'regex', 7, 6);
   const hits = [enemy(s2, 'bug', 9.0, 1e6), enemy(s2, 'bug', 10.0, 1e6), enemy(s2, 'bug', 11.0, 1e6)];
   step(s2);
   const hurt = hits.filter((e) => e.hp < 1e6).length;
@@ -99,7 +106,7 @@ test('정규표현식은 한 줄 위의 버그를 모두 맞힌다', () => {
 
 test('로드 밸런서는 맞히고 가까운 버그로 튕긴다', () => {
   const s = waveState();
-  build(s, 'lb', 2, 1);
+  place(s, 'lb', 2, 1);
   const es = [enemy(s, 'bug', 3, 1e6), enemy(s, 'bug', 4, 1e6), enemy(s, 'bug', 5, 1e6), enemy(s, 'bug', 6, 1e6)];
   step(s);
   assert.ok(es.filter((e) => e.hp < 1e6).length >= 3);
@@ -107,14 +114,14 @@ test('로드 밸런서는 맞히고 가까운 버그로 튕긴다', () => {
 
 test('깨지는 테스트는 사라진 동안 겨냥되지 않는다 (둘레 공격은 맞는다)', () => {
   const s = waveState();
-  build(s, 'ai', 2, 1);
+  place(s, 'ai', 2, 1);
   const f = enemy(s, 'flaky_test', 3, 1e6);
   f.age = ENEMIES.flaky_test.phase![0] + 0.1; // 사라진 때
   assert.equal(isPhased(f), true);
   step(s);
   assert.equal(f.hp, 1e6, 'AI 에이전트가 겨냥하지 못한다');
   const s2 = waveState();
-  build(s2, 'firewall', 2, 1);
+  place(s2, 'firewall', 2, 1);
   const f2 = enemy(s2, 'flaky_test', 2.5, 1e6);
   f2.age = ENEMIES.flaky_test.phase![0] + 0.1;
   step(s2);

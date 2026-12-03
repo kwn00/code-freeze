@@ -5,8 +5,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
+import { DECK_SIZE, DEFAULT_DECK, MAX_STAR, TOWER_IDS, deckIndexOf } from '@code-freeze/shared';
 import { createPostgresStore } from './store-postgres';
-import { Leaderboard, type RunRecord } from './leaderboard';
+import { Leaderboard, isValidEntry, type RunRecord } from './leaderboard';
 
 const BASE = process.env.TEST_DATABASE_URL;
 const opts = { skip: BASE ? false : 'TEST_DATABASE_URL 이 없어 건너뜀' };
@@ -151,4 +152,111 @@ test('2.1.0: 맵 열을 더하고(예전 기록은 그대로 두고 main 맵으�
   assert.deepEqual((await store.top(2, 50, 'all', 'devnull')).map((r) => [r.name, r.map, r.towers]), [['널', 'devnull', [[8, 3], [9, 0]]]]);
   assert.deepEqual((await store.top(2, 50, 'all', 'main')).map((r) => r.name), ['옛기록', '메인'], '다른 맵 순위표에 섞이지 않는다');
   await store.close();
+});
+
+/** 가장 큰 번호 DECK_SIZE 개 (새 도구 coffee·bounty 가 들어 있다), 고른 순서는 거꾸로 */
+const TOP_DECK = TOWER_IDS.map((_, i) => i).slice(-DECK_SIZE).reverse();
+
+test('3.0.0: package.json(deck) 열을 저장하고 고른 순서 그대로 읽는다 (없는 기록은 없이)', opts, async () => {
+  const store = createPostgresStore(await freshSchema());
+  const towers: [number, number][] = [[TOWER_IDS.indexOf('coffee'), MAX_STAR - 1], [TOWER_IDS.indexOf('bounty'), 0]];
+  await store.save(rec({ season: 3, version: '3.0.0', name: '덱', cleared: 7, deck: TOP_DECK, towers }));
+  await store.save(rec({ season: 3, version: '3.0.0', name: '기본', cleared: 6, deck: deckIndexOf(DEFAULT_DECK) }));
+  await store.save(rec({ season: 3, version: '3.0.0', name: '덱없음', cleared: 5 }));
+  const rows = await store.top(3, 50);
+  assert.deepEqual(rows.map((r) => [r.name, r.deck, r.towers]), [['덱', TOP_DECK, towers], ['기본', deckIndexOf(DEFAULT_DECK), undefined], ['덱없음', undefined, undefined]]);
+  assert.deepEqual((await store.top(3, 50, 'best')).map((r) => r.deck), [TOP_DECK, deckIndexOf(DEFAULT_DECK), undefined]);
+  // 순위표 응답에도 실린다
+  const lb = new Leaderboard(store, 3);
+  await lb.init();
+  assert.deepEqual(lb.top('all').map((e) => [e.name, e.deck]), [['덱', TOP_DECK], ['기본', deckIndexOf(DEFAULT_DECK)], ['덱없음', undefined]]);
+  await lb.close();
+});
+
+test('3.0.0: 2.3.0 의 표(deck 열 없음)와 시즌 2 기록을 그대로 두고 열을 더한다 (예전 기록은 그대로 읽히고 검사를 통과한다)', opts, async () => {
+  const url = await freshSchema();
+  const c = new pg.Client({ connectionString: url });
+  await c.connect();
+  // 2.3.0 서버가 만든 표 그대로 (deck 열만 없다)
+  await c.query(`CREATE TABLE runs (id text PRIMARY KEY, season integer NOT NULL, app_version text NOT NULL, name text NOT NULL,
+    cleared integer NOT NULL, lives integer NOT NULL, kills integer NOT NULL, won boolean NOT NULL, ended_at bigint NOT NULL,
+    towers jsonb, play_seconds integer, map text)`);
+  await c.query(`CREATE INDEX runs_top ON runs (season, cleared DESC, lives DESC, kills DESC, ended_at ASC)`);
+  // 시즌 2 의 타워: 종류 0~9, 단계 0~3
+  const s2towers: [number, number][] = [];
+  for (let k = 0; k < 10; k++) for (let l = 3; l >= 0; l--) s2towers.push([k, l]);
+  const insert = `INSERT INTO runs VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`;
+  await c.query(insert, ['s2a', 2, '2.3.0', '시즌이', 31, 4, 1200, true, 1700000000000, JSON.stringify(s2towers), 1500, 'main']);
+  await c.query(insert, ['s2b', 2, '2.2.0', '널', 9, 2, 300, false, 1700000000001, JSON.stringify([[8, 3], [9, 0]]), 400, 'devnull']);
+  await c.query(insert, ['s2c', 2, '2.0.0', '맵없음', 12, 5, 999, false, 1700000000002, null, 900, null]);
+  await c.query(insert, ['s1', 1, '1.2.0', '옛기록', 12, 5, 999, false, 1, null, null, null]);
+  const before = (await c.query('SELECT * FROM runs ORDER BY id')).rows;
+  await c.end();
+
+  const store = createPostgresStore(url);
+  await store.save(rec({ season: 3, version: '3.0.0', name: '새', cleared: 4, deck: TOP_DECK, towers: [[TOWER_IDS.indexOf('coffee'), MAX_STAR - 1]] }));
+  // 예전 기록은 그대로 읽힌다 (package.json 없이)
+  const s2 = await store.top(2, 50);
+  assert.deepEqual(s2.map((r) => [r.name, r.cleared, r.map, r.towers, r.time, r.deck, r.version]), [
+    ['시즌이', 31, 'main', s2towers, 1500, undefined, '2.3.0'],
+    ['맵없음', 12, 'main', undefined, 900, undefined, '2.0.0'],
+  ]);
+  assert.ok(s2.every(isValidEntry));
+  const devnull = await store.top(2, 50, 'all', 'devnull');
+  assert.deepEqual(devnull.map((r) => [r.name, r.towers, r.deck]), [['널', [[8, 3], [9, 0]], undefined]]);
+  assert.ok(devnull.every(isValidEntry));
+  assert.deepEqual((await store.top(1, 50)).map((r) => [r.name, r.map, r.deck]), [['옛기록', 'main', undefined]]);
+  // 시즌 3 서버의 순위표로 읽어도: 지난 시즌 순위표에 그대로 나온다
+  const lb = new Leaderboard(store, 3);
+  await lb.init();
+  assert.deepEqual((await lb.pastTop(2, 'all')).map((e) => [e.rank, e.name, e.towers, 'deck' in e]), [
+    [1, '시즌이', s2towers, false],
+    [2, '맵없음', undefined, false],
+  ]);
+  assert.deepEqual((await lb.pastTop(2, 'best', 'devnull')).map((e) => e.name), ['널']);
+  assert.deepEqual(await lb.seasons(), [1, 2, 3]);
+  assert.deepEqual(lb.top('all').map((e) => [e.name, e.deck]), [['새', TOP_DECK]]);
+
+  // ALTER 는 열을 더하기만 한다: 예전 행의 값은 그대로, deck 은 NULL, 지운 행이 없다
+  const c2 = new pg.Client({ connectionString: url });
+  await c2.connect();
+  const after = (await c2.query('SELECT * FROM runs ORDER BY id')).rows;
+  const col = (await c2.query(`SELECT data_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'runs' AND column_name = 'deck'`)).rows;
+  await c2.end();
+  assert.deepEqual(col, [{ data_type: 'jsonb' }]);
+  assert.equal(after.length, before.length + 1, '지운 기록이 없다');
+  const old = after.filter((r) => r.season !== 3);
+  assert.deepEqual(old.map(({ deck: _deck, ...rest }) => rest), before);
+  assert.ok(old.every((r) => r.deck === null));
+  // 서버가 다시 떠도 (표 만들기를 다시 돌려도) 그대로
+  const store2 = createPostgresStore(url);
+  assert.deepEqual((await store2.top(2, 50)).map((r) => r.name), ['시즌이', '맵없음']);
+  assert.deepEqual((await store2.top(3, 50)).map((r) => r.deck), [TOP_DECK]);
+  await store2.close();
+  await lb.close();
+});
+
+test('3.0.0: 저장소의 deck 값이 틀리면 package.json 없이 내보낸다 (기록은 남는다)', opts, async () => {
+  const url = await freshSchema();
+  const store = createPostgresStore(url);
+  await store.save(rec({ season: 3, name: 'ok', cleared: 9, deck: TOP_DECK }));
+  const c = new pg.Client({ connectionString: url });
+  await c.connect();
+  const bad = [[0, 0, 1, 2, 3], [1, 2, 3], [0, 1, 2, 3, 99], [-1, 1, 2, 3, 4], ['log', 'duck', 'test', 'ai', 'firewall'], 'main', { a: 1 }, 7];
+  for (const [i, deck] of bad.entries())
+    await c.query(`INSERT INTO runs (id, season, app_version, name, cleared, lives, kills, won, ended_at, deck) VALUES ($1, 3, '3.0.0', $2, $3, 1, 1, false, 1, $4)`, [
+      `bad${i}`,
+      `bad${i}`,
+      8 - i,
+      JSON.stringify(deck),
+    ]);
+  await c.end();
+  const rows = await store.top(3, 50);
+  assert.equal(rows.length, bad.length + 1);
+  assert.deepEqual(rows[0]!.deck, TOP_DECK);
+  assert.ok(rows.slice(1).every((r) => r.deck === undefined), JSON.stringify(rows.map((r) => r.deck)));
+  const lb = new Leaderboard(store, 3);
+  await lb.init();
+  assert.equal(lb.top('all').length, bad.length + 1, '틀린 deck 값만 빼고 기록은 그대로');
+  await lb.close();
 });

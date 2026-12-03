@@ -1,5 +1,6 @@
 /**
- * 지을 자리 미리보기 (2.2.0): 밀치는 타워(git push --force)를 이 칸에 두면 버그를 어느 낭떠러지 · 가시로 밀어 넣는지.
+ * 자리 미리보기 (2.2.0): 밀치는 도구(git push --force)를 이 칸에 두면 버그를 어느 낭떠러지 · 가시로 밀어 넣는지.
+ * 3.0.0 부터는 무엇이 깔릴지 모르므로, 강제 푸시를 고르거나 옮길 때(git mv) 보여 준다.
  * 규칙을 여기에 다시 적지 않는다: shared 의 시뮬레이션(step)을 빈 판에서 한 틱 돌려 본다.
  * 길 위에 0.25칸마다 버그를 세우고 그 타워 하나만 밀치게 한 뒤, 남은 사건(fall · slam)에서 밀쳐 들어간 칸을 읽는다.
  * 화면에 보여 주는 힌트일 뿐이고, 실제 판정은 늘 서버가 한다. 화면(DOM)을 쓰지 않는다.
@@ -11,13 +12,11 @@ import {
   ENTER_DIST,
   ROWS,
   TOWERS,
-  build,
   canBuildAt,
   mapGeo,
   newGame,
   startWave,
   step,
-  upgrade,
   type Enemy,
   type EnemyId,
   type MapId,
@@ -48,12 +47,10 @@ export function shoveTargets(map: MapId, kind: TowerId, level: number, col: numb
   const tmpl = enemyTemplate();
   if (!tmpl) return out;
   const s = newGame(map);
-  s.money = 1e9;
-  s.wave = 1e4; // 잠김 없이
-  const t = build(s, kind, col, row);
-  if (!t) return out;
-  for (let i = 0; i < level; i++) upgrade(s, t.id);
-  t.cd = 0;
+  if (!canBuildAt(s, col, row)) return out;
+  // 뽑기(무작위)를 거치지 않고 그 도구 · ★ 하나만 세운다 (빈 판이라 다른 도구가 없다)
+  const lv = Math.max(0, Math.min(TOWERS[kind].levels.length - 1, level));
+  s.towers.push({ id: s.nextId++, kind, col, row, level: lv, cd: 0, aim: 0 });
   s.status = 'wave';
   s.queue = [{ at: 1e9, kind: LIGHT }]; // 웨이브가 끝나지 않게
   for (let d = ENTER_DIST; d <= geo.length; d += 0.25) s.enemies.push({ ...tmpl, id: s.nextId++, kind: LIGHT, hp: 1e9, maxHp: 1e9, dist: d });

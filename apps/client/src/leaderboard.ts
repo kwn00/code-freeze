@@ -11,8 +11,10 @@ import {
   TOWER_IDS,
   MAX_CLEARED,
   WIN_WAVE,
+  deckOfIndex,
   isBoardTowers,
   isCleanName,
+  isDeckIndex,
   isMapId,
   type BoardTower,
   type LeaderboardEntry,
@@ -20,6 +22,7 @@ import {
   type MapId,
   type TowerId,
 } from '@code-freeze/shared';
+import { tierColor } from './art';
 import { mapThumb } from './maps';
 import { bake } from './sprites';
 
@@ -75,7 +78,60 @@ export function checkEntry(e: unknown): LeaderboardEntry | null {
     ...(isBoardTowers(o.towers) ? { towers: o.towers } : {}),
     ...(typeof o.version === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(o.version) ? { version: o.version } : {}),
     ...(isInt(o.time, 0, 10 * 24 * 3600) ? { time: o.time } : {}),
+    ...(isDeckIndex(o.deck) ? { deck: [...o.deck] } : {}),
   };
+}
+
+/**
+ * 이 기록의 도구 단계를 ★ 로 보일지 (3.0.0): 기록을 세운 버전의 메이저가 3 이상이거나, package.json 이 있으면 ★ (뽑고 합치는 시즌 3 부터.
+ * package.json 은 시즌 3 기록에만 있다). 그 전의 기록(버전이 없는 것 포함)은 예전처럼 Lv 로 보인다
+ */
+export function usesStars(version: string | undefined, deck?: readonly number[]): boolean {
+  if (deck !== undefined) return true;
+  const m = /^(\d{1,4})\.\d{1,4}\.\d{1,4}$/.exec(version ?? '');
+  return !!m && Number(m[1]) >= 3;
+}
+
+/** 순위표 한 줄의 도구 묶음: 같은 종류 · 단계를 하나로 */
+export interface TowerGroup {
+  kind: TowerId;
+  /** 단계 (0 부터. ★-1) */
+  level: number;
+  n: number;
+  /** 그림 옆 글: ★N (시즌 3 부터) 또는 숫자 (지난 시즌) */
+  mark: string;
+  /** 설명: 이름 · ★N 또는 Lv.N · 개수 */
+  title: string;
+}
+
+/** 끝날 때 서 있던 도구들을 같은 종류 · 단계끼리 묶는다 (나온 순서대로. 서버는 종류 순, 단계 높은 것부터 보낸다) */
+export function towerGroups(towers: readonly BoardTower[], stars: boolean): TowerGroup[] {
+  const groups = new Map<string, TowerGroup>();
+  for (const [kindIdx, level] of towers) {
+    const kind = TOWER_IDS[kindIdx];
+    if (!kind) continue;
+    const key = `${kindIdx}:${level}`;
+    const g = groups.get(key);
+    if (g) g.n++;
+    else groups.set(key, { kind, level, n: 1, mark: '', title: '' });
+  }
+  for (const g of groups.values()) {
+    g.mark = stars ? `★${g.level + 1}` : String(g.level + 1);
+    g.title = `${TOWERS[g.kind].name} ${stars ? `★${g.level + 1}` : `Lv.${g.level + 1}`}${g.n > 1 ? ` ×${g.n}` : ''}`;
+  }
+  return [...groups.values()];
+}
+
+/** 순위표 아래 풀이 (그 목록에 보이는 것만) */
+export function legendText(o: { towers: boolean; stars: boolean; levels: boolean; deck: boolean }): string {
+  const parts = ['막은 스프린트 → 남은 가용성 → 클리어 시간(⏱, 짧을수록 위) 순이에요'];
+  if (o.towers) {
+    if (o.stars && o.levels) parts.push('아이콘은 끝날 때 서 있던 도구예요 (★ 은 등급, 숫자는 지난 시즌의 단계)');
+    else if (o.stars) parts.push('아이콘은 끝날 때 서 있던 도구, ★ 은 등급이에요');
+    else parts.push('아이콘은 끝날 때 서 있던 타워, 숫자는 단계예요');
+  }
+  if (o.deck) parts.push('📦 은 그 판의 package.json 이에요');
+  return parts.join(' · ');
 }
 
 /**
@@ -134,37 +190,52 @@ export function listLabel(data: Pick<LeaderboardResponse, 'season' | 'current' |
 /** 타워 그림 (픽셀). 없으면 이모지 */
 export type TowerIcon = (kind: TowerId) => HTMLCanvasElement | null;
 
-/** 끝날 때 서 있던 타워들: 같은 종류·단계는 묶어서 [그림]3 ×2 처럼 (그림은 게임 안의 픽셀 그림) */
-function towerLine(towers: readonly BoardTower[], icon: TowerIcon): HTMLElement {
+/** 작은 도구 그림 (게임 안의 픽셀 그림, 없으면 이모지) */
+function toolIcon(kind: TowerId, icon: TowerIcon): HTMLElement {
+  const src = icon(kind);
+  if (!src) return node('span', '', TOWERS[kind].icon);
+  const c = document.createElement('canvas');
+  c.width = src.width;
+  c.height = src.height;
+  c.className = 'row__sprite';
+  c.getContext('2d')!.drawImage(src, 0, 0);
+  return c;
+}
+
+/** 끝날 때 서 있던 도구들: 같은 종류·단계는 묶어서 [그림]★3 ×2 (지난 시즌은 [그림]3 ×2) */
+function towerLine(towers: readonly BoardTower[], stars: boolean, icon: TowerIcon): HTMLElement {
   const line = node('span', 'row__items');
-  const groups = new Map<string, { kind: number; level: number; n: number }>();
-  for (const [kind, level] of towers) {
-    const key = `${kind}:${level}`;
-    const g = groups.get(key);
-    if (g) g.n++;
-    else groups.set(key, { kind, level, n: 1 });
-  }
   const label: string[] = [];
-  for (const g of groups.values()) {
-    const def = TOWERS[TOWER_IDS[g.kind]!];
+  for (const g of towerGroups(towers, stars)) {
     const item = node('span', 'row__item');
-    item.title = `${def.name} Lv.${g.level + 1}${g.n > 1 ? ` ×${g.n}` : ''}`;
+    item.title = g.title;
     item.setAttribute('aria-hidden', 'true');
-    const src = icon(TOWER_IDS[g.kind]!);
-    if (src) {
-      const c = document.createElement('canvas');
-      c.width = src.width;
-      c.height = src.height;
-      c.className = 'row__sprite';
-      c.getContext('2d')!.drawImage(src, 0, 0);
-      item.append(c);
-    } else item.append(node('span', '', def.icon));
-    item.append(node('b', '', String(g.level + 1)));
+    item.append(toolIcon(g.kind, icon));
+    const mark = node('b', stars ? 'row__star' : '', g.mark);
+    if (stars) mark.style.color = tierColor(g.level);
+    item.append(mark);
     if (g.n > 1) item.append(node('small', '', `×${g.n}`));
     line.append(item);
-    label.push(item.title);
+    label.push(g.title);
   }
-  line.setAttribute('aria-label', `타워: ${label.join(', ')}`);
+  line.setAttribute('aria-label', `${stars ? '도구' : '타워'}: ${label.join(', ')}`);
+  return line;
+}
+
+/** 그 판의 package.json (3.0.0): 작은 그림 다섯 */
+function deckLine(deck: readonly number[], icon: TowerIcon): HTMLElement {
+  const kinds = deckOfIndex(deck);
+  const line = node('span', 'row__deck');
+  line.title = `package.json: ${kinds.map((k) => TOWERS[k].name).join(', ')}`;
+  line.setAttribute('aria-label', line.title);
+  const tag = node('small', '', '📦');
+  tag.setAttribute('aria-hidden', 'true');
+  line.append(tag);
+  for (const k of kinds) {
+    const ic = toolIcon(k, icon);
+    ic.setAttribute('aria-hidden', 'true');
+    line.append(ic);
+  }
   return line;
 }
 
@@ -380,7 +451,7 @@ export class Leaderboard {
     const list = node('ol', 'rows');
     list.setAttribute('aria-label', listLabel(data));
     let mineRow: HTMLElement | null = null;
-    let hasTowers = false;
+    const seen = { towers: false, stars: false, levels: false, deck: false };
     for (const e of data.entries) {
       const li = node('li', `row${e.won ? ' row--won' : ''}`);
       const rank = node('span', `row__rank${e.rank <= 3 ? ` row__rank--${e.rank}` : ''}`, String(e.rank));
@@ -391,9 +462,15 @@ export class Leaderboard {
       // 기록을 세운 버전 (메이저.마이너): 같은 시즌 안에서도 밸런스가 바뀌었을 수 있다
       if (e.version) meta.append(node('span', 'row__ver', `v${e.version.split('.').slice(0, 2).join('.')}`));
       li.append(rank, name);
+      if (e.deck) {
+        seen.deck = true;
+        li.append(deckLine(e.deck, this.icon));
+      }
       if (e.towers && e.towers.length > 0) {
-        hasTowers = true;
-        li.append(towerLine(e.towers, this.icon));
+        const stars = usesStars(e.version, e.deck);
+        seen.towers = true;
+        seen[stars ? 'stars' : 'levels'] = true;
+        li.append(towerLine(e.towers, stars, this.icon));
       }
       li.append(meta);
       if (e.rank === mineRank) {
@@ -404,8 +481,7 @@ export class Leaderboard {
       list.append(li);
     }
     this.body.replaceChildren(list);
-    const legend = ['막은 스프린트 → 남은 가용성 → 클리어 시간(⏱, 짧을수록 위) 순이에요', hasTowers ? '아이콘은 끝날 때 서 있던 타워, 숫자는 단계예요' : ''].filter(Boolean);
-    this.body.append(node('p', 'board__legend', legend.join(' · ')));
+    this.body.append(node('p', 'board__legend', legendText(seen)));
     this.body.scrollTop = 0;
     mineRow?.scrollIntoView({ block: 'nearest' });
   }
