@@ -180,7 +180,8 @@ function openTitleAgain(): void {
   $('screen-result').classList.add('hidden');
   $('screen-title').classList.remove('hidden');
   refreshStart();
-  ($('deck-pick').querySelector('.deck-pick__opt') as HTMLElement | null)?.focus({ preventScroll: true });
+  // 고른 도구에 초점 (설명 칸에 고르지 않은 도구의 설명이 뜨지 않게)
+  ($('deck-pick').querySelector('.deck-pick__opt.is-on') as HTMLElement | null)?.focus({ preventScroll: true });
 }
 function closeTitleAgain(backToResult: boolean): void {
   titleAgain = false;
