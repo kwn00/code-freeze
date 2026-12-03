@@ -656,7 +656,8 @@ window.addEventListener('keydown', (ev) => {
   const isKey = (letter: string): boolean => k === letter || code === `Key${letter.toUpperCase()}`;
   const pausedScreen = !$('screen-pause').classList.contains('hidden');
   if (ev.key === 'Escape') {
-    if (ui.mode !== 'none') apply({ t: 'cancel' });
+    if (pausedScreen) setPaused(false); // 멈춘 화면에서는 계속하기 (가려진 선택을 먼저 풀지 않는다)
+    else if (ui.mode !== 'none') apply({ t: 'cancel' });
     else if (ui.selected !== null) apply({ t: 'deselect' });
     else setPaused(!pausedShown());
   } else if (isKey('p')) setPaused(!pausedShown());
