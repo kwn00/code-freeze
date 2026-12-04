@@ -37,6 +37,7 @@ import {
   isLite,
   killPoints,
   matchRemoved,
+  type Gone,
   lifeMs,
   lifeScale,
   nextPick,
@@ -237,8 +238,8 @@ export class Renderer {
   /** 이번 프레임의 버그 자리 (멀리 간 순서) */
   private bugs = new BugCache();
   private ens: Enemy[] = [];
-  /** 이번 consume 의 쓰러짐 · 떨어짐 일 번호 → 지난 프레임 BugCache 자리 (matchRemoved. 밀치기 · 떨어짐이 없으면 null) */
-  private removedAt: Int32Array | null = null;
+  /** 이번 consume 의 쓰러짐 · 떨어짐 일 번호 → 버그 id (matchRemoved. 밀치기 · 떨어짐이 없으면 null) */
+  private removedId: number[] | null = null;
   private towersByRow: Tower[] = [];
   /** 체력 막대 (캔버스 픽셀 x, y, 폭(논리), 남은 몫, 버그 자리 번호, 뒤에 그린 버그에 덮이면 1) × 막대 */
   private bars: number[] = [];
@@ -496,14 +497,14 @@ export class Renderer {
    * 시뮬레이션이 남긴 일을 효과로 바꾼다. s: 지금 그리는 상태 (도구 자리 · 빠르기 · 바운티).
    * 공격은 누가 했는지 짐작해서 (attackfx.ts) 도구마다의 모양으로, 한 번에 온 것은 0 ~ 90ms 에 나눠 띄운다
    */
-  consume(events: readonly GameEvent[], now: number, s?: ViewState | null): void {
+  consume(events: readonly GameEvent[], now: number, s?: ViewState | null, gone?: ReadonlyMap<number, Gone>): void {
     this.now = now;
     if (s) this.clock(now, s.status === 'wave', s.paused);
     const speed = s?.speed ?? 1;
     const lite = isLite(this.calm, speed, this.fx.length);
     // 밀려 쓰러지거나 떨어진 버그가 지난 프레임에 어떻게 보였는지 (lastLook). consume 은 draw 보다 먼저라 this.bugs 는 지난 프레임 것
-    this.removedAt = s && events.some((e) => e.t === 'fall' || e.t === 'shove')
-      ? matchRemoved(events, this.bugs, new Set(s.enemies.map((e) => e.id)), 1 + 0.25 * speed)
+    this.removedId = s && gone?.size && events.some((e) => e.t === 'fall' || e.t === 'shove')
+      ? matchRemoved(events, gone, mapGeo(s.map), speed)
       : null;
     const { attacks, used } = planAttacks(events, s?.towers ?? [], this.busyNow);
     const kills = killPoints(events);
@@ -760,13 +761,14 @@ export class Renderer {
   /**
    * 지금 상태에서 빠진 버그 (밀쳐 쓰러짐 · 떨어짐) 가 지난 프레임에 어떻게 보였는지: 얼어 보였는가, 체력 막대가 있었으면 남은 몫.
    * 장갑이 닿을 때까지 버티는 동안 그 모양 그대로 그리려고 (막대가 일이 온 때가 아니라 장갑이 닿을 때 사라지게).
-   * ev: 그 일의 번호. 어느 버그였는지는 consume 이 처음에 matchRemoved 로 한꺼번에 정해 둔다 (한 버그를 두 일이 같이 쓰지 않게).
+   * ev: 그 일의 번호. 어느 버그였는지는 consume 이 처음에 matchRemoved 로 한꺼번에 정해 둔다 (지난 상태의 자리로, 한 버그를 두 일이 같이 쓰지 않게).
    * consume 은 draw 보다 먼저 불리므로 this.bugs · this.ens 는 지난 프레임 것이다. 짐작이라 그리기에만 쓴다
    */
   private lastLook(ev: number): Pick<Fx, 'hp' | 'ice' | 'ghost'> {
-    const i = this.removedAt?.[ev] ?? -1;
+    const id = this.removedId?.[ev] ?? -1;
+    const i = id >= 0 ? this.bugs.index(id) : -1;
     const e = i >= 0 ? this.ens[i] : undefined;
-    if (!e || e.id !== this.bugs.id[i]) return {};
+    if (!e || e.id !== id) return {};
     const look: Pick<Fx, 'hp' | 'ice' | 'ghost'> = { ice: this.bugs.ice[i] === 1 };
     if (e.hp < e.maxHp || ENEMIES[e.kind].boss) look.hp = Math.max(0, e.hp / e.maxHp);
     if (e.age < 0) look.ghost = true;
@@ -1433,6 +1435,8 @@ export class Renderer {
         ctx.drawImage(img, ix, iy, w, h);
         // 버티는 동안 (장갑이 닿기 전) 은 얼음 귀퉁이 · 체력 막대도 그대로 (버그 차례에 그리던 자리 · 모양): 장갑이 닿을 때 버그와 함께 사라진다
         if (now - f.born < hold) {
+          // 반투명은 버그 그림만 (버그 차례처럼 막대 · 얼음 귀퉁이는 그대로 진하게)
+          ctx.globalAlpha = 1;
           if (f.ice) paintIceAt(this.pen, ix, iy, img.width);
           if (f.hp !== undefined) {
             const bw = barWidth(img.width);
