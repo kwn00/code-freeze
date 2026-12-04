@@ -1,6 +1,6 @@
 /** 픽셀아트 스프라이트: 외부 이미지 없이 글자 격자(art.ts) → 오프스크린 캔버스로 굽는다 */
 import { ENEMY_IDS, MAX_STAR, TOWER_IDS, type EnemyId, type TowerId } from '@code-freeze/shared';
-import { DEV, ENEMY_ART, PACKAGE_BOX, PAL, PROD_SERVER, SHOT_ART, SPIKE_TILE, TOWER_ART, starBadge, tierArt } from './art';
+import { DEV, ENEMY_ART, FX_ART, PACKAGE_BOX, PAL, PROD_SERVER, SHOT_ART, SPIKE_TILE, TOWER_ART, TOWER_FIRE, starBadge, tierArt, type FxArtId } from './art';
 
 export type Sprite = HTMLCanvasElement;
 
@@ -53,6 +53,10 @@ export interface Sprites {
   dev: Sprite;
   /** 가시 칸 (16×16). 2.2.0 */
   spikes: Sprite;
+  /** 공격 효과 그림 (art.ts FX_ART). 3.1.0 */
+  fx: Record<FxArtId, Sprite>;
+  /** 도구가 공격할 때 덧그리는 장면 (14×16, 위 두 줄은 도구 그림 위). ★ 와 상관없이 한 벌. 3.1.0 */
+  fire: Record<TowerId, Sprite[]>;
 }
 
 export function makeSprites(): Sprites {
@@ -78,5 +82,8 @@ export function makeSprites(): Sprites {
     const art = SHOT_ART[id];
     if (art) shot[id] = bake(art);
   }
-  return { enemy, enemyFlash, enemyFrozen, enemyShade, tower, towerTier, star, box: bake(PACKAGE_BOX), shot, prod: bake(PROD_SERVER), dev: bake(DEV), spikes: bake(SPIKE_TILE) };
+  const fx = Object.fromEntries(Object.entries(FX_ART).map(([k, v]) => [k, bake(v)])) as Record<FxArtId, Sprite>;
+  const fire = {} as Record<TowerId, Sprite[]>;
+  for (const id of TOWER_IDS) fire[id] = TOWER_FIRE[id].map((f) => bake(f));
+  return { enemy, enemyFlash, enemyFrozen, enemyShade, tower, towerTier, star, box: bake(PACKAGE_BOX), shot, prod: bake(PROD_SERVER), dev: bake(DEV), spikes: bake(SPIKE_TILE), fx, fire };
 }
