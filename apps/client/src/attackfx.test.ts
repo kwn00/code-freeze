@@ -32,9 +32,11 @@ import {
   TELLS,
   attackDelay,
   axisDir,
+  barWidth,
   cellKey,
   coffeeFirst,
   coinCount,
+  droppedRewards,
   evictAt,
   firewallEvery,
   fistGroups,
@@ -50,7 +52,9 @@ import {
   phaseNext,
   planAttacks,
   ringUnits,
+  rowSpans,
   shooterOf,
+  spansHit,
   spokeAt,
   staggerMs,
   tellFrame,
@@ -61,6 +65,7 @@ import {
   type Planned,
   type Pulse,
 } from './attackfx';
+import { ENEMY_ART, PAL } from './art';
 import { shoveSpots } from './shove';
 
 const tower = (id: number, kind: TowerId, col: number, row: number, level = 0): Tower => ({ id, kind, col, row, level, cd: 0, aim: 0 });
@@ -343,11 +348,16 @@ test('버그 자리 모음: id 로 찾고, 맵에 들어온 가장 가까운 것
   assert.equal(c.nearest(1, 1, 0.8), 0);
   assert.equal(c.nearest(1, 1, 0.8, true), 1, '얼어 있는 것만 (맵 밖의 12 는 빼고)');
   assert.equal(c.nearest(1, 1, 0.8, false, [10]), 1);
+  assert.equal(c.nearest(1, 1, 0.8, false, new Set([10])), 1, '빼는 목록은 Set 으로도');
   assert.equal(c.nearest(5, 5, 0.8), -1);
+  assert.equal(c.nearest(1, 1, 0.8, false, undefined, 'off_by_one'), -1, '그 종류만');
+  c.add(14, 'off_by_one', 1.5, 1, 12, 12, 5, 0, 0);
+  assert.equal(c.nearest(1, 1, 0.8, false, undefined, 'off_by_one'), 3);
+  assert.equal(c.nearest(1, 1, 0.8, false, undefined, 'bug'), 0);
   assert.ok(c.any(1.2, 1, 0.2));
   assert.ok(!c.any(3, 3, 0.5));
   // 얼어 보이는가: 처음에는 얼어 있는 것 그대로
-  assert.deepEqual([c.ice[0], c.ice[1], c.ice[2]], [0, 1, 1]);
+  assert.deepEqual([c.ice[0], c.ice[1], c.ice[2], c.ice[3]], [0, 1, 1, 0]);
   c.reset();
   assert.equal(c.n, 0);
   assert.equal(c.index(10), -1);
@@ -722,4 +732,103 @@ test('실제 시뮬레이션: 새 탄은 같은 종류 도구 한가운데에서
     }
   }
   assert.ok(n > 10, `탄이 나왔다 (${n})`);
+});
+
+test('멈췄다 다시 움직여 닿은 탄: 멈춘 동안 기다리는 시계도 멈춰서 (hold), 쏠 때 움찔한 도구가 닿을 때 또 움찔하지 않는다', () => {
+  const a = tower(1, 'log', 4, 3);
+  const fired = (): ShotWatch => {
+    const w = new ShotWatch();
+    assert.deepEqual(
+      w.update([{ tower: 'log', x: 4.5, y: 3.2 }], [a], 0).map((t) => t.id),
+      [1],
+    );
+    return w;
+  };
+  // 쏜 뒤 3초 멈춤 (60 fps 로 그리는 동안 프레임마다 미룬다), 다시 움직여 0.3초 뒤에 닿는다
+  const w = fired();
+  for (let now = 16; now <= 3000; now += 16) w.hold(16);
+  w.hold(0);
+  w.hold(NaN);
+  assert.equal(w.landed('log', 4.5, 1.5, 3300), 1, '멈춘 만큼 기다린다');
+  // 미루지 않으면 SHOT_WAIT 가 지나 잊는다 (그래서 닿을 때 또 움찔했다)
+  assert.equal(fired().landed('log', 4.5, 1.5, 3300), -1);
+  // 창을 내렸다 오면 한 번에 크게 미룬다
+  const w2 = fired();
+  w2.hold(60_000);
+  assert.equal(w2.landed('log', 4.5, 1.5, 60_300), 1);
+  // 멈춘 시간이 지나면 다시 SHOT_WAIT 뒤에 잊는다
+  const w3 = fired();
+  w3.hold(2000);
+  assert.equal(w3.landed('log', 4.5, 1.5, 2000 + SHOT_WAIT + 1), -1);
+});
+
+test('너무 밀려 버린 밀치기 묶음: 거기 붙어 따로 그려지지 않는 쓰러짐 · 떨어짐의 +N 은 남긴다', () => {
+  const f1 = tower(1, 'force', 4, 3);
+  const ev: GameEvent[] = [
+    { t: 'slam', x: 4.5, y: 2.5, dx: 0, dy: -1, hazard: 'spike' },
+    { t: 'shove', x: 4.5, y: 3.5, r: 1.1 },
+    { t: 'kill', x: 4.5, y: 2.5, kind: 'bug', bounty: 4 },
+    { t: 'fall', x: 3.5, y: 3.5, dx: -1, dy: 0, kind: 'off_by_one', bounty: 6 },
+  ];
+  // 앞에 이것이 오고 뒤에 일이 많이 쌓였다
+  const n = BACKLOG_N + 50;
+  for (let i = ev.length; i < n; i++) ev.push({ t: 'hit', x: 9, y: 9, splash: 0, tower: 'log' });
+  const { attacks, used } = planAttacks(ev, [f1]);
+  const p = attacks.find((x) => x.a.k === 'shove')!;
+  assert.equal(attackDelay(p, n, killPoints(ev)), null, '그리지 않는 묶음');
+  assert.deepEqual([used[2], used[3]], [1, 1], '쓰러짐 · 떨어짐은 묶음에 들어가 따로 그리지 않는다');
+  assert.deepEqual(droppedRewards(p.a), [
+    { x: 4.5, y: 2.5, bounty: 4, kill: true },
+    { x: 3.5, y: 3.5, bounty: 6, kill: false },
+  ]);
+  // 밀치기가 아닌 묶음에는 붙은 쓰러짐이 없다. 떨어짐의 돈이 수가 아니면 0
+  const hit = attacks.find((x) => x.a.k === 'hit')!;
+  assert.deepEqual(droppedRewards(hit.a), []);
+  const odd: Attack = { k: 'shove', x: 4.5, y: 3.5, r: 1.1, src: null, kills: [], hits: [{ i: 0, x: 3.5, y: 3.5, dx: -1, dy: 0, hazard: 'fall', kind: 'bug' }] };
+  assert.deepEqual(droppedRewards(odd), [{ x: 3.5, y: 3.5, bounty: 0, kill: false }]);
+});
+
+test('체력 막대가 뒤 버그에 덮이는가: 흔들림 · 부딪힘을 뺀 자리와 그림의 칠한 칸으로, 덮였던 막대는 1px 넓혀 본다', () => {
+  const painted = (ch: string): boolean => !!PAL[ch];
+  // bug: '.k......k.' 맨 윗줄은 1 ~ 8 만 칠한다
+  const sp = rowSpans(ENEMY_ART.bug, painted);
+  assert.equal(sp.length, ENEMY_ART.bug.length * 2);
+  assert.deepEqual([sp[0], sp[1]], [1, 8]);
+  assert.deepEqual([...rowSpans(['....', '.kk.'], painted)], [1, 0, 1, 2], '빈 줄은 처음 > 끝');
+  assert.ok(!spansHit(rowSpans(['....'], painted), 0, 0, 0, 0, 4, 1));
+  // 칠한 칸이 걸치면 덮인다, 투명한 귀퉁이만 걸치면 아니다
+  assert.ok(spansHit(sp, 75, 86, 74, 84, 12, 4));
+  assert.ok(!spansHit(sp, 85, 87, 74, 84, 12, 4), '왼쪽 위 투명한 칸만 막대 오른쪽 아래 귀퉁이에 걸친다');
+  assert.ok(spansHit(sp, 84, 87, 74, 84, 12, 4));
+  assert.ok(!spansHit(sp, 75, 88, 74, 84, 12, 4), '막대 바로 아래');
+
+  const spanOf = (k: string) => rowSpans(ENEMY_ART[k as 'bug'], painted);
+  // 0: 막대가 있는 버그 (5, 5) → 막대 (바탕) 는 x 74 ~ 86, y 84 ~ 88 (논리 픽셀). 1: 뒤에 그리는 버그
+  assert.equal(barWidth(10), 10);
+  assert.equal(barWidth(16), 14);
+  const pair = (x1: number, y1: number, drawn = true): BugCache => {
+    const c = new BugCache();
+    c.add(10, 'bug', 5, 5, 10, 8, 4, 0, 0);
+    c.add(11, 'bug', x1, y1, 10, 8, 5, 0, 0);
+    // 그린 자리 (흔들림 ±1px 이 든 것) 는 그렸는지만 본다
+    c.gx[0] = 0;
+    c.gy[0] = 0;
+    c.gx[1] = drawn ? 123 : NaN;
+    c.gy[1] = drawn ? 456 : NaN;
+    return c;
+  };
+  // 뒤 버그의 윗줄이 막대에 걸친다 (그림 왼쪽 위 75, 86)
+  const over = pair(80 / 16, 90 / 16);
+  assert.ok(over.barCovered(0, spanOf));
+  over.gy[1] = 457;
+  assert.ok(over.barCovered(0, spanOf), '흔들려 그린 자리가 바뀌어도 답은 같다');
+  assert.ok(!over.barCovered(1, spanOf), '앞에 그린 버그는 막대를 덮지 않는다');
+  assert.ok(!pair(80 / 16, 90 / 16, false).barCovered(0, spanOf), '그리지 않은 버그 (맵 밖)');
+  // 투명한 귀퉁이만 걸친다 (그림 왼쪽 위 85, 87)
+  assert.ok(!pair(90 / 16, 91 / 16).barCovered(0, spanOf));
+  // 막대 바로 아래 (그림 위 88): 그냥은 덮이지 않고, 덮였던 막대 (1px 넓혀 본다) 는 덮인 그대로
+  const below = pair(80 / 16, 92 / 16);
+  assert.ok(!below.barCovered(0, spanOf, 0));
+  assert.ok(below.barCovered(0, spanOf, 1));
+  assert.ok(!pair(80 / 16, 93 / 16).barCovered(0, spanOf, 1), '1px 넘게 떨어지면 맨 위로');
 });

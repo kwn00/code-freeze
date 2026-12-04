@@ -4,7 +4,7 @@
  * 빔 · 얼림 · 밀치기는 도구 칸의 한가운데서 시작하고, 튕기는 빔은 앞 빔이 끝난 곳에서 이어지고, 밀친 자리(slam)는 밀치기 바로 앞에 온다 (sim.ts).
  * 짐작은 그리기에만 쓴다. 게임 판단 · 화면의 버튼 · 서버로 보내는 것에는 쓰지 않는다.
  */
-import { ENTER_DIST, TOWERS, ULIMIT, isTowerId, type EnemyId, type GameEvent, type Shot, type Tower, type TowerId } from '@code-freeze/shared';
+import { ENTER_DIST, TILE, TOWERS, ULIMIT, isTowerId, type EnemyId, type GameEvent, type Shot, type Tower, type TowerId } from '@code-freeze/shared';
 
 /** 정해진 모양의 흩뿌림 (Math.random 을 쓰지 않는다: 같은 자리는 늘 같은 모양) */
 export function hash(a: number, b: number): number {
@@ -92,6 +92,10 @@ export interface Fx {
   ok?: boolean;
   /** 따라가던 버그가 사라졌을 때 마지막 자리 (캔버스 픽셀 x, y, 그림 폭, 높이) */
   mem?: number[];
+  /** 떨어짐 · 밀쳐 쓰러짐: 장갑이 닿기 전 버티는 동안 그릴 체력 막대의 남은 몫 (막대가 없던 버그면 없음) */
+  hp?: number;
+  /** 떨어짐 · 밀쳐 쓰러짐: 얼어 있던 버그 (얼음 빛으로 그린다) */
+  ice?: boolean;
 }
 
 /**
@@ -431,13 +435,13 @@ export class BugCache implements BugList {
     return i !== undefined && i < this.n && this.id[i] === id ? i : -1;
   }
 
-  /** 맵에 들어온 버그 가운데 (x, y) 에서 r 칸 안의 가장 가까운 것 (자리 번호, 없으면 -1). frozen: 얼어 있는 것만 */
-  nearest(x: number, y: number, r: number, frozen = false, skip?: readonly number[]): number {
+  /** 맵에 들어온 버그 가운데 (x, y) 에서 r 칸 안의 가장 가까운 것 (자리 번호, 없으면 -1). frozen: 얼어 있는 것만, kind: 그 종류만 */
+  nearest(x: number, y: number, r: number, frozen = false, skip?: readonly number[] | ReadonlySet<number>, kind?: EnemyId): number {
     let best = -1;
     let bestD = r * r;
     for (let i = 0; i < this.n; i++) {
-      if (this.dist[i]! < ENTER_DIST || (frozen && !(this.stun[i]! > 0))) continue;
-      if (skip && skip.includes(this.id[i]!)) continue;
+      if (this.dist[i]! < ENTER_DIST || (frozen && !(this.stun[i]! > 0)) || (kind !== undefined && this.kind[i] !== kind)) continue;
+      if (skip && ('has' in skip ? skip.has(this.id[i]!) : skip.includes(this.id[i]!))) continue;
       const d = (this.x[i]! - x) ** 2 + (this.y[i]! - y) ** 2;
       if (d <= bestD) {
         bestD = d;
@@ -452,6 +456,64 @@ export class BugCache implements BugList {
     for (let i = 0; i < this.n; i++) if (this.dist[i]! >= ENTER_DIST && (this.x[i]! - x) ** 2 + (this.y[i]! - y) ** 2 <= r * r) return true;
     return false;
   }
+
+  /**
+   * i 번째 버그의 체력 막대 (바탕 포함) 가 뒤에 그리는 버그 (i 보다 뒤, 이번 프레임에 그린 것) 그림의 칠한 칸에 덮이는가.
+   * 흔들림 (1px) · 부딪힘을 뺀 자리 (x, y) 와 그림의 칠한 칸 (spanOf: 줄마다 처음 · 끝) 으로 본다. 그린 자리로 보면 버그가 흔들릴 때마다
+   * 답이 바뀌어, 막대가 불꽃 · 효과 아래 (버그 사이) 와 맨 위를 오가며 깜빡인다. grow: 막대 네모를 이만큼 (논리 픽셀) 넓혀 본다
+   */
+  barCovered(i: number, spanOf: (kind: EnemyId) => ArrayLike<number> | undefined, grow = 0): boolean {
+    const bw = barWidth(this.w[i]!);
+    const bx = this.x[i]! * TILE - bw / 2 - 1 - grow;
+    const by = this.y[i]! * TILE + this.h[i]! / 2 - grow;
+    const w = bw + 2 + grow * 2;
+    const h = 4 + grow * 2;
+    for (let j = i + 1; j < this.n; j++) {
+      if (Number.isNaN(this.gx[j]!)) continue;
+      const left = this.x[j]! * TILE - this.w[j]! / 2;
+      const top = this.y[j]! * TILE - this.h[j]! / 2;
+      if (left >= bx + w || top >= by + h || left + this.w[j]! <= bx || top + this.h[j]! <= by) continue;
+      const sp = spanOf(this.kind[j]!);
+      if (!sp || spansHit(sp, left, top, bx, by, w, h)) return true;
+    }
+    return false;
+  }
+}
+
+/** 체력 막대의 폭 (논리 픽셀, 바탕 빼고): 그림 폭의 0.9, 적어도 10 */
+export function barWidth(w: number): number {
+  return Math.max(10, Math.round(w * 0.9));
+}
+
+/** 글자 격자 그림의 줄마다 칠한 칸의 처음과 끝 [x0, x1, x0, x1, …] (끝 포함. 빈 줄은 1, 0). painted: 칠하는 글자인가 */
+export function rowSpans(rows: readonly string[], painted: (ch: string) => boolean): Int16Array {
+  const out = new Int16Array(rows.length * 2);
+  rows.forEach((r, y) => {
+    let a = -1;
+    let b = -1;
+    for (let x = 0; x < r.length; x++) {
+      if (!painted(r[x]!)) continue;
+      if (a < 0) a = x;
+      b = x;
+    }
+    out[y * 2] = a < 0 ? 1 : a;
+    out[y * 2 + 1] = a < 0 ? 0 : b;
+  });
+  return out;
+}
+
+/** 왼쪽 위가 (left, top) 인 그림 (줄마다 칠한 칸 spans) 의 칠한 칸이 네모 (x, y, w, h) 에 겹치는가. 모두 논리 픽셀 */
+export function spansHit(spans: ArrayLike<number>, left: number, top: number, x: number, y: number, w: number, h: number): boolean {
+  const rows = spans.length >> 1;
+  // 그림의 줄 r 은 top + r ~ top + r + 1: 네모의 세로 범위에 걸치는 줄만 본다
+  const r0 = Math.max(0, Math.floor(y - top));
+  const r1 = Math.min(rows - 1, Math.ceil(y + h - top) - 1);
+  for (let r = r0; r <= r1; r++) {
+    const a = spans[r * 2]!;
+    const b = spans[r * 2 + 1]!;
+    if (a <= b && left + a < x + w && left + b + 1 > x) return true;
+  }
+  return false;
 }
 
 /**
@@ -686,6 +748,15 @@ export class ShotWatch {
     return f!.id;
   }
 
+  /**
+   * 판이 멈춘 동안 (멈춤 · 창을 내림: holdPulses 가 박자를 미룬 dt ms) 은 탄도 서 있으므로 기다리는 시계도 멈춘다.
+   * 미루지 않으면 1초 넘게 멈췄다 다시 움직여 닿은 탄을 잊어서 (SHOT_WAIT), 쏠 때 움찔한 도구가 닿을 때 또 움찔한다
+   */
+  hold(dt: number): void {
+    if (!(dt > 0)) return;
+    for (const f of this.fly) f.at += dt;
+  }
+
   private expire(now: number): void {
     let w = 0;
     for (const f of this.fly) if (now - f.at <= SHOT_WAIT) this.fly[w++] = f;
@@ -881,6 +952,18 @@ export function attackDelay(p: Planned, n: number, kills: readonly number[]): nu
   if (n > BACKLOG_N && p.i < n - BACKLOG_KEEP) return null;
   if (killed(p.a, kills)) return 0;
   return staggerMs(p.i, n);
+}
+
+/**
+ * 너무 밀려 그리지 않는 묶음 (attackDelay 가 null) 에 붙어 있던 쓰러짐 · 떨어짐. 이 일들은 묶음에 들어가 (used) 따로 그리지 않으므로,
+ * 묶음을 버려도 받은 돈 (+N) 은 지금 띄운다 (묶이지 않은 쓰러짐처럼). kill: 밀쳐 부딪혀 쓰러짐 (터짐도 띄운다) / 낭떠러지로 떨어짐
+ */
+export function droppedRewards(a: Attack): { x: number; y: number; bounty: number; kill: boolean }[] {
+  const out: { x: number; y: number; bounty: number; kill: boolean }[] = [];
+  if (a.k !== 'shove') return out;
+  for (const k of a.kills) out.push({ x: k.x, y: k.y, bounty: k.bounty, kill: true });
+  for (const h of a.hits) if (h.hazard === 'fall') out.push({ x: h.x, y: h.y, bounty: fin(h.bounty) ? h.bounty : 0, kill: false });
+  return out;
 }
 
 /** 장갑 묶음: 도구 → 버그의 긴 축 방향마다 하나 (최대 3, 맞은 순서). x, y = 그 방향의 첫 버그 (칸) */

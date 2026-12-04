@@ -4,9 +4,9 @@
  * 3.1.0: 도구마다 다른 공격 모양. 누가 쐈는지 짐작 · 시간 나누기는 attackfx.ts, 효과 그림은 fxdraw.ts 에 있고 여기서는 언제 무엇을 띄울지 정한다.
  * 그리는 순서: 바닥 → (바닥 층 효과) → 도구 → (도구 위 효과) → 버그와 버그 표시 → 탄 → (버그 위 효과) → 체력 막대 → 글자
  */
-import { COLS, ENEMIES, ROWS, TILE, TOWERS, type Cell, type Enemy, type Shot, type Tower, type TowerId } from '@code-freeze/shared';
+import { COLS, ENEMIES, ENEMY_IDS, ROWS, TILE, TOWERS, type Cell, type Enemy, type EnemyId, type Shot, type Tower, type TowerId } from '@code-freeze/shared';
 import { DEFAULT_MAP, enemyPos, mapGeo, type GameEvent, type MapId, type State } from '@code-freeze/shared';
-import { FIRE_TOP, PAL, tierColor } from './art';
+import { ENEMY_ART, FIRE_TOP, PAL, tierColor } from './art';
 import {
   AIR,
   BURST_MS,
@@ -21,9 +21,11 @@ import {
   TEXT,
   attackDelay,
   axisDir,
+  barWidth,
   clamp,
   coffeeFirst,
   coinCount,
+  droppedRewards,
   easeOut,
   evictAt,
   firewallEvery,
@@ -39,6 +41,7 @@ import {
   nextPick,
   phaseNext,
   planAttacks,
+  rowSpans,
   spokeAt,
   tellFrame,
   tellShift,
@@ -49,7 +52,7 @@ import {
   type Pulse,
   type ShoveHit,
 } from './attackfx';
-import { Pen, RIPPLE_GAP, RIPPLE_MS, paintFlames, paintFx, paintIce, paintRipple, paintWakes, ring, type PaintCtx } from './fxdraw';
+import { Pen, RIPPLE_GAP, RIPPLE_MS, paintFlames, paintFx, paintIce, paintIceAt, paintRipple, paintWakes, ring, type PaintCtx } from './fxdraw';
 import { buffedBy, payoutOf } from './kit';
 import type { Sprites } from './sprites';
 import type { ViewState } from './view';
@@ -233,11 +236,20 @@ export class Renderer {
   /** 이번 프레임의 버그 자리 (멀리 간 순서) */
   private bugs = new BugCache();
   private ens: Enemy[] = [];
+  /** consume 가 받은 새 상태와, 그 상태에 살아 있는 버그 id (lastLook 이 처음 쓸 때 만든다) */
+  private aliveFrom: ViewState | null = null;
+  private alive: Set<number> | null = null;
   private towersByRow: Tower[] = [];
   /** 체력 막대 (캔버스 픽셀 x, y, 폭(논리), 남은 몫, 버그 자리 번호, 뒤에 그린 버그에 덮이면 1) × 막대 */
   private bars: number[] = [];
   /** 이번 프레임에 그릴 버그 그림 (버그 자리 번호마다. 맵 밖이면 null) */
   private bugImgs: (HTMLCanvasElement | null)[] = [];
+  /** 버그 그림마다 줄마다 칠한 칸 (체력 막대가 뒤 버그에 덮이는지 볼 때) */
+  private readonly spans = Object.fromEntries(ENEMY_IDS.map((k) => [k, rowSpans(ENEMY_ART[k], (ch) => !!PAL[ch])])) as Record<EnemyId, Int16Array>;
+  private readonly spanOf = (k: EnemyId): Int16Array | undefined => this.spans[k];
+  /** 지난 프레임에 막대가 뒤 버그에 덮였던 버그 id (그리고 이번 프레임 것을 모을 곳. 프레임마다 맞바꾼다) */
+  private barIn = new Set<number>();
+  private barNext = new Set<number>();
   /** 이번 프레임에 갈래가 퍼지는 중인 눈송이 (논리 픽셀 x, y, 사거리, ×1 시간) × 눈송이 */
   private burstBuf: number[] = [];
   /** 이번 그리기에서 글자 모양(font · 가운데 맞춤)을 이미 정했는가 (draw 끝의 restore 가 되돌리므로 그릴 때마다 처음에 한 번) */
@@ -483,6 +495,9 @@ export class Renderer {
    */
   consume(events: readonly GameEvent[], now: number, s?: ViewState | null): void {
     this.now = now;
+    this.aliveFrom = s ?? null;
+    this.alive = null;
+    if (s) this.clock(now, s.status === 'wave', s.paused);
     const speed = s?.speed ?? 1;
     const lite = isLite(this.calm, speed, this.fx.length);
     const { attacks, used } = planAttacks(events, s?.towers ?? [], this.busyNow);
@@ -491,6 +506,13 @@ export class Renderer {
       const d = attackDelay(p, events.length, kills);
       // 얼림은 늦추지 않는다: 상태가 버그를 이미 얼었다고 알려 오므로, 눈송이가 늦으면 얼음이 먼저 보인다
       if (d !== null) this.attack(p.a, now + (p.a.k === 'stun' ? 0 : d), now, speed, lite);
+      else {
+        // 너무 밀려 버린 묶음: 효과는 그리지 않지만, 거기 붙은 쓰러짐 · 떨어짐의 +N 은 따로 그려지지 않으므로 지금 띄운다
+        for (const r of droppedRewards(p.a)) {
+          if (r.kill) this.addOld({ kind: 'pop', x: r.x, y: r.y, color: '#f38ba8', born: now, life: 220 });
+          this.addOld({ kind: 'text', x: r.x, y: r.y - 0.3, text: `+${r.bounty}`, color: '#f9e2af', born: now, life: 650 });
+        }
+      }
     }
     for (let i = 0; i < events.length; i++) {
       if (used[i]) continue;
@@ -644,7 +666,7 @@ export class Renderer {
         // 장갑보다 먼저 넣어 장갑이 그 위에 그려진다
         for (const k of a.kills) {
           const hold = contact - now;
-          if (hold > 0) this.addOld({ kind: 'fall', x: k.x, y: k.y, x2: k.x, y2: k.y, enemy: k.kind, color: '', born: now, life: hold, v: hold });
+          if (hold > 0) this.addOld({ kind: 'fall', x: k.x, y: k.y, x2: k.x, y2: k.y, enemy: k.kind, color: '', born: now, life: hold, v: hold, ...this.lastLook(k.x, k.y, k.kind) });
           this.addOld({ kind: 'pop', x: k.x, y: k.y, color: '#f38ba8', born: contact, life: 220 });
           this.addOld({ kind: 'text', x: k.x, y: k.y - 0.3, text: `+${k.bounty}`, color: '#f9e2af', born: contact, life: 650 });
         }
@@ -710,10 +732,41 @@ export class Renderer {
   private fall(e: { x: number; y: number; dx: number; dy: number; kind?: Fx['enemy']; bounty?: number }, now: number, hold: number): void {
     const h = Math.max(0, hold);
     const [cx, cy] = this.pitCenter(e.x, e.y, e.dx, e.dy);
-    this.addOld({ kind: 'fall', x: e.x, y: e.y, x2: cx, y2: cy, enemy: e.kind, color: '', born: now, life: 560 + h, v: h });
+    this.addOld({ kind: 'fall', x: e.x, y: e.y, x2: cx, y2: cy, enemy: e.kind, color: '', born: now, life: 560 + h, v: h, ...this.lastLook(e.x, e.y, e.kind) });
     this.addOld({ kind: 'pop', x: cx, y: cy, color: '#585b70', born: now + 440 + h, life: 200 });
     // 받은 SP 는 장갑이 닿은 뒤에 (닿기 전에 뜨면 맞기 전에 피해가 난 것처럼 보인다)
     this.addOld({ kind: 'text', x: e.x, y: e.y - 0.3, text: `+${e.bounty ?? 0}`, color: '#f9e2af', born: now + h, life: 650 });
+  }
+
+  /**
+   * 박자의 시계 (러버덕 · 방화벽 · 커피의 박자, 막 나간 탄이 닿기를 기다리는 시간): 멈춘 동안 (또는 창을 내려 그리지 않은 동안) 은
+   * 서 있다가, 다시 움직이면 도구마다 어긋난 박자 그대로 이어진다. consume · draw 가운데 그 프레임에 먼저 부른 쪽이 잰다
+   * (창을 내렸다 오면 그동안 쌓인 일을 consume 이 먼저 받는다: 그 전에 탄의 시계를 미뤄야 닿은 탄을 잊지 않는다)
+   */
+  private clock(now: number, wave: boolean, paused: boolean): void {
+    const dt = now - this.clockAt;
+    if (wave && this.clockAt > 0 && holdPulses(this.pulses.values(), dt, !paused)) {
+      this.waveAt += dt;
+      this.shots.hold(dt);
+    }
+    this.clockAt = now;
+  }
+
+  /**
+   * 지금 상태에서 빠진 버그 (밀쳐 쓰러짐 · 떨어짐) 가 지난 프레임에 어떻게 보였는지: 그 자리 가까이 (1 칸 안) 의 같은 종류 버그가
+   * 얼어 보였는가, 체력 막대가 있었으면 남은 몫. 장갑이 닿을 때까지 버티는 동안 그 모양 그대로 그리려고 (막대가 일이 온 때가 아니라
+   * 장갑이 닿을 때 사라지게). consume 은 draw 보다 먼저 불리므로 this.bugs · this.ens 는 지난 프레임 것이다. 짐작이라 그리기에만 쓴다
+   */
+  private lastLook(x: number, y: number, kind: EnemyId | undefined): Pick<Fx, 'hp' | 'ice'> {
+    if (!kind) return {};
+    // 지금 상태에 아직 살아 있는 버그는 빼고 고른다 (곁에 있던 같은 종류의 산 버그 모양을 빌려 오지 않게)
+    if (!this.alive) this.alive = new Set(this.aliveFrom?.enemies.map((e) => e.id) ?? []);
+    const i = this.bugs.nearest(x, y, 1, false, this.alive, kind);
+    const e = i >= 0 ? this.ens[i] : undefined;
+    if (!e || e.id !== this.bugs.id[i]) return {};
+    const look: Pick<Fx, 'hp' | 'ice'> = { ice: this.bugs.ice[i] === 1 };
+    if (e.hp < e.maxHp || ENEMIES[e.kind].boss) look.hp = Math.max(0, e.hp / e.maxHp);
+    return look;
   }
 
   draw(s: State, now: number, opts: DrawOpts): void {
@@ -725,9 +778,7 @@ export class Renderer {
     const paused = vs.paused ?? false;
     const wave = s.status === 'wave';
     this.now = now;
-    // 박자의 시계: 멈춘 동안 (또는 창을 내려 그리지 않은 동안) 은 서 있다가, 다시 움직이면 도구마다 어긋난 박자 그대로 이어진다
-    if (wave && this.clockAt > 0 && holdPulses(this.pulses.values(), now - this.clockAt, !paused)) this.waveAt += now - this.clockAt;
-    this.clockAt = now;
+    this.clock(now, wave, paused);
     if (wave && !this.wasWave) {
       this.waveAt = now;
       this.pulses.clear();
@@ -931,15 +982,27 @@ export class Renderer {
       bugs.gx[i] = Math.round(this.px(x, 'x') - w / 2);
       bugs.gy[i] = Math.round(this.px(y + (ice ? 0 : wobble), 'y') - h / 2);
       if (e.hp < e.maxHp || def.boss) {
-        const bw = Math.max(10, Math.round(img.width * 0.9));
+        const bw = barWidth(img.width);
         const bx = this.px(x, 'x') - Math.round((bw * sc) / 2);
         const by = this.px(y, 'y') + Math.round((img.height / 2 + 1) * sc);
         bars.push(bx, by, bw, Math.max(0, e.hp / e.maxHp), i, 0);
       }
     }
+    // 덮이는지는 흔들림 (1px) · 부딪힘을 뺀 자리와 그림의 칠한 칸으로 정한다 (BugCache.barCovered): 그린 자리로 정하면 버그가 흔들릴 때마다
+    // 답이 바뀌어 막대가 불꽃 · 효과 아래위를 오가며 깜빡인다. 지난 프레임에 덮였던 막대는 1px 넓혀 본다 (경계에 머문 두 버그의 좌표가
+    // 상태마다 반올림으로 조금 흔들려도 층을 오가지 않게)
+    const barWas = this.barIn;
+    const barNow = this.barNext;
+    barNow.clear();
     for (let b = 0; b + 5 < bars.length; b += 6) {
-      if (this.coveredBy(bars[b + 4]!, bars[b]! - sc, bars[b + 1]! - sc, (bars[b + 2]! + 2) * sc, 4 * sc)) bars[b + 5] = 1;
+      const i = bars[b + 4]!;
+      const id = bugs.id[i]!;
+      if (!bugs.barCovered(i, this.spanOf, barWas.has(id) ? 1 : 0)) continue;
+      bars[b + 5] = 1;
+      barNow.add(id);
     }
+    this.barIn = barNow;
+    this.barNext = barWas;
     // 2) 그리기
     let nb = 0;
     for (let i = 0; i < bugs.n; i++) {
@@ -1004,19 +1067,6 @@ export class Renderer {
     ctx.fillRect(bx - sc, by - sc, (w + 2) * sc, 4 * sc);
     ctx.fillStyle = k > 0.35 ? C.hp : C.hpLow;
     ctx.fillRect(bx, by, Math.round(w * k) * sc, 2 * sc);
-  }
-
-  /** i 번째 버그보다 뒤에 그린 버그 그림이 (캔버스 픽셀) 네모 x, y, w, h 에 겹치는가 */
-  private coveredBy(i: number, x: number, y: number, w: number, h: number): boolean {
-    const bugs = this.bugs;
-    const sc = this.scale;
-    for (let j = i + 1; j < bugs.n; j++) {
-      const gx = bugs.gx[j]!;
-      const gy = bugs.gy[j]!;
-      if (Number.isNaN(gx) || gx >= x + w || gy >= y + h) continue;
-      if (gx + Math.round(bugs.w[j]! * sc) > x && gy + Math.round(bugs.h[j]! * sc) > y) return true;
-    }
-    return false;
   }
 
   /** 끝난 효과를 그 자리에서 치운다 (새 배열을 만들지 않는다) */
@@ -1359,7 +1409,8 @@ export class Renderer {
       const cx = f.x + (f.x2! - f.x) * m;
       const cy = f.y + (f.y2! - f.y) * m + sink * 0.12;
       const size = 1 - 0.85 * sink;
-      const img = this.spr.enemy[f.enemy];
+      // 얼어 있던 버그는 얼음 빛 그대로 떨어진다
+      const img = (f.ice ? this.spr.enemyFrozen : this.spr.enemy)[f.enemy];
       if (img) {
         ctx.globalAlpha = 1;
         const w = Math.max(1, Math.round(img.width * sc * size));
@@ -1367,6 +1418,14 @@ export class Renderer {
         const ix = Math.round(this.px(cx, 'x') - w / 2);
         const iy = Math.round(this.px(cy, 'y') - h / 2);
         ctx.drawImage(img, ix, iy, w, h);
+        // 버티는 동안 (장갑이 닿기 전) 은 얼음 귀퉁이 · 체력 막대도 그대로 (버그 차례에 그리던 자리 · 모양): 장갑이 닿을 때 버그와 함께 사라진다
+        if (now - f.born < hold) {
+          if (f.ice) paintIceAt(this.pen, ix, iy, img.width);
+          if (f.hp !== undefined) {
+            const bw = barWidth(img.width);
+            this.hpBar(this.px(cx, 'x') - Math.round((bw * sc) / 2), this.px(cy, 'y') + Math.round((img.height / 2 + 1) * sc), bw, f.hp);
+          }
+        }
         // 버티는 동안 (장갑이 닿기 전) 은 그림자가 없다
         if (sink > 0) {
           ctx.globalAlpha = Math.min(1, sink * 1.4);

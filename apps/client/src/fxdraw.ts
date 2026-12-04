@@ -736,16 +736,28 @@ export function paintIce(pen: Pen, bugs: BugCache): void {
   let any = false;
   for (let i = 0; i < bugs.n; i++) {
     if (!bugs.ice[i] || Number.isNaN(bugs.gx[i]!)) continue;
-    const w = bugs.w[i]!;
-    pen.on(bugs.gx[i]!, bugs.gy[i]!);
-    pen.box(-1, -1, 3, 1);
-    pen.box(-1, -1, 1, 3);
-    pen.box(w - 2, -1, 3, 1);
-    pen.box(w, -1, 1, 3);
+    iceCorners(pen, bugs.gx[i]!, bugs.gy[i]!, bugs.w[i]!);
     any = true;
   }
   pen.map();
   if (any) pen.fill(P.w);
+}
+
+/** 얼음 귀퉁이 둘 (그림 위쪽 양 끝) 을 지금 길에 더한다. gx, gy: 그림 왼쪽 위 (캔버스 픽셀), w: 그림 폭 (논리 픽셀) */
+function iceCorners(pen: Pen, gx: number, gy: number, w: number): void {
+  pen.on(gx, gy);
+  pen.box(-1, -1, 3, 1);
+  pen.box(-1, -1, 1, 3);
+  pen.box(w - 2, -1, 3, 1);
+  pen.box(w, -1, 1, 3);
+}
+
+/** 버그 하나의 얼음 귀퉁이 (지금 상태에서 빠졌지만 장갑이 닿을 때까지 버티는 얼어 있던 버그) */
+export function paintIceAt(pen: Pen, gx: number, gy: number, w: number): void {
+  pen.begin();
+  iceCorners(pen, gx, gy, w);
+  pen.map();
+  pen.fill(P.w);
 }
 
 /** 한 프레임에 그리는 불꽃의 대략 최대 수 (많이 타면 골고루 골라 그린다: 뭉친 버그를 불꽃이 덮지 않고, 한 장씩 그리는 값도 줄어든다) */
