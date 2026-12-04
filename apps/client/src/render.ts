@@ -36,8 +36,6 @@ import {
   holdPulses,
   isLite,
   killPoints,
-  matchRemoved,
-  type Gone,
   lifeMs,
   lifeScale,
   nextPick,
@@ -106,6 +104,8 @@ interface Bump {
 /** 효과 수 한도: 많이 밀치고 부딪혀도 그리기가 느려지지 않게 (넘치면 오래된 것부터 버린다) */
 const MAX_FX = 300;
 const MAX_BUMPS = 64;
+/** consume 밖의 evNow */
+const NO_EVENTS: readonly GameEvent[] = [];
 
 /** 빔 색 (타워마다). 3.1.0 부터 도구마다 따로 그리고, 짐작하지 못한 빔에만 쓴다 */
 const BEAM: Partial<Record<TowerId, string>> = { regex: '#cba6f7', lb: '#94e2d5', revert: '#f9e2af' };
@@ -238,8 +238,8 @@ export class Renderer {
   /** 이번 프레임의 버그 자리 (멀리 간 순서) */
   private bugs = new BugCache();
   private ens: Enemy[] = [];
-  /** 이번 consume 의 쓰러짐 · 떨어짐 일 번호 → 버그 id (matchRemoved. 밀치기 · 떨어짐이 없으면 null) */
-  private removedId: number[] | null = null;
+  /** 지금 consume 하는 일들 (lastLook 이 일 번호로 버그 id 를 읽는다). consume 밖에서는 비어 있다 */
+  private evNow: readonly GameEvent[] = NO_EVENTS;
   private towersByRow: Tower[] = [];
   /** 체력 막대 (캔버스 픽셀 x, y, 폭(논리), 남은 몫, 버그 자리 번호, 뒤에 그린 버그에 덮이면 1) × 막대 */
   private bars: number[] = [];
@@ -497,15 +497,12 @@ export class Renderer {
    * 시뮬레이션이 남긴 일을 효과로 바꾼다. s: 지금 그리는 상태 (도구 자리 · 빠르기 · 바운티).
    * 공격은 누가 했는지 짐작해서 (attackfx.ts) 도구마다의 모양으로, 한 번에 온 것은 0 ~ 90ms 에 나눠 띄운다
    */
-  consume(events: readonly GameEvent[], now: number, s?: ViewState | null, gone?: ReadonlyMap<number, Gone>): void {
+  consume(events: readonly GameEvent[], now: number, s?: ViewState | null): void {
     this.now = now;
     if (s) this.clock(now, s.status === 'wave', s.paused);
     const speed = s?.speed ?? 1;
     const lite = isLite(this.calm, speed, this.fx.length);
-    // 밀려 쓰러지거나 떨어진 버그가 지난 프레임에 어떻게 보였는지 (lastLook). consume 은 draw 보다 먼저라 this.bugs 는 지난 프레임 것
-    this.removedId = s && gone?.size && events.some((e) => e.t === 'fall' || e.t === 'shove')
-      ? matchRemoved(events, gone, mapGeo(s.map), speed)
-      : null;
+    this.evNow = events;
     const { attacks, used } = planAttacks(events, s?.towers ?? [], this.busyNow);
     const kills = killPoints(events);
     for (const p of attacks) {
@@ -582,6 +579,7 @@ export class Renderer {
         this.addOld({ kind: 'text', x: px + 0.5, y: py, text: `-${e.amount}`, color: '#f38ba8', born: now, life: 800 });
       }
     }
+    this.evNow = NO_EVENTS;
   }
 
   /** 공격 묶음 하나 → 도구의 움찔 + 그 도구의 효과. born: 띄울 때 (now 보다 늦을 수 있다) */
@@ -759,14 +757,15 @@ export class Renderer {
   }
 
   /**
-   * 지금 상태에서 빠진 버그 (밀쳐 쓰러짐 · 떨어짐) 가 지난 프레임에 어떻게 보였는지: 얼어 보였는가, 체력 막대가 있었으면 남은 몫.
+   * 지금 상태에서 빠진 버그 (밀쳐 쓰러짐 · 떨어짐) 가 지난 프레임에 어떻게 보였는지: 얼어 보였는가, 체력 막대가 있었으면 남은 몫, 반투명했는가.
    * 장갑이 닿을 때까지 버티는 동안 그 모양 그대로 그리려고 (막대가 일이 온 때가 아니라 장갑이 닿을 때 사라지게).
-   * ev: 그 일의 번호. 어느 버그였는지는 consume 이 처음에 matchRemoved 로 한꺼번에 정해 둔다 (지난 상태의 자리로, 한 버그를 두 일이 같이 쓰지 않게).
-   * consume 은 draw 보다 먼저 불리므로 this.bugs · this.ens 는 지난 프레임 것이다. 짐작이라 그리기에만 쓴다
+   * ev: 그 일 (kill · fall) 의 번호. 일에 적힌 버그 id 로 찾는다 (3.1.0). consume 은 draw 보다 먼저 불리므로 this.bugs · this.ens 는 지난 프레임 것이다.
+   * 지난 프레임에 없던 버그 (나오자마자 쓰러짐) 나 id 가 없는 일은 기본 모양
    */
   private lastLook(ev: number): Pick<Fx, 'hp' | 'ice' | 'ghost'> {
-    const id = this.removedId?.[ev] ?? -1;
-    const i = id >= 0 ? this.bugs.index(id) : -1;
+    const id = (this.evNow[ev] as { id?: unknown } | undefined)?.id;
+    if (typeof id !== 'number' || !Number.isInteger(id) || id < 0) return {};
+    const i = this.bugs.index(id);
     const e = i >= 0 ? this.ens[i] : undefined;
     if (!e || e.id !== id) return {};
     const look: Pick<Fx, 'hp' | 'ice' | 'ghost'> = { ice: this.bugs.ice[i] === 1 };

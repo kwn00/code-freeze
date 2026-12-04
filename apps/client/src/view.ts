@@ -3,7 +3,6 @@
  * 서버 상태는 웨이브 중에 초당 SNAPSHOT_HZ 번 온다. 그 사이는 버그의 "간 거리"를 앞뒤 두 상태 사이로 이어 그려 부드럽게 보이게 한다 (한 칸 늦게 그린다).
  * 이 파일은 DOM 을 쓰지 않는다. 서버에서 온 값은 여기서 모양과 범위를 확인한 것만 남긴다.
  */
-import type { Gone } from './attackfx';
 import {
   COLS,
   DEFAULT_DECK,
@@ -133,23 +132,17 @@ export class View {
   }
   private at = 0;
   readonly events: GameEvent[] = [];
-  /**
-   * 새 상태에서 빠진 버그의 지난 상태 (보간하지 않은 서버 값): 쓰러짐 · 떨어짐 일이 어느 버그였는지 짐작할 때 쓴다 (그리기에만).
-   * 쓰러짐 · 떨어짐 일이 온 상태에서만 모으고, events 를 비울 때 함께 비운다
-   */
-  readonly gone = new Map<number, Gone>();
 
   push(m: Snapshot, now: number): void {
     // 이번 상태가 오기 직전에 그리던 거리를 출발점으로 (끊김 없이 이어진다)
     this.prev = new Map(this.cur ? this.enemies(now).map((e) => [e.id, e.dist]) : []);
     // 타워가 빠진 상태는 "지난번과 같다"는 뜻이다
     if (!m.towers) m = { ...m, towers: this.cur?.towers ?? [] };
-    const old = this.cur;
     if (m.map && m.map !== this.map) {
       // 맵이 바뀌었다 (다른 맵으로 다시 시작): 이전 맵의 거리로 이어 그리지 않는다
       this.map = m.map;
       this.prev = new Map();
-    } else if (old) this.noteGone(old, m);
+    }
     if (m.kit !== undefined) {
       const kit = checkKit(m.kit);
       if (kit) {
@@ -162,23 +155,6 @@ export class View {
     for (const e of m.events) {
       const ok = checkEvent(e);
       if (ok) this.events.push(ok);
-    }
-  }
-
-  /** 지난 상태 (old) 에 있다가 새 상태 (m) 에서 빠진 버그를 gone 에 적는다. 쓰러짐 · 떨어짐 일이 있을 때만 */
-  private noteGone(old: Snapshot, m: Snapshot): void {
-    if (!m.events.some((e) => typeof e === 'object' && e !== null && (e.t === 'kill' || e.t === 'fall'))) return;
-    const alive = new Set<unknown>();
-    for (const row of m.enemies) if (Array.isArray(row)) alive.add(row[0]);
-    if (this.gone.size > 2000) this.gone.clear();
-    const max = mapGeo(this.map).length * 100 + 100;
-    for (const row of old.enemies) {
-      if (!Array.isArray(row) || alive.has(row[0])) continue;
-      const [id, kindIdx, dist100, , bits] = row;
-      const kind = enemyKindAt(kindIdx);
-      const d = num(dist100, 0, max);
-      if (!kind || d === null || num(id, 0, 2 ** 31) === null) continue;
-      this.gone.set(id, { kind, dist: d / 100, stun: ((bits ?? 0) & 16) !== 0 });
     }
   }
 

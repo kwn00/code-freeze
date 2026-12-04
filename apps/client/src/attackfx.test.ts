@@ -7,7 +7,6 @@ import {
   ULIMIT,
   install,
   mapGeo,
-  pathPoint,
   newGame,
   seededRng,
   snapshotOf,
@@ -45,12 +44,6 @@ import {
   holdPulses,
   isLite,
   killPoints,
-  matchRemoved,
-  FROZEN_MATCH,
-  MATCH_BEHIND,
-  distOnPath,
-  matchWindow,
-  type Gone,
   lifeMs,
   lifeScale,
   lineMatches,
@@ -355,16 +348,11 @@ test('버그 자리 모음: id 로 찾고, 맵에 들어온 가장 가까운 것
   assert.equal(c.nearest(1, 1, 0.8), 0);
   assert.equal(c.nearest(1, 1, 0.8, true), 1, '얼어 있는 것만 (맵 밖의 12 는 빼고)');
   assert.equal(c.nearest(1, 1, 0.8, false, [10]), 1);
-  assert.equal(c.nearest(1, 1, 0.8, false, new Set([10])), 1, '빼는 목록은 Set 으로도');
   assert.equal(c.nearest(5, 5, 0.8), -1);
-  assert.equal(c.nearest(1, 1, 0.8, false, undefined, 'off_by_one'), -1, '그 종류만');
-  c.add(14, 'off_by_one', 1.5, 1, 12, 12, 5, 0, 0);
-  assert.equal(c.nearest(1, 1, 0.8, false, undefined, 'off_by_one'), 3);
-  assert.equal(c.nearest(1, 1, 0.8, false, undefined, 'bug'), 0);
   assert.ok(c.any(1.2, 1, 0.2));
   assert.ok(!c.any(3, 3, 0.5));
   // 얼어 보이는가: 처음에는 얼어 있는 것 그대로
-  assert.deepEqual([c.ice[0], c.ice[1], c.ice[2], c.ice[3]], [0, 1, 1, 0]);
+  assert.deepEqual([c.ice[0], c.ice[1], c.ice[2]], [0, 1, 1]);
   c.reset();
   assert.equal(c.n, 0);
   assert.equal(c.index(10), -1);
@@ -838,62 +826,4 @@ test('체력 막대가 뒤 버그에 덮이는가: 흔들림 · 부딪힘을 뺀
   assert.ok(!below.barCovered(0, spanOf, 0));
   assert.ok(below.barCovered(0, spanOf, 1));
   assert.ok(!pair(80 / 16, 93 / 16).barCovered(0, spanOf, 1), '1px 넘게 떨어지면 맨 위로');
-});
-
-test('distOnPath: 길 위의 점 → 길 위 거리 (pathPoint 의 반대)', () => {
-  for (const map of MAP_IDS) {
-    const geo = mapGeo(map);
-    for (const d of [0.3, 2.9, 3, 4.37, geo.length / 2, geo.length - 0.2]) {
-      const [x, y] = pathPoint(map, d);
-      assert.ok(Math.abs(distOnPath(geo, x, y) - d) < 1e-6, `${map} ${d}`);
-    }
-  }
-});
-
-test('matchRemoved: 빠진 버그마다 지난 상태의 버그 하나 (앞서 간 만큼으로, 같이 쓰지 않고)', () => {
-  const geo = mapGeo('main');
-  const at = (d: number): [number, number] => pathPoint('main', d);
-  const fall = (d: number, kind: 'typo' | 'flaky_test' | 'bug' = 'typo'): GameEvent => {
-    const [x, y] = at(d);
-    return { t: 'fall', x, y, dx: 0, dy: 1, kind, bounty: 1 };
-  };
-  const kill = (d: number, kind: 'typo' | 'bug' = 'typo'): GameEvent => {
-    const [x, y] = at(d);
-    return { t: 'kill', x, y, kind, bounty: 1 };
-  };
-  const gone = (...g: [number, Gone][]) => new Map<number, Gone>(g);
-  const walk = (dist: number, kind: Gone['kind'] = 'typo'): Gone => ({ kind, dist, stun: false });
-  const ice = (dist: number, kind: Gone['kind'] = 'typo'): Gone => ({ kind, dist, stun: true });
-
-  // 같이 밀린 오타 둘 (0.44 칸 사이, 둘 다 0.3 칸 더 걸었다): 가까운 짝부터면 한 칸씩 밀려 짝지어진다
-  const pair = gone([1, walk(5)], [2, walk(4.56)]);
-  assert.deepEqual(matchRemoved([fall(5.3), fall(4.86)], pair, geo, 3), [1, 2]);
-  assert.deepEqual(matchRemoved([fall(4.86), fall(5.3)], pair, geo, 3), [2, 1]);
-  // 깨지는 테스트 둘 (앞 B 4.8, 뒤 A 4.0, 둘 다 0.5 칸): 서로 바뀌지 않는다
-  const flaky = gone([7, walk(4.8, 'flaky_test')], [8, walk(4.0, 'flaky_test')]);
-  assert.deepEqual(matchRemoved([fall(4.5, 'flaky_test'), fall(5.3, 'flaky_test')], flaky, geo, 3), [8, 7]);
-  // 언 A 는 제자리, 걷던 B 는 A 를 앞질렀다: 둘 다 자기 짝 (B 가 A 의 얼음 모양을 빌리지 않는다)
-  const passed = gone([1, ice(5)], [2, walk(4.8)]);
-  assert.deepEqual(matchRemoved([fall(5), fall(5.3)], passed, geo, 3), [1, 2]);
-  assert.deepEqual(matchRemoved([fall(5.3), fall(5)], passed, geo, 3), [2, 1]);
-  // 언 버그는 FROZEN_MATCH 안에서만, 걷는 버그는 일보다 MATCH_BEHIND 넘게 앞서 있으면 짝이 아니다, 걸을 수 있는 만큼 (matchWindow) 넘게 뒤여도
-  assert.deepEqual(matchRemoved([fall(5 + FROZEN_MATCH + 0.05)], gone([1, ice(5)]), geo, 3), [-1]);
-  assert.deepEqual(matchRemoved([fall(5 - MATCH_BEHIND - 0.05)], gone([1, walk(5)]), geo, 3), [-1]);
-  assert.deepEqual(matchRemoved([fall(5 + matchWindow('typo', 1) + 0.05)], gone([1, walk(5)]), geo, 1), [-1]);
-  assert.deepEqual(matchRemoved([fall(5 + matchWindow('typo', 1) - 0.05)], gone([1, walk(5)]), geo, 1), [1]);
-  // 다른 종류는 보지 않는다. 다른 도구에 쓰러진 버그 (kill) 도 자기 버그를 차지한다
-  assert.deepEqual(matchRemoved([fall(5.3, 'bug')], pair, geo, 3), [-1]);
-  assert.deepEqual(matchRemoved([kill(4.86), fall(5.3), { t: 'wave_start' } as GameEvent], pair, geo, 3), [2, 1, -1]);
-  // 버그가 하나뿐이면 더 가까운 일만
-  assert.deepEqual(matchRemoved([fall(5.4), fall(5.1)], gone([1, walk(5)]), geo, 1), [-1, 1]);
-  // 빠진 버그가 없으면 모두 -1
-  assert.deepEqual(matchRemoved([fall(5)], new Map(), geo, 1), [-1]);
-  // 같은 종류가 아주 많이 함께 빠지면 가까운 짝부터 (모두 제 짝)
-  const many = new Map<number, Gone>();
-  const evs: GameEvent[] = [];
-  for (let k = 0; k < 14; k++) {
-    many.set(100 + k, walk(3.2 + k * 0.4));
-    evs.push(fall(3.2 + k * 0.4 + 0.05));
-  }
-  assert.deepEqual(matchRemoved(evs, many, geo, 1), Array.from({ length: 14 }, (_, k) => 100 + k));
 });

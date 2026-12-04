@@ -13,8 +13,6 @@ import {
   newGame,
   snapshotOf,
   spotOrder,
-  ENEMY_IDS,
-  pathPoint,
   type Snapshot,
   type State,
   type TowerId,
@@ -169,21 +167,4 @@ test('상태 모양 확인: 맞는 상태는 그대로, 틀리면 버린다', ()
   assert.equal(checkSnapshot({ ...ok, towers: 'x' as never }), null);
   assert.ok(checkSnapshot({ ...ok, towers: undefined }), '도구가 빠진 상태는 맞다');
   assert.deepEqual(deckIndexOf(deck5).length, DECK_SIZE);
-});
-
-test('새 상태에서 빠진 버그는 지난 상태의 자리 (보간 없이) 를 gone 에 (쓰러짐 · 떨어짐이 온 상태에서만)', () => {
-  const v = new View();
-  const s = game();
-  const typo = ENEMY_IDS.indexOf('typo');
-  v.push(snap(s, { enemies: [[1, typo, 500, 100, 16], [2, typo, 437, 50, 8], [3, typo, 300, 100, 0]], events: [] }), 0);
-  // 3 이 빠졌지만 쓰러짐 · 떨어짐 일이 없다: 적지 않는다
-  v.push(snap(s, { enemies: [[1, typo, 500, 100, 16], [2, typo, 437, 50, 8]], events: [] }), 50);
-  assert.equal(v.gone.size, 0);
-  const [x, y] = pathPoint(s.map, 4.5);
-  v.push(snap(s, { enemies: [[2, typo, 445, 50, 0]], events: [{ t: 'kill', x, y, kind: 'typo', bounty: 2 }] }), 100);
-  assert.deepEqual([...v.gone], [[1, { kind: 'typo', dist: 5, stun: true }]]);
-  // 다음 상태에서 빠진 것은 더해진다 (쓰는 쪽이 events 와 함께 비운다)
-  v.push(snap(s, { enemies: [], events: [{ t: 'kill', x, y, kind: 'typo', bounty: 2 }] }), 150);
-  assert.deepEqual([...v.gone.keys()], [1, 2]);
-  assert.equal(v.gone.get(2)?.dist, 4.45);
 });

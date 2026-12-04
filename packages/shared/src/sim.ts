@@ -126,7 +126,8 @@ export type GameEvent =
   | { t: 'hit'; x: number; y: number; splash: number; tower: TowerId }
   | { t: 'beam'; x1: number; y1: number; x2: number; y2: number; tower: TowerId }
   | { t: 'stun'; x: number; y: number; r: number }
-  | { t: 'kill'; x: number; y: number; kind: EnemyId; bounty: number }
+  /** id: 쓰러진 버그 (화면이 그 버그의 마지막 모습을 그리려고. 3.1.0) */
+  | { t: 'kill'; x: number; y: number; id: number; kind: EnemyId; bounty: number }
   | { t: 'leak'; kind: EnemyId; amount: number }
   | { t: 'wave_start'; wave: number }
   /** 웨이브를 막았다: bonus 는 웨이브 보너스, payout 은 버그 바운티가 준 SP (3.0.0) */
@@ -142,8 +143,8 @@ export type GameEvent =
   | { t: 'shove'; x: number; y: number; r: number }
   /** 밀쳐져 부딪혔다: 벽(보통 땅·타워·길), 가시, 또는 낭떠러지에서 버텼다(무거운 버그). (dx, dy) 는 밀쳐진 방향. 2.2.0 */
   | { t: 'slam'; x: number; y: number; dx: number; dy: number; hazard: 'wall' | 'spike' | 'pit' }
-  /** 낭떠러지로 떨어졌다 (쓰러진 것으로 친다). 2.2.0 */
-  | { t: 'fall'; x: number; y: number; dx: number; dy: number; kind: EnemyId; bounty: number }
+  /** 낭떠러지로 떨어졌다 (쓰러진 것으로 친다). 2.2.0. id: 떨어진 버그 (3.1.0) */
+  | { t: 'fall'; x: number; y: number; dx: number; dy: number; id: number; kind: EnemyId; bounty: number }
   /** WIN_WAVE 스프린트를 막았다 (판은 야근으로 이어진다) */
   | { t: 'freeze_done'; wave: number }
   | { t: 'lost' }
@@ -847,9 +848,9 @@ export function step(s: State): void {
       s.kills++;
       if (e.fell) {
         // 낭떠러지로 떨어졌다: 쓰러진 것으로 친다
-        s.events.push({ t: 'fall', x, y, dx: e.fell[0], dy: e.fell[1], kind: e.kind, bounty });
+        s.events.push({ t: 'fall', x, y, dx: e.fell[0], dy: e.fell[1], id: e.id, kind: e.kind, bounty });
         if (!SHOVE_RULES.splitOnFall) return false;
-      } else s.events.push({ t: 'kill', x, y, kind: e.kind, bounty });
+      } else s.events.push({ t: 'kill', x, y, id: e.id, kind: e.kind, bounty });
       if (def.splits) for (let i = 0; i < def.splits.count; i++) born.push([def.splits.kind, Math.max(0, e.dist - i * 0.25)]);
       return false;
     }

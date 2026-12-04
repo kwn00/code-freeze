@@ -352,6 +352,7 @@ for (const map of MAP_IDS) {
     const fall = kinds(s, 'fall') as Extract<GameEvent, { t: 'fall' }>[];
     assert.equal(fall.length, 1);
     assert.equal(fall[0]!.kind, 'merge_conflict');
+    assert.equal(fall[0]!.id, e.id, '떨어진 버그의 id (3.1.0)');
     assert.equal(s.kills, kills + 1);
     assert.equal(s.money, money + fall[0]!.bounty);
     if (!SHOVE_RULES.splitOnFall) assert.ok(!s.enemies.some((x) => x.kind === 'bug'), '갈라진 버그가 나오지 않는다');

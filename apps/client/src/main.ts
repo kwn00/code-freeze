@@ -854,11 +854,8 @@ net.onMessage = (m: ServerMsg) => {
 // ── 시뮬레이션 이벤트 → 소리, 알림 ──
 function handleEvents(now: number, s: ViewState | null): void {
   const evs = view.events;
-  if (!evs.length) {
-    view.gone.clear();
-    return;
-  }
-  renderer.consume(evs, now, s, view.gone);
+  if (!evs.length) return;
+  renderer.consume(evs, now, s);
   for (const e of evs) {
     switch (e.t) {
       case 'hit':
@@ -920,7 +917,6 @@ function handleEvents(now: number, s: ViewState | null): void {
     }
   }
   evs.length = 0;
-  view.gone.clear();
 }
 
 // ── 돌리기 ──
