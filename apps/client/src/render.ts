@@ -36,6 +36,7 @@ import {
   holdPulses,
   isLite,
   killPoints,
+  matchRemoved,
   lifeMs,
   lifeScale,
   nextPick,
@@ -236,9 +237,8 @@ export class Renderer {
   /** 이번 프레임의 버그 자리 (멀리 간 순서) */
   private bugs = new BugCache();
   private ens: Enemy[] = [];
-  /** consume 가 받은 새 상태와, 그 상태에 살아 있는 버그 id (lastLook 이 처음 쓸 때 만든다) */
-  private aliveFrom: ViewState | null = null;
-  private alive: Set<number> | null = null;
+  /** 이번 consume 의 쓰러짐 · 떨어짐 일 번호 → 지난 프레임 BugCache 자리 (matchRemoved. 밀치기 · 떨어짐이 없으면 null) */
+  private removedAt: Int32Array | null = null;
   private towersByRow: Tower[] = [];
   /** 체력 막대 (캔버스 픽셀 x, y, 폭(논리), 남은 몫, 버그 자리 번호, 뒤에 그린 버그에 덮이면 1) × 막대 */
   private bars: number[] = [];
@@ -498,11 +498,13 @@ export class Renderer {
    */
   consume(events: readonly GameEvent[], now: number, s?: ViewState | null): void {
     this.now = now;
-    this.aliveFrom = s ?? null;
-    this.alive = null;
     if (s) this.clock(now, s.status === 'wave', s.paused);
     const speed = s?.speed ?? 1;
     const lite = isLite(this.calm, speed, this.fx.length);
+    // 밀려 쓰러지거나 떨어진 버그가 지난 프레임에 어떻게 보였는지 (lastLook). consume 은 draw 보다 먼저라 this.bugs 는 지난 프레임 것
+    this.removedAt = s && events.some((e) => e.t === 'fall' || e.t === 'shove')
+      ? matchRemoved(events, this.bugs, new Set(s.enemies.map((e) => e.id)), 1 + 0.25 * speed)
+      : null;
     const { attacks, used } = planAttacks(events, s?.towers ?? [], this.busyNow);
     const kills = killPoints(events);
     for (const p of attacks) {
@@ -534,7 +536,7 @@ export class Renderer {
       } else if (e.t === 'slam') {
         this.slam(e, now);
       } else if (e.t === 'fall') {
-        this.fall(e, now, 0);
+        this.fall(e, now, 0, i);
       } else if (e.t === 'install') {
         // 상자가 위에서 떨어져 칸에 닿으면 열리며 도구가 나온다
         const x = e.col + 0.5;
@@ -669,7 +671,7 @@ export class Renderer {
         // 장갑보다 먼저 넣어 장갑이 그 위에 그려진다
         for (const k of a.kills) {
           const hold = contact - now;
-          if (hold > 0) this.addOld({ kind: 'fall', x: k.x, y: k.y, x2: k.x, y2: k.y, enemy: k.kind, color: '', born: now, life: hold, v: hold, ...this.lastLook(k.x, k.y, k.kind) });
+          if (hold > 0) this.addOld({ kind: 'fall', x: k.x, y: k.y, x2: k.x, y2: k.y, enemy: k.kind, color: '', born: now, life: hold, v: hold, ...this.lastLook(k.i) });
           this.addOld({ kind: 'pop', x: k.x, y: k.y, color: '#f38ba8', born: contact, life: 220 });
           this.addOld({ kind: 'text', x: k.x, y: k.y - 0.3, text: `+${k.bounty}`, color: '#f9e2af', born: contact, life: 650 });
         }
@@ -700,7 +702,7 @@ export class Renderer {
           }
         }
         a.hits.forEach((h, j) => {
-          if (h.hazard === 'fall') this.fall(h, now, contact - now);
+          if (h.hazard === 'fall') this.fall(h, now, contact - now, h.i);
           // 쓰러진 버그는 되튀지 않는다 (가까운 다른 버그가 대신 흔들리지 않게)
           else this.slam(h, contact, !a.kills.some((k) => k.hit === j));
         });
@@ -732,10 +734,10 @@ export class Renderer {
    * 낭떠러지로 떨어졌다: 그 버그가 구멍 쪽으로 밀려 작아지고 어두워지며 사라진다.
    * 버그는 지금 상태에서 빠지므로 효과는 지금 시작하고, 장갑이 닿을 때까지 (hold ms) 그 자리에 그대로 그린다
    */
-  private fall(e: { x: number; y: number; dx: number; dy: number; kind?: Fx['enemy']; bounty?: number }, now: number, hold: number): void {
+  private fall(e: { x: number; y: number; dx: number; dy: number; kind?: Fx['enemy']; bounty?: number }, now: number, hold: number, ev: number): void {
     const h = Math.max(0, hold);
     const [cx, cy] = this.pitCenter(e.x, e.y, e.dx, e.dy);
-    this.addOld({ kind: 'fall', x: e.x, y: e.y, x2: cx, y2: cy, enemy: e.kind, color: '', born: now, life: 560 + h, v: h, ...this.lastLook(e.x, e.y, e.kind) });
+    this.addOld({ kind: 'fall', x: e.x, y: e.y, x2: cx, y2: cy, enemy: e.kind, color: '', born: now, life: 560 + h, v: h, ...this.lastLook(ev) });
     this.addOld({ kind: 'pop', x: cx, y: cy, color: '#585b70', born: now + 440 + h, life: 200 });
     // 받은 SP 는 장갑이 닿은 뒤에 (닿기 전에 뜨면 맞기 전에 피해가 난 것처럼 보인다)
     this.addOld({ kind: 'text', x: e.x, y: e.y - 0.3, text: `+${e.bounty ?? 0}`, color: '#f9e2af', born: now + h, life: 650 });
@@ -756,19 +758,18 @@ export class Renderer {
   }
 
   /**
-   * 지금 상태에서 빠진 버그 (밀쳐 쓰러짐 · 떨어짐) 가 지난 프레임에 어떻게 보였는지: 그 자리 가까이 (1 칸 안) 의 같은 종류 버그가
-   * 얼어 보였는가, 체력 막대가 있었으면 남은 몫. 장갑이 닿을 때까지 버티는 동안 그 모양 그대로 그리려고 (막대가 일이 온 때가 아니라
-   * 장갑이 닿을 때 사라지게). consume 은 draw 보다 먼저 불리므로 this.bugs · this.ens 는 지난 프레임 것이다. 짐작이라 그리기에만 쓴다
+   * 지금 상태에서 빠진 버그 (밀쳐 쓰러짐 · 떨어짐) 가 지난 프레임에 어떻게 보였는지: 얼어 보였는가, 체력 막대가 있었으면 남은 몫.
+   * 장갑이 닿을 때까지 버티는 동안 그 모양 그대로 그리려고 (막대가 일이 온 때가 아니라 장갑이 닿을 때 사라지게).
+   * ev: 그 일의 번호. 어느 버그였는지는 consume 이 처음에 matchRemoved 로 한꺼번에 정해 둔다 (한 버그를 두 일이 같이 쓰지 않게).
+   * consume 은 draw 보다 먼저 불리므로 this.bugs · this.ens 는 지난 프레임 것이다. 짐작이라 그리기에만 쓴다
    */
-  private lastLook(x: number, y: number, kind: EnemyId | undefined): Pick<Fx, 'hp' | 'ice'> {
-    if (!kind) return {};
-    // 지금 상태에 아직 살아 있는 버그는 빼고 고른다 (곁에 있던 같은 종류의 산 버그 모양을 빌려 오지 않게)
-    if (!this.alive) this.alive = new Set(this.aliveFrom?.enemies.map((e) => e.id) ?? []);
-    const i = this.bugs.nearest(x, y, 1, false, this.alive, kind);
+  private lastLook(ev: number): Pick<Fx, 'hp' | 'ice' | 'ghost'> {
+    const i = this.removedAt?.[ev] ?? -1;
     const e = i >= 0 ? this.ens[i] : undefined;
     if (!e || e.id !== this.bugs.id[i]) return {};
-    const look: Pick<Fx, 'hp' | 'ice'> = { ice: this.bugs.ice[i] === 1 };
+    const look: Pick<Fx, 'hp' | 'ice' | 'ghost'> = { ice: this.bugs.ice[i] === 1 };
     if (e.hp < e.maxHp || ENEMIES[e.kind].boss) look.hp = Math.max(0, e.hp / e.maxHp);
+    if (e.age < 0) look.ghost = true;
     return look;
   }
 
@@ -1421,8 +1422,10 @@ export class Renderer {
       const size = 1 - 0.85 * sink;
       // 얼어 있던 버그는 얼음 빛 그대로 떨어진다
       const img = (f.ice ? this.spr.enemyFrozen : this.spr.enemy)[f.enemy];
+      // 사라져 있던 깨지는 테스트는 반투명 그대로 (버그 차례와 같은 0.3)
+      const base = f.ghost ? 0.3 : 1;
       if (img) {
-        ctx.globalAlpha = 1;
+        ctx.globalAlpha = base;
         const w = Math.max(1, Math.round(img.width * sc * size));
         const h = Math.max(1, Math.round(img.height * sc * size));
         const ix = Math.round(this.px(cx, 'x') - w / 2);
@@ -1438,7 +1441,7 @@ export class Renderer {
         }
         // 버티는 동안 (장갑이 닿기 전) 은 그림자가 없다
         if (sink > 0) {
-          ctx.globalAlpha = Math.min(1, sink * 1.4);
+          ctx.globalAlpha = Math.min(1, sink * 1.4) * base;
           ctx.drawImage(this.spr.enemyShade[f.enemy], ix, iy, w, h);
         }
       }

@@ -44,6 +44,8 @@ import {
   holdPulses,
   isLite,
   killPoints,
+  matchRemoved,
+  FROZEN_MATCH,
   lifeMs,
   lifeScale,
   lineMatches,
@@ -831,4 +833,33 @@ test('체력 막대가 뒤 버그에 덮이는가: 흔들림 · 부딪힘을 뺀
   assert.ok(!below.barCovered(0, spanOf, 0));
   assert.ok(below.barCovered(0, spanOf, 1));
   assert.ok(!pair(80 / 16, 93 / 16).barCovered(0, spanOf, 1), '1px 넘게 떨어지면 맨 위로');
+});
+
+test('matchRemoved: 빠진 버그마다 지난 프레임의 버그를 하나씩 (같이 쓰지 않고, 언 버그는 제자리에서만)', () => {
+  const fall = (x: number, y: number, kind: 'typo' | 'bug'): GameEvent =>
+    ({ t: 'fall', x, y, dx: 0, dy: 1, kind, bounty: 1 });
+  const kill = (x: number, y: number): GameEvent => ({ t: 'kill', x, y, kind: 'typo', bounty: 1 });
+  // A (id 1) 는 얼어 제자리, B (id 2) 는 걷는 중이라 그린 자리가 일보다 0.6 칸 뒤처졌다. 둘 다 같은 순간에 떨어졌다
+  const c = new BugCache();
+  c.add(1, 'typo', 5, 3.5, 10, 8, 10, 0, 1);
+  c.add(2, 'typo', 4.3, 3.5, 10, 8, 9, 0, 0);
+  c.add(3, 'typo', 4.95, 3.5, 10, 8, 9.5, 0, 0); // 아직 살아 있다
+  c.add(4, 'bug', 4.9, 3.5, 10, 8, 9.6, 0, 0); // 다른 종류
+  const alive = new Set([3]);
+  const ev = [fall(4.9, 3.5, 'typo'), fall(5, 3.5, 'typo')];
+  assert.deepEqual([...matchRemoved(ev, c, alive, 2)], [1, 0], 'B 는 B, A 는 A (B 가 먼저 와도 A 의 얼음을 빌리지 않는다)');
+  assert.deepEqual([...matchRemoved([ev[1]!, ev[0]!], c, alive, 2)], [0, 1], '순서가 바뀌어도 같다');
+  // 언 버그는 FROZEN_MATCH 를 넘으면 짝이 아니다 (걷던 버그가 언 버그 모양을 빌리지 않게)
+  assert.deepEqual([...matchRemoved([fall(5 - FROZEN_MATCH - 0.05, 3.5, 'typo')], c, new Set([2, 3]), 2)], [-1]);
+  // 한 버그는 한 번만: 둘 다 B 가까이인데 B 하나뿐이면 가까운 쪽만
+  const one = new BugCache();
+  one.add(2, 'typo', 4.3, 3.5, 10, 8, 9, 0, 0);
+  assert.deepEqual([...matchRemoved([fall(4.8, 3.5, 'typo'), fall(4.5, 3.5, 'typo')], one, new Set(), 2)], [-1, 0]);
+  // r 밖은 짝이 없다, 쓰러짐 (kill) 도 자기 버그를 차지한다, 다른 일은 -1
+  assert.deepEqual([...matchRemoved([fall(7, 3.5, 'typo')], one, new Set(), 2)], [-1]);
+  assert.deepEqual([...matchRemoved([kill(4.4, 3.5), fall(4.6, 3.5, 'typo'), { t: 'wave_start' } as GameEvent], one, new Set(), 2)], [0, -1, -1]);
+  // 맵에 아직 안 들어온 버그는 보지 않는다
+  const outside = new BugCache();
+  outside.add(9, 'typo', 4.5, 3.5, 10, 8, -1, 0, 0);
+  assert.deepEqual([...matchRemoved([fall(4.5, 3.5, 'typo')], outside, new Set(), 2)], [-1]);
 });

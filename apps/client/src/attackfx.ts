@@ -96,6 +96,8 @@ export interface Fx {
   hp?: number;
   /** 떨어짐 · 밀쳐 쓰러짐: 얼어 있던 버그 (얼음 빛으로 그린다) */
   ice?: boolean;
+  /** 떨어짐 · 밀쳐 쓰러짐: 사라져 있던 (반투명으로 그리던) 깨지는 테스트 */
+  ghost?: boolean;
 }
 
 /**
@@ -478,6 +480,43 @@ export class BugCache implements BugList {
     }
     return false;
   }
+}
+
+/** 언 버그는 움직이지 않으므로, 지난 프레임의 언 버그를 일의 자리와 짝지을 때는 이만큼 (칸) 안에서만 */
+export const FROZEN_MATCH = 0.3;
+
+/**
+ * 이번에 받은 쓰러짐 · 떨어짐 (kill · fall) 마다, 지난 프레임 (bugs) 의 어느 버그였는지 짐작한다. 일에는 버그 id 가 없다.
+ * - 같은 종류이고 지금 상태에 없는 (alive 에 없는) 버그만 본다.
+ * - 가까운 짝부터 하나씩 정하고, 한 버그를 두 일이 같이 쓰지 않는다 (같이 쓰면 둘이 같은 모양으로 그려진다).
+ * - 걷는 버그는 지난 프레임에 그린 자리가 일보다 뒤처져 있다 (빠르기 ×5 면 1 칸 넘게). 그래서 r 은 빠르기에 따라 넓히고,
+ *   대신 언 버그는 움직이지 않으므로 FROZEN_MATCH 안에서만 짝짓는다 (언 버그 옆의 걷던 버그가 얼음 모양을 빌려 가지 않게).
+ * 결과: 일 번호 → bugs 의 자리 번호 (짝이 없으면 -1). 짐작이라 그리기에만 쓴다
+ */
+export function matchRemoved(events: readonly GameEvent[], bugs: BugCache, alive: ReadonlySet<number>, r: number): Int32Array {
+  const out = new Int32Array(events.length).fill(-1);
+  const pairs: number[] = [];
+  for (let k = 0; k < events.length; k++) {
+    const e = events[k]!;
+    if (e.t !== 'kill' && e.t !== 'fall') continue;
+    for (let i = 0; i < bugs.n; i++) {
+      if (bugs.kind[i] !== e.kind || bugs.dist[i]! < ENTER_DIST || alive.has(bugs.id[i]!)) continue;
+      const d = Math.hypot(bugs.x[i]! - e.x, bugs.y[i]! - e.y);
+      if (d > (bugs.stun[i]! > 0 ? FROZEN_MATCH : r)) continue;
+      pairs.push(d, k, i);
+    }
+  }
+  if (!pairs.length) return out;
+  const order = Array.from({ length: pairs.length / 3 }, (_, p) => p).sort((a, b) => pairs[a * 3]! - pairs[b * 3]! || a - b);
+  const used = new Set<number>();
+  for (const p of order) {
+    const k = pairs[p * 3 + 1]!;
+    const i = pairs[p * 3 + 2]!;
+    if (out[k] !== -1 || used.has(i)) continue;
+    out[k] = i;
+    used.add(i);
+  }
+  return out;
 }
 
 /** 체력 막대의 폭 (논리 픽셀, 바탕 빼고): 그림 폭의 0.9, 적어도 10 */
