@@ -252,6 +252,9 @@ export class Renderer {
   private barNext = new Set<number>();
   /** 이번 프레임에 갈래가 퍼지는 중인 눈송이 (논리 픽셀 x, y, 사거리, ×1 시간) × 눈송이 */
   private burstBuf: number[] = [];
+  /** 지난 프레임에 얼어 보였던 버그 id (그리고 이번 프레임 것을 모을 곳. 프레임마다 맞바꾼다) */
+  private iceIn = new Set<number>();
+  private iceNext = new Set<number>();
   /** 이번 그리기에서 글자 모양(font · 가운데 맞춤)을 이미 정했는가 (draw 끝의 restore 가 되돌리므로 그릴 때마다 처음에 한 번) */
   private fontSet = false;
   private pen: Pen;
@@ -952,6 +955,10 @@ export class Renderer {
       const t = (now - f.born) / f.q;
       if (t < BURST_MS) bursts.push(f.x, f.y, f.r ?? TILE, t);
     }
+    // 이미 얼어 보이던 버그는 새 눈송이가 덮어도 그대로 둔다 (★6 처럼 녹기 전에 다시 터지거나 둘이 겹칠 때 얼음이 잠깐 사라지지 않게)
+    const iceWas = this.iceIn;
+    const iceNow = this.iceNext;
+    iceNow.clear();
     // 1) 자리와 그림: 막대가 덮이는지 알려면 뒤에 그릴 버그의 자리가 먼저 있어야 한다
     for (let i = 0; i < bugs.n; i++) {
       imgs[i] = null;
@@ -971,10 +978,11 @@ export class Renderer {
       const def = ENEMIES[e.kind];
       const wobble = Math.round(Math.sin(now / 120 + e.id) * 1) / TILE;
       let ice = e.stunLeft > 0;
-      if (ice && bursts.length && iceWait(bursts, x * TILE, y * TILE)) {
+      if (ice && bursts.length && !iceWas.has(e.id) && iceWait(bursts, x * TILE, y * TILE)) {
         ice = false;
         bugs.ice[i] = 0;
       }
+      if (ice) iceNow.add(e.id);
       const img = e.flash > 0 ? this.spr.enemyFlash[e.kind] : ice ? this.spr.enemyFrozen[e.kind] : this.spr.enemy[e.kind];
       imgs[i] = img;
       const w = Math.round(img.width * sc);
@@ -988,6 +996,8 @@ export class Renderer {
         bars.push(bx, by, bw, Math.max(0, e.hp / e.maxHp), i, 0);
       }
     }
+    this.iceIn = iceNow;
+    this.iceNext = iceWas;
     // 덮이는지는 흔들림 (1px) · 부딪힘을 뺀 자리와 그림의 칠한 칸으로 정한다 (BugCache.barCovered): 그린 자리로 정하면 버그가 흔들릴 때마다
     // 답이 바뀌어 막대가 불꽃 · 효과 아래위를 오가며 깜빡인다. 지난 프레임에 덮였던 막대는 1px 넓혀 본다 (경계에 머문 두 버그의 좌표가
     // 상태마다 반올림으로 조금 흔들려도 층을 오가지 않게)
