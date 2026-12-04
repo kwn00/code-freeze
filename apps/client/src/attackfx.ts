@@ -4,7 +4,7 @@
  * 빔 · 얼림 · 밀치기는 도구 칸의 한가운데서 시작하고, 튕기는 빔은 앞 빔이 끝난 곳에서 이어지고, 밀친 자리(slam)는 밀치기 바로 앞에 온다 (sim.ts).
  * 짐작은 그리기에만 쓴다. 게임 판단 · 화면의 버튼 · 서버로 보내는 것에는 쓰지 않는다.
  */
-import { ENTER_DIST, TOWERS, isTowerId, type EnemyId, type GameEvent, type Tower, type TowerId } from '@code-freeze/shared';
+import { ENTER_DIST, TOWERS, ULIMIT, isTowerId, type EnemyId, type GameEvent, type Shot, type Tower, type TowerId } from '@code-freeze/shared';
 
 /** 정해진 모양의 흩뿌림 (Math.random 을 쓰지 않는다: 같은 자리는 늘 같은 모양) */
 export function hash(a: number, b: number): number {
@@ -94,7 +94,10 @@ export interface Fx {
   mem?: number[];
 }
 
-/** 효과 종류마다 한꺼번에 살아 있을 수 있는 수 (넘치면 같은 종류의 가장 오래된 것부터 지운다) */
+/**
+ * 효과 종류마다 한꺼번에 살아 있을 수 있는 수. 넘치면 같은 종류 가운데 이미 보이기 시작한 가장 오래된 것을 지운다 (evictAt).
+ * PAID 도장은 바운티마다 하나라 도구 수 한도 (ULIMIT) 만큼, 금화는 바운티가 많으면 도구마다 덜 띄워 한도 안에 둔다 (coinCount)
+ */
 export const FX_CAPS: Partial<Record<FxKind, number>> = {
   chip: 16,
   splash: 10,
@@ -114,9 +117,36 @@ export const FX_CAPS: Partial<Record<FxKind, number>> = {
   quack: 3,
   cup: 8,
   coin: 40,
-  stamp: 12,
+  stamp: ULIMIT,
   debris: 24,
 };
+
+/**
+ * 한도가 찬 종류에 새 효과를 넣을 때 지울 것 (fx 의 자리 번호): 같은 종류 가운데 now 전에 보이기 시작한 것 중 가장 오래된 것.
+ * 아직 보이지 않은 것 (앞으로 띄울 것, 지금 막 넣은 것) 은 지우지 않는다: 그런 것만 있으면 -1 (새 효과를 넣지 않는다)
+ */
+export function evictAt(fx: readonly Pick<Fx, 'kind' | 'born'>[], kind: FxKind, now: number): number {
+  let at = -1;
+  let born = now;
+  for (let i = 0; i < fx.length; i++) {
+    const f = fx[i]!;
+    if (f.kind === kind && f.born < born) {
+      born = f.born;
+      at = i;
+    }
+  }
+  return at;
+}
+
+/**
+ * 웨이브를 마치고 바운티 하나가 뿜는 금화 수: 받은 SP 에 따라 2 ~ 5 (가벼운 모양이면 반, 적어도 1).
+ * 바운티가 tools 개면 모두 합쳐 금화 한도 (FX_CAPS.coin) 를 넘지 않게 도구마다 줄인다 (앞 도구의 금화가 그려지기도 전에 지워지지 않게)
+ */
+export function coinCount(payout: number, tools: number, lite: boolean): number {
+  let n = clamp(Math.ceil(payout / 100) + 1, 2, 5);
+  if (lite) n = Math.max(1, n >> 1);
+  return Math.max(1, Math.min(n, Math.floor((FX_CAPS.coin ?? 40) / Math.max(1, tools))));
+}
 
 /**
  * 가벼운 모양: 덜 중요한 꾸밈을 뺀다 (도구마다의 첫 신호는 늘 남는다).
@@ -226,6 +256,37 @@ export function firewallEvery(speed: number): number {
 /** 커피 머신마다 첫 커피를 다르게 (여러 대가 한꺼번에 내리지 않게) */
 export function coffeeFirst(id: number): number {
   return (((id * 173) % COFFEE_EVERY) + COFFEE_EVERY) % COFFEE_EVERY;
+}
+/** anchor + every × k (k 는 정수) 가운데 now 와 같거나 뒤인 첫 때. 늦게 만든 박자도 도구마다의 어긋남을 지킨다 */
+export function phaseNext(anchor: number, every: number, now: number): number {
+  if (!(every > 0) || anchor >= now) return anchor;
+  return anchor + every * Math.ceil((now - anchor) / every);
+}
+
+/** 서버가 알려 주지 않는 도구의 박자 (러버덕 · 방화벽 · 커피): 다음 때, 마지막으로 탄 때, 몇 번째 */
+export interface Pulse {
+  next: number;
+  at: number;
+  n: number;
+}
+/** 박자를 탈 때가 됐으면 타고 (at, n, 다음 때) true */
+export function tickPulse(p: Pulse, now: number, every: number): boolean {
+  if (now < p.next) return false;
+  p.at = now;
+  p.n++;
+  p.next = now + every;
+  return true;
+}
+/** 프레임 사이가 이만큼 (ms) 넘게 벌어지면 (창을 내려 그리지 않았다) 그동안은 박자의 시계가 멈춘 것으로 본다 */
+export const HOLD_GAP = 250;
+/**
+ * 박자의 시계는 웨이브가 흐르는 동안 (live) 만 간다. 멈춰 있던 dt (ms) 만큼 다음 때를 모두 미뤄서, 다시 움직이면 도구마다 어긋난 박자 그대로 이어진다
+ * (미루지 않으면 멈춘 사이에 때가 지난 박자가 한꺼번에 타고, 그 뒤로 같은 박자로 맞물린다). 미뤘으면 true
+ */
+export function holdPulses(pulses: Iterable<Pulse>, dt: number, live: boolean): boolean {
+  if (!(dt > 0) || (live && dt < HOLD_GAP)) return false;
+  for (const p of pulses) p.next += dt;
+  return true;
 }
 /** 코드 프리즈 눈송이의 갈래가 사거리 끝까지 가는 시간 (ms, ×1) */
 export const BURST_MS = 90;
@@ -431,6 +492,8 @@ export function lineMatches(
 // ── 누가 쐈나: 한 번에 온 일들을 공격 단위로 묶는다 ──
 
 export type ShoveHit = { i: number; x: number; y: number; dx: number; dy: number; hazard: 'wall' | 'spike' | 'pit' | 'fall'; kind?: EnemyId; bounty?: number };
+/** 밀쳐 부딪혀 쓰러진 버그 (그 부딪힘 자리의 kill). hit: 그 부딪힘이 hits 의 몇 번째인지 */
+export type ShoveKill = { i: number; hit: number; x: number; y: number; kind: EnemyId; bounty: number };
 export type Attack =
   | { k: 'hit'; tower: TowerId; x: number; y: number; splash: number; src: Tower | null }
   | {
@@ -446,7 +509,7 @@ export type Attack =
   /** pts: 칸 좌표 x0, y0 (도구 한가운데), x1, y1, … */
   | { k: 'chain'; pts: number[]; src: Tower | null }
   | { k: 'stun'; x: number; y: number; r: number; src: Tower | null }
-  | { k: 'shove'; x: number; y: number; r: number; src: Tower | null; hits: ShoveHit[] };
+  | { k: 'shove'; x: number; y: number; r: number; src: Tower | null; hits: ShoveHit[]; kills: ShoveKill[] };
 /** i: 그 묶음의 첫 일이 몇 번째인지 */
 export interface Planned {
   i: number;
@@ -505,6 +568,158 @@ export function shooterOf(towers: readonly Tower[], kind: TowerId, x: number, y:
   return idle ?? best;
 }
 
+// ── 막 나간 탄: console.log · 테스트는 쏠 때 움찔한다 ──
+
+/** 막 나간 탄으로 보는, 쏜 도구 한가운데서의 거리 (칸). 탄은 한 틱에 SHOT_STEP 칸 가므로 두 틱 안에 나간 것 (×1 이면 상태는 세 틱마다 온다) */
+export const SHOT_NEAR = 0.65;
+/** 탄이 한 틱에 가는 거리 (칸): sim 의 SHOT_SPEED 9 / TICK_HZ 30 */
+export const SHOT_STEP = 0.3;
+/** 쏜 도구 한가운데에서 탄까지의 거리가 SHOT_STEP 의 정수 배에서 벗어나도 되는 만큼 (좌표 반올림 · 버그를 따라 꺾임은 0.01 칸 안) */
+const STEP_SLACK = 0.02;
+/** 본 탄이 닿기 (hit) 를 기다리는 시간 (ms). 넘으면 잊는다 (웨이브가 끝나 탄이 사라졌다 등) */
+export const SHOT_WAIT = 1000;
+/** 맞은 자리가 본 탄의 나간 쪽 줄에서 이만큼 (칸) 안이면 그 탄이 닿은 것 (탄은 움직이는 버그를 따라가므로 넉넉하게) */
+const SHOT_LANE = 1;
+
+/** 탄을 쏘는 도구 가운데 쏠 때 움찔하는 것 (console.log · 테스트) */
+function shotTell(kind: TowerId): boolean {
+  return TOWERS[kind]?.attack === 'shot' && TELLS[kind] !== undefined;
+}
+
+/**
+ * 한가운데에서 거리의 제곱이 d2 인 도구가 그 탄을 쏘았을 수 있는가: 탄은 도구 한가운데에서 나가 틱마다 SHOT_STEP 씩 가므로
+ * 쏜 도구에서의 거리는 SHOT_STEP 의 정수 배 (1 이상) 다. 옆 도구 위를 지나가는 탄은 대개 그렇지 않다
+ */
+function stepsAway(d2: number): boolean {
+  const d = Math.sqrt(d2);
+  const k = Math.round(d / SHOT_STEP);
+  return k >= 1 && Math.abs(d - k * SHOT_STEP) <= STEP_SLACK;
+}
+
+/**
+ * 탄 (console.log · 테스트) 을 쏜 도구를 쏠 때 움찔하게 한다. 맞은 일 (hit) 은 탄이 닿을 때 와서 탄이 나간 때보다 0.25 ~ 0.35초 늦다.
+ * 탄에는 id 가 없어서 상태마다 탄 목록을 비교한다: 지난 상태에 없던 탄이 같은 종류 도구의 SHOT_NEAR 안에 있고
+ * 그 도구 한가운데에서의 거리가 SHOT_STEP 의 정수 배이면 그 도구가 막 쏜 것 (옆 도구가 쏜 탄이 지나가는 것은 빼려고).
+ * 그렇게 본 탄이 닿으면 (landed) 다시 움찔하지 않고, 보지 못한 탄 (빠르면 대개 두 상태 사이에 나가서 닿는다) 만 닿을 때 움찔한다.
+ * 짐작이라 그리기에만 쓴다
+ */
+export class ShotWatch {
+  /** 지난 상태의 탄 (종류, 칸 x, y) */
+  private pk: TowerId[] = [];
+  private px: number[] = [];
+  private py: number[] = [];
+  /** 본 탄: 쏜 도구 id, 종류, 도구 한가운데 (칸), 나간 쪽 단위 벡터, 본 때 */
+  private fly: { id: number; kind: TowerId; cx: number; cy: number; ux: number; uy: number; at: number }[] = [];
+
+  /** 날아가는 것으로 기억하는 탄 수 */
+  get flying(): number {
+    return this.fly.length;
+  }
+
+  /**
+   * 이번 프레임의 탄 목록. 새 상태면 막 쏜 도구들을 돌려준다 (같은 상태면, 또는 막 쏜 것이 없으면 빈 배열).
+   * 같은 탄 근처에 같은 종류 도구가 둘이면 움찔하고 있지 않은 (busy 가 아닌) 것, 그다음 가까운 것
+   */
+  update(shots: readonly Pick<Shot, 'tower' | 'x' | 'y'>[], towers: readonly Tower[], now: number, busy?: (id: number) => boolean): Tower[] {
+    if (this.unchanged(shots)) return [];
+    this.expire(now);
+    const out: Tower[] = [];
+    for (const sh of shots) {
+      if (!shotTell(sh.tower) || !fin(sh.x) || !fin(sh.y) || this.was(sh)) continue;
+      let best: Tower | null = null;
+      let bestD = SHOT_NEAR * SHOT_NEAR;
+      let idle: Tower | null = null;
+      let idleD = bestD;
+      for (const t of towers) {
+        if (t.kind !== sh.tower) continue;
+        const d = (t.col + 0.5 - sh.x) ** 2 + (t.row + 0.5 - sh.y) ** 2;
+        // 옆 도구 위를 지나가는 탄 (거리가 틱마다 가는 거리의 정수 배가 아니다) 은 그 도구가 쏜 것이 아니다
+        if (d > SHOT_NEAR * SHOT_NEAR || !stepsAway(d)) continue;
+        if (d <= bestD) {
+          best = t;
+          bestD = d;
+        }
+        if (d <= idleD && !busy?.(t.id) && !out.includes(t)) {
+          idle = t;
+          idleD = d;
+        }
+      }
+      const t = idle ?? best;
+      if (!t) continue;
+      const cx = t.col + 0.5;
+      const cy = t.row + 0.5;
+      const l = Math.hypot(sh.x - cx, sh.y - cy);
+      // 도구 한가운데에 있는 탄은 나간 쪽을 모른다: 닿은 자리의 쪽은 보지 않는다
+      this.fly.push({ id: t.id, kind: t.kind, cx, cy, ux: l > 0 ? (sh.x - cx) / l : 0, uy: l > 0 ? (sh.y - cy) / l : 0, at: now });
+      if (!out.includes(t)) out.push(t);
+    }
+    this.remember(shots);
+    return out;
+  }
+
+  /**
+   * 탄이 (x, y) 에 닿았다 (hit). 본 탄이면 (같은 종류, 그 도구에서 나간 쪽 줄 위) 그 탄을 잊고 그 도구 id 를, 아니면 -1.
+   * 여럿이면 줄에 가장 가까운 것
+   */
+  landed(kind: TowerId, x: number, y: number, now: number): number {
+    this.expire(now);
+    let best = -1;
+    let bestOff = 0;
+    for (let j = 0; j < this.fly.length; j++) {
+      const f = this.fly[j]!;
+      if (f.kind !== kind) continue;
+      const vx = x - f.cx;
+      const vy = y - f.cy;
+      let off = 0;
+      if (f.ux !== 0 || f.uy !== 0) {
+        if (vx * f.ux + vy * f.uy <= 0) continue;
+        off = Math.abs(vx * f.uy - vy * f.ux);
+      }
+      if (off > SHOT_LANE) continue;
+      if (best < 0 || off < bestOff) {
+        best = j;
+        bestOff = off;
+      }
+    }
+    if (best < 0) return -1;
+    const [f] = this.fly.splice(best, 1);
+    return f!.id;
+  }
+
+  private expire(now: number): void {
+    let w = 0;
+    for (const f of this.fly) if (now - f.at <= SHOT_WAIT) this.fly[w++] = f;
+    this.fly.length = w;
+  }
+
+  /** 지난 상태의 탄 목록과 똑같은가 (상태가 오지 않은 프레임: 화면 상태는 프레임마다 새로 만들어진다) */
+  private unchanged(shots: readonly Pick<Shot, 'tower' | 'x' | 'y'>[]): boolean {
+    if (shots.length !== this.pk.length) return false;
+    for (let i = 0; i < shots.length; i++) {
+      const sh = shots[i]!;
+      if (sh.tower !== this.pk[i] || sh.x !== this.px[i] || sh.y !== this.py[i]) return false;
+    }
+    return true;
+  }
+
+  /** 지난 상태에도 같은 자리에 같은 종류의 탄이 있었는가 (움직이지 않은 탄은 막 나간 것이 아니다) */
+  private was(sh: Pick<Shot, 'tower' | 'x' | 'y'>): boolean {
+    for (let i = 0; i < this.pk.length; i++) if (this.pk[i] === sh.tower && same(this.px[i]!, sh.x) && same(this.py[i]!, sh.y)) return true;
+    return false;
+  }
+
+  private remember(shots: readonly Pick<Shot, 'tower' | 'x' | 'y'>[]): void {
+    this.pk.length = 0;
+    this.px.length = 0;
+    this.py.length = 0;
+    for (const sh of shots) {
+      this.pk.push(sh.tower);
+      this.px.push(sh.x);
+      this.py.push(sh.y);
+    }
+  }
+}
+
 /**
  * 한 번에 온 일들 → 공격 묶음. used[i] = 1 이면 그 일은 묶음에 들어갔다 (따로 그리지 않는다).
  * 모양이 틀린 일 (좌표가 수가 아님, 모르는 도구) 은 묶지 않고 그대로 둔다. 던지지 않는다
@@ -520,7 +735,7 @@ export function planAttacks(events: readonly GameEvent[], towers: readonly Tower
   const isBusy = (id: number): boolean => claimed.has(id) || !!busy?.(id);
   let chain: { pts: number[]; ex: number; ey: number; last: number } | null = null;
   let prevShove = -1;
-  const shoves: { x: number; y: number; r: number; hits: ShoveHit[] }[] = [];
+  const shoves: { x: number; y: number; r: number; hits: ShoveHit[]; kills: ShoveKill[] }[] = [];
 
   for (let i = 0; i < n; i++) {
     const e = events[i] as GameEvent | undefined;
@@ -589,19 +804,40 @@ export function planAttacks(events: readonly GameEvent[], towers: readonly Tower
           used[j] = 1;
         }
         prevShove = i;
-        attacks.push({ i: hits.length ? hits[0]!.i : i, a: { k: 'shove', x: e.x, y: e.y, r: e.r, src: towerAtCenter(e.x, e.y, byCell, 'force'), hits } });
-        shoves.push({ x: e.x, y: e.y, r: e.r, hits });
+        const kills: ShoveKill[] = [];
+        attacks.push({ i: hits.length ? hits[0]!.i : i, a: { k: 'shove', x: e.x, y: e.y, r: e.r, src: towerAtCenter(e.x, e.y, byCell, 'force'), hits, kills } });
+        shoves.push({ x: e.x, y: e.y, r: e.r, hits, kills });
         used[i] = 1;
         break;
       }
       case 'fall': {
-        // 떨어진 버그는 같은 묶음의 뒤쪽 (버그 차례) 에 온다: 앞의 가장 늦은 밀치기 가운데 닿는 것에 붙인다
+        // 떨어진 버그는 같은 묶음의 뒤쪽 (버그 차례) 에 온다: 앞의 가장 늦은 밀치기 가운데 닿고, 그 도구에서 멀어지는 쪽으로 민 것에 붙인다
+        // (sim.ts shoveOne 은 늘 도구 반대쪽으로 민다: (버그 - 도구) · (dx, dy) > 0. 겹친 두 도구 가운데 맞는 쪽의 장갑이 나간다)
         if (!fin(e.x) || !fin(e.y) || !fin(e.dx) || !fin(e.dy)) break;
         for (let q = shoves.length - 1; q >= 0; q--) {
           const sv = shoves[q]!;
           const reach = sv.r + SHOVE_SLACK;
           if ((e.x - sv.x) ** 2 + (e.y - sv.y) ** 2 > reach * reach) continue;
+          if ((e.x - sv.x) * e.dx + (e.y - sv.y) * e.dy <= 0) continue;
           sv.hits.push({ i, x: e.x, y: e.y, dx: e.dx, dy: e.dy, hazard: 'fall', kind: e.kind, bounty: e.bounty });
+          used[i] = 1;
+          break;
+        }
+        break;
+      }
+      case 'kill': {
+        // 밀쳐 부딪힌 자리에서 쓰러졌다 (가시 · 벽): 같은 틱이라 버그는 아직 걷지 않아 자리가 같다. 그 밀치기에 붙여
+        // 장갑이 닿을 때 터지게 한다 (떨어짐처럼). 다른 쓰러짐은 그대로 둔다
+        if (!fin(e.x) || !fin(e.y)) break;
+        for (let q = shoves.length - 1; q >= 0; q--) {
+          const sv = shoves[q]!;
+          let h = -1;
+          for (let j = 0; j < sv.hits.length && h < 0; j++) {
+            const s = sv.hits[j]!;
+            if (s.hazard !== 'fall' && same(s.x, e.x) && same(s.y, e.y) && !sv.kills.some((k) => k.hit === j)) h = j;
+          }
+          if (h < 0) continue;
+          sv.kills.push({ i, hit: h, x: e.x, y: e.y, kind: e.kind, bounty: fin(e.bounty) ? e.bounty : 0 });
           used[i] = 1;
           break;
         }
@@ -621,13 +857,18 @@ export function killPoints(events: readonly GameEvent[]): number[] {
   return out;
 }
 
-/** 쓰러뜨린 공격인가 (탄 · AI · revert 가 맞힌 자리, 튕김의 점이 쓰러진 자리 가까이) */
+/** 쓰러뜨린 공격인가 (탄 · AI · revert 가 맞힌 자리, 튕김의 점, 밀쳐 부딪힌 자리가 쓰러진 자리 가까이) */
 function killed(a: Attack, kills: readonly number[]): boolean {
+  if (a.k === 'shove' && a.kills.length) return true;
   if (!kills.length) return false;
   if (a.k === 'hit') return nearAny(a.x, a.y, kills, KILL_SYNC);
   if (a.k === 'ray') return a.tower !== 'regex' && nearAny(a.x2, a.y2, kills, KILL_SYNC);
   if (a.k === 'chain') {
     for (let j = 2; j + 1 < a.pts.length; j += 2) if (nearAny(a.pts[j]!, a.pts[j + 1]!, kills, KILL_SYNC)) return true;
+  }
+  if (a.k === 'shove') {
+    // 떨어짐은 버티는 시간 (hold) 이 있어 늦춰도 된다. 부딪힘으로 쓰러졌으면 장갑이 늦지 않게
+    for (const h of a.hits) if (h.hazard !== 'fall' && nearAny(h.x, h.y, kills, KILL_SYNC)) return true;
   }
   return false;
 }

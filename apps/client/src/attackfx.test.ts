@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MAP_IDS,
   TOWERS,
   TOWER_IDS,
   ULIMIT,
   install,
+  mapGeo,
   newGame,
   seededRng,
   snapshotOf,
@@ -19,16 +21,25 @@ import {
   BACKLOG_N,
   BURST_MS,
   BugCache,
+  COFFEE_EVERY,
   FX_CAPS,
+  HOLD_GAP,
+  SHOT_NEAR,
+  SHOT_STEP,
+  SHOT_WAIT,
   STAGGER_MS,
+  ShotWatch,
   TELLS,
   attackDelay,
   axisDir,
   cellKey,
   coffeeFirst,
+  coinCount,
+  evictAt,
   firewallEvery,
   fistGroups,
   glintOn,
+  holdPulses,
   isLite,
   killPoints,
   lifeMs,
@@ -36,6 +47,7 @@ import {
   lineMatches,
   linePts,
   nextPick,
+  phaseNext,
   planAttacks,
   ringUnits,
   shooterOf,
@@ -43,10 +55,13 @@ import {
   staggerMs,
   tellFrame,
   tellShift,
+  tickPulse,
   towerAtCenter,
   type Attack,
   type Planned,
+  type Pulse,
 } from './attackfx';
+import { shoveSpots } from './shove';
 
 const tower = (id: number, kind: TowerId, col: number, row: number, level = 0): Tower => ({ id, kind, col, row, level, cd: 0, aim: 0 });
 const cells = (towers: Tower[]): Map<number, Tower> => new Map(towers.map((t) => [cellKey(t.col, t.row), t]));
@@ -431,4 +446,280 @@ test('실제 시뮬레이션의 일로: 빔 · 얼림 · 밀치기는 모두 묶
     if (s.status !== 'build') break;
   }
   for (const k of ['hit', 'ray', 'chain', 'stun', 'shove', 'knock']) assert.ok((seen[k] ?? 0) > 0, `${k} 가 나왔다 (${JSON.stringify(seen)})`);
+});
+
+test('git push --force 로 쓰러짐: 부딪힌 자리의 kill 은 그 밀치기에 붙고, 쓰러뜨린 밀치기는 늦추지 않는다', () => {
+  const f1 = tower(1, 'force', 4, 3);
+  const ev: GameEvent[] = [
+    { t: 'hit', x: 1, y: 1, splash: 0, tower: 'log' },
+    { t: 'slam', x: 4.5, y: 2.5, dx: 0, dy: -1, hazard: 'spike' },
+    { t: 'slam', x: 4.5, y: 2.5, dx: 0, dy: -1, hazard: 'spike' },
+    { t: 'slam', x: 5.2, y: 2.5, dx: 0, dy: -1, hazard: 'wall' },
+    { t: 'shove', x: 4.5, y: 3.5, r: 1.1 },
+    { t: 'kill', x: 4.5, y: 2.5, kind: 'bug', bounty: 4 },
+    { t: 'kill', x: 4.5, y: 2.5, kind: 'off_by_one', bounty: 5 },
+    { t: 'kill', x: 7, y: 7, kind: 'bug', bounty: 3 },
+  ];
+  const { attacks, used } = planAttacks(ev, [f1]);
+  const p = attacks.find((x) => x.a.k === 'shove')!;
+  const sh = p.a as Extract<Attack, { k: 'shove' }>;
+  assert.deepEqual(
+    sh.kills,
+    [
+      { i: 5, hit: 0, x: 4.5, y: 2.5, kind: 'bug', bounty: 4 },
+      { i: 6, hit: 1, x: 4.5, y: 2.5, kind: 'off_by_one', bounty: 5 },
+    ],
+    '같은 자리에서 둘이 쓰러지면 부딪힘 하나에 하나씩',
+  );
+  assert.deepEqual([...used], [1, 1, 1, 1, 1, 1, 1, 0], '멀리서 쓰러진 것은 따로');
+  assert.equal(attackDelay(p, ev.length, killPoints(ev)), 0, '쓰러뜨린 밀치기는 바로 (장갑이 늦게 빈자리를 치지 않게)');
+  // 쓰러뜨리지 않은 밀치기는 순서대로 늦춘다
+  const alive = planAttacks(ev.slice(0, 5), [f1]).attacks.find((x) => x.a.k === 'shove')!;
+  assert.equal(attackDelay(alive, 40, []), staggerMs(alive.i, 40));
+  // kill 이 붙지 않았어도 (다른 도구가 마무리) 부딪힌 자리 가까이서 쓰러졌으면 늦추지 않는다. 떨어짐만 가까우면 (버티는 시간이 있다) 늦춘다
+  const hit = (hazard: 'wall' | 'fall') => ({ i: 8, x: 4.5, y: 2.5, dx: 0, dy: -1, hazard });
+  const shove = (hazard: 'wall' | 'fall'): Planned => ({ i: 9, a: { k: 'shove', x: 4.5, y: 3.5, r: 1.1, src: null, hits: [hit(hazard)], kills: [] } });
+  assert.equal(attackDelay(shove('wall'), 40, [4.6, 2.5]), 0);
+  assert.equal(attackDelay(shove('fall'), 40, [4.6, 2.5]), staggerMs(9, 40));
+  assert.equal(attackDelay(shove('wall'), 40, [6, 2.5]), staggerMs(9, 40));
+});
+
+test('떨어짐은 그 버그를 도구 반대쪽으로 민 밀치기에 붙는다 (겹친 두 도구)', () => {
+  // 길 (y 2.5) 위의 버그에 위 (4,1) · 아래 (4,3) 두 도구가 함께 닿는다
+  const up = tower(1, 'force', 4, 1);
+  const down = tower(2, 'force', 4, 3);
+  const plan = (dx: number, dy: number) => {
+    const ev: GameEvent[] = [
+      { t: 'shove', x: 4.5, y: 3.5, r: 1.1 },
+      { t: 'shove', x: 4.5, y: 1.5, r: 1.1 },
+      { t: 'fall', x: 4.5, y: 2.5, dx, dy, kind: 'bug', bounty: 4 },
+    ];
+    const r = planAttacks(ev, [up, down]);
+    return { hits: only(r.attacks, 'shove').map((a) => a.hits.map((h) => h.i)), used: [...r.used] };
+  };
+  assert.deepEqual(plan(0, -1).hits, [[2], []], '위로 떨어졌다: 아래 도구가 밀었다 (더 늦은 위 도구가 아니라)');
+  assert.deepEqual(plan(0, 1).hits, [[], [2]], '아래로 떨어졌다: 위 도구');
+  const side = plan(1, 0);
+  assert.deepEqual(side.hits, [[], []], '어느 도구에서도 멀어지는 쪽이 아니면 붙이지 않는다');
+  assert.deepEqual(side.used, [1, 1, 0]);
+});
+
+test('실제 시뮬레이션: 낭떠러지 · 가시 맵에서 떨어짐은 모두 밀치기에 붙고, 부딪혀 쓰러진 kill 은 그 부딪힘에', () => {
+  let falls = 0;
+  let shoveKills = 0;
+  for (const map of MAP_IDS) {
+    const g = mapGeo(map);
+    if (!g.pits.size && !g.spikes.size) continue;
+    const s = newGame(map);
+    s.money = 1e12;
+    const rng = seededRng(5);
+    for (const key of shoveSpots(map, 'force')) {
+      const [col, row] = key.split(',').map(Number) as [number, number];
+      const t = install(s, rng, col, row);
+      if (t) {
+        t.kind = 'force';
+        t.level = 0;
+      }
+      if (s.towers.length >= ULIMIT) break;
+    }
+    s.wave = 4;
+    s.lives = 1e6;
+    startWave(s);
+    for (let tick = 0; tick < 30 * 40 && s.status === 'wave'; tick += 3) {
+      for (let k = 0; k < 3; k++) step(s);
+      const events = snapshotOf(s, 1, false, s.events).events;
+      s.events = [];
+      const { attacks, used } = planAttacks(events, s.towers);
+      events.forEach((e, i) => {
+        if (e.t === 'fall') {
+          falls++;
+          assert.equal(used[i], 1, `${map}: 떨어짐이 밀치기에 붙었다`);
+        }
+      });
+      for (const p of attacks) {
+        if (p.a.k !== 'shove') continue;
+        const a = p.a;
+        for (const h of a.hits) {
+          if (h.hazard === 'fall') assert.ok((h.x - a.x) * h.dx + (h.y - a.y) * h.dy > 0, '도구 반대쪽으로 밀었다');
+        }
+        for (const k of a.kills) {
+          shoveKills++;
+          const h = a.hits[k.hit]!;
+          assert.ok(h.hazard !== 'fall' && h.x === k.x && h.y === k.y, '쓰러진 자리 = 부딪힌 자리');
+        }
+      }
+    }
+  }
+  assert.ok(falls > 0, `떨어짐이 나왔다 (${falls})`);
+  assert.ok(shoveKills > 0, `부딪혀 쓰러졌다 (${shoveKills})`);
+});
+
+test('효과 한도: 이미 보이기 시작한 것 가운데 가장 오래된 것만 지우고, 아직 보이지 않은 것은 지우지 않는다', () => {
+  const list = [
+    { kind: 'coin' as const, born: 100 },
+    { kind: 'chip' as const, born: 50 },
+    { kind: 'coin' as const, born: 80 },
+    { kind: 'coin' as const, born: 120 },
+    { kind: 'coin' as const, born: 200 },
+  ];
+  assert.equal(evictAt(list, 'coin', 150), 2, '가장 일찍 보인 금화');
+  assert.equal(evictAt(list, 'chip', 150), 1);
+  assert.equal(evictAt(list, 'coin', 80), -1, '지금 막 넣은 것 (born = now) 과 앞으로 띄울 것뿐이면 지우지 않는다');
+  assert.equal(evictAt(list, 'pow', 999), -1);
+});
+
+test('웨이브를 마친 바운티의 금화: 받은 SP 에 따라 2 ~ 5, 바운티가 많으면 도구마다 줄여 모두 합쳐 한도 안', () => {
+  assert.equal(coinCount(50, 1, false), 2);
+  assert.equal(coinCount(160, 2, false), 3);
+  assert.equal(coinCount(1000, 1, false), 5);
+  assert.equal(coinCount(1000, 1, true), 2, '가벼운 모양은 반');
+  assert.equal(coinCount(50, 1, true), 1);
+  for (let tools = 1; tools <= ULIMIT; tools++) {
+    for (const lite of [false, true]) {
+      const n = coinCount(1000, tools, lite);
+      assert.ok(n >= 1, `${tools} 개: 도구마다 적어도 하나`);
+      assert.ok(n * tools <= FX_CAPS.coin!, `${tools} 개: 모두 ${n * tools} 개 ≤ 한도`);
+    }
+  }
+  assert.ok((FX_CAPS.stamp ?? 0) >= ULIMIT, 'PAID 도장은 바운티마다 하나 (도구 수 한도만큼)');
+});
+
+test('화면이 타는 박자: 멈췄다 다시 움직여도 (창을 내렸다 와도) 도구마다 어긋난 박자 그대로 이어진다', () => {
+  assert.equal(phaseNext(500, 1100, 200), 500);
+  assert.equal(phaseNext(500, 1100, 500), 500);
+  assert.equal(phaseNext(500, 1100, 501), 1600);
+  assert.equal(phaseNext(500, 1100, 5000), 6000);
+  const p: Pulse = { next: 100, at: -1, n: 0 };
+  assert.equal(tickPulse(p, 99, 1100), false);
+  assert.equal(tickPulse(p, 104, 1100), true);
+  assert.deepEqual(p, { next: 1204, at: 104, n: 1 });
+  assert.equal(holdPulses([p], 16, true), false, '흐르는 동안은 그대로');
+  assert.equal(holdPulses([p], 16, false), true, '멈춘 동안은 미룬다');
+  assert.equal(p.next, 1220);
+  assert.equal(holdPulses([p], HOLD_GAP + 1, true), true, '그리지 않은 동안 (프레임 사이가 크게 벌어짐)');
+  assert.equal(p.next, 1220 + HOLD_GAP + 1);
+
+  // 커피 머신 둘 (어긋남 = coffeeFirst 의 차이) 을 60 fps 로 8초 돌린다. 2 ~ 5초에 멈춤, 또는 창을 내림
+  const run = (gap: 'none' | 'pause' | 'hidden'): number[][] => {
+    const ps: Pulse[] = [1, 2].map((id) => ({ next: coffeeFirst(id), at: -1e9, n: 0 }));
+    const fired: number[][] = [[], []];
+    let last = 0;
+    for (let now = 16; now < 8000; now += 16) {
+      const off = now >= 2000 && now < 5000;
+      if (gap === 'hidden' && off) continue;
+      const live = !(gap === 'pause' && off);
+      holdPulses(ps, now - last, live);
+      last = now;
+      if (!live) continue;
+      ps.forEach((q, k) => {
+        if (tickPulse(q, now, COFFEE_EVERY)) fired[k]!.push(now);
+      });
+    }
+    return fired;
+  };
+  const want = coffeeFirst(2) - coffeeFirst(1);
+  assert.ok(want > 100);
+  for (const gap of ['none', 'pause', 'hidden'] as const) {
+    const f = run(gap);
+    const n = Math.min(f[0]!.length, f[1]!.length);
+    assert.ok(n >= 4, `${gap}: 박자를 탔다`);
+    for (let j = 0; j < n; j++) {
+      const d = f[1]![j]! - f[0]![j]!;
+      assert.ok(Math.abs(d - want) <= 32, `${gap}: ${j} 번째 커피의 어긋남 ${d} (≈ ${want}), 한꺼번에 내리지 않는다`);
+    }
+    if (gap !== 'none') assert.ok(!f[0]!.some((t) => t >= 2000 && t < 5000), `${gap}: 멈춘 동안 타지 않는다`);
+  }
+});
+
+test('막 나간 탄: 지난 상태에 없던 탄이 같은 종류 도구 가까이 있으면 그 도구가 막 쏜 것, 그 탄이 닿으면 다시 움찔하지 않는다', () => {
+  const a = tower(1, 'log', 4, 3);
+  const b = tower(2, 'log', 5, 3);
+  const t = tower(3, 'test', 2, 3);
+  const ai = tower(4, 'ai', 7, 3);
+  const all = [a, b, t, ai];
+  const sh = (kind: TowerId, x: number, y: number) => ({ tower: kind, x, y });
+  const w = new ShotWatch();
+  // 첫 상태: a 에서 위로 0.3 칸 (막 나감), t 에서 위로 0.6 칸 (막 나감), 멀리 날아가는 log 탄
+  const s1 = () => [sh('log', 4.5, 3.2), sh('test', 2.5, 2.9), sh('log', 4.5, 1.5)];
+  assert.deepEqual(
+    w.update(s1(), all, 0).map((x) => x.id),
+    [1, 3],
+  );
+  assert.deepEqual(w.update(s1(), all, 16), [], '같은 상태 (프레임마다 새로 만든 같은 목록)');
+  // 다음 상태: 탄이 0.9 칸씩 갔다 (막 나간 것이 아니다)
+  assert.deepEqual(w.update([sh('log', 4.5, 2.3), sh('test', 2.5, 2.0)], all, 100), []);
+  assert.equal(w.flying, 2);
+  assert.ok(SHOT_NEAR < 0.9, '세 틱 (×1 의 상태 하나) 간 탄은 막 나간 것으로 보지 않는다');
+  // 닿음: 본 탄이면 (그 도구에서 나간 쪽 줄 위) 그 도구 id, 한 번만
+  assert.equal(w.landed('test', 2.5, 5.5, 300), -1, '나간 쪽 반대');
+  assert.equal(w.landed('ai', 4.6, 1.2, 300), -1, '다른 종류');
+  assert.equal(w.landed('log', 4.6, 1.2, 300), 1);
+  assert.equal(w.landed('log', 4.6, 1.2, 310), -1, '이미 닿았다: 보지 못한 탄은 닿을 때 움찔한다');
+  assert.equal(w.landed('test', 2.6, 1.6, 320), 3);
+  assert.equal(w.flying, 0);
+  // 닿지 않으면 SHOT_WAIT 뒤에 잊는다
+  assert.deepEqual(
+    w.update([sh('log', 4.5, 3.8)], all, 2000).map((x) => x.id),
+    [1],
+  );
+  assert.equal(w.landed('log', 4.5, 6, 2000 + SHOT_WAIT + 1), -1);
+  assert.equal(w.flying, 0);
+  // 같은 종류 두 도구 사이의 탄: 움찔하고 있지 않은 쪽
+  assert.deepEqual(
+    w.update([sh('log', 5, 3.17)], [a, b], 3100, (id) => id === 1).map((x) => x.id),
+    [2],
+    '두 도구에서 모두 0.6 (두 틱)',
+  );
+  assert.deepEqual(
+    w.update([sh('log', 5, 3.83)], [a, b], 3200, (id) => id === 2).map((x) => x.id),
+    [1],
+  );
+  // 그 종류 도구가 가까이 없으면 아무것도 (다른 종류 도구 옆의 탄)
+  assert.deepEqual(w.update([sh('test', 4.5, 3.2)], [a, b], 3300), []);
+  // 뒤 도구 (a2) 의 탄이 앞 도구 (b2) 위를 지나간다: 거리가 틱마다 가는 거리 (SHOT_STEP) 의 정수 배인 a2 가 쏜 것, b2 는 아니다
+  const a2 = tower(5, 'log', 4, 1);
+  const b2 = tower(6, 'log', 4, 2);
+  const w3 = new ShotWatch();
+  assert.deepEqual(
+    w3.update([sh('log', 4.5, 2.1)], [a2, b2], 0).map((x) => x.id),
+    [5],
+    'a2 에서 0.6, b2 에서 0.4',
+  );
+  assert.deepEqual(w3.update([sh('log', 4.5, 3.0)], [a2, b2], 100), [], '그 탄이 b2 를 0.5 지났다');
+  assert.deepEqual(w3.update([sh('log', 4.5, 2.4)], [a2, b2], 200), [], 'a2 에서 0.9 (세 틱): b2 에서 0.1 이지만 b2 가 쏜 것이 아니다');
+  assert.equal(w3.landed('log', 4.5, 4.5, 250), 5, 'a2 의 탄이 닿았다');
+  assert.equal(w3.flying, 0, 'b2 가 쏜 것으로 기억한 탄이 없다');
+  // 움직이지 않은 탄 (지난 상태와 같은 자리) 은 막 나간 것이 아니다
+  const w2 = new ShotWatch();
+  w2.update([sh('log', 4.5, 3.2)], all, 0);
+  assert.deepEqual(w2.update([sh('log', 4.5, 3.2), sh('log', 4.5, 1.0)], all, 100), []);
+});
+
+test('실제 시뮬레이션: 새 탄은 같은 종류 도구 한가운데에서 정확히 SHOT_STEP (한 틱) 떨어져 있다 (탄 빠르기가 바뀌면 SHOT_STEP 도 바꾼다)', () => {
+  const s = newGame('main');
+  s.money = 1e12;
+  const rng = seededRng(5);
+  for (let i = 0; i < ULIMIT; i++) install(s, rng);
+  s.towers.forEach((t, i) => {
+    t.kind = i % 2 ? 'log' : 'test';
+    t.level = 0;
+  });
+  s.wave = 6;
+  s.lives = 1e6;
+  startWave(s);
+  const seen = new Set<number>();
+  let n = 0;
+  for (let tick = 0; tick < 30 * 20 && s.status === 'wave'; tick++) {
+    step(s);
+    s.events = [];
+    for (const sh of s.shots) {
+      if (seen.has(sh.id)) continue;
+      seen.add(sh.id);
+      let near = Infinity;
+      for (const t of s.towers) if (t.kind === sh.tower) near = Math.min(near, Math.abs(Math.hypot(sh.x - t.col - 0.5, sh.y - t.row - 0.5) - SHOT_STEP));
+      assert.ok(near < 1e-9, `${sh.tower} 탄 ${sh.id}: 한 틱 뒤 쏜 도구에서 SHOT_STEP (어긋남 ${near})`);
+      n++;
+    }
+  }
+  assert.ok(n > 10, `탄이 나왔다 (${n})`);
 });

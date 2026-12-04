@@ -16,30 +16,37 @@ import {
   FX_CAPS,
   GROUND,
   MID,
+  ShotWatch,
   TELLS,
   TEXT,
   attackDelay,
   axisDir,
   clamp,
   coffeeFirst,
+  coinCount,
   easeOut,
+  evictAt,
   firewallEvery,
   fistGroups,
   flickerOn,
   glintOn,
   hash,
+  holdPulses,
   isLite,
   killPoints,
   lifeMs,
   lifeScale,
   nextPick,
+  phaseNext,
   planAttacks,
   spokeAt,
   tellFrame,
   tellShift,
+  tickPulse,
   type Attack,
   type Fx,
   type FxKind,
+  type Pulse,
   type ShoveHit,
 } from './attackfx';
 import { Pen, RIPPLE_GAP, RIPPLE_MS, paintFlames, paintFx, paintIce, paintRipple, paintWakes, ring, type PaintCtx } from './fxdraw';
@@ -120,13 +127,6 @@ interface Tell {
   len: number;
   dx: number;
   dy: number;
-}
-
-/** 서버가 알려 주지 않는 도구의 박자 (러버덕 · 방화벽 · 커피): 다음 때, 마지막으로 탄 때, 몇 번째 */
-interface Pulse {
-  next: number;
-  at: number;
-  n: number;
 }
 
 /**
@@ -218,6 +218,14 @@ export class Renderer {
   private pulses = new Map<number, Pulse>();
   /** 도구 id → 커피 잔이 닿는 시각 (잠깐 떨고 김이 난다) */
   private jitter = new Map<number, number>();
+  /** 박자의 시계를 마지막으로 본 때 (멈춘 동안 · 그리지 않은 동안은 박자를 미룬다) */
+  private clockAt = 0;
+  /** 막 나간 탄 (console.log · 테스트): 쏠 때 움찔하고, 그 탄이 닿을 때는 다시 움찔하지 않는다 */
+  private shots = new ShotWatch();
+  /** 지금 (consume · draw 가 시작할 때): 효과 한도에서 아직 보이지 않은 것을 지우지 않으려고 */
+  private now = 0;
+  /** 도구가 지금 (this.now) 움찔하는 중인가 (프레임마다 함수를 새로 만들지 않게 한 번) */
+  private readonly busyNow = (id: number): boolean => this.busy(id, this.now);
   /** 지금 둘레에 버그가 있는 오라 도구 (러버덕 · 방화벽) */
   private active = new Set<number>();
   /** npm install 상자가 아직 떨어지는 칸 ("col,row" → 닿는 시각): 닿을 때까지 그 칸의 도구를 그리지 않는다 (3.0.0) */
@@ -402,12 +410,11 @@ export class Renderer {
   private addFx(f: Fx): void {
     const cap = FX_CAPS[f.kind];
     if (cap !== undefined && (this.fam.get(f.kind) ?? 0) >= cap) {
-      // 같은 종류가 한도만큼 있으면 그 가운데 가장 오래된 것을 지운다
-      for (let i = 0; i < this.fx.length; i++) {
-        if (this.fx[i]!.kind !== f.kind) continue;
-        this.removeAt(i);
-        break;
-      }
+      // 같은 종류가 한도만큼 있으면 이미 보이기 시작한 것 가운데 가장 오래된 것을 지운다.
+      // 모두 아직 보이지 않았으면 (앞으로 띄울 것뿐) 새 것을 넣지 않는다: 먼저 정한 것이 그려지기도 전에 사라지지 않게
+      const i = evictAt(this.fx, f.kind, this.now);
+      if (i < 0) return;
+      this.removeAt(i);
     }
     if (this.fx.length >= MAX_FX) this.removeAt(0);
     this.fx.push(f);
@@ -436,6 +443,12 @@ export class Renderer {
   private similar(kind: FxKind, x: number, y: number, r: number, born: number, ms: number): boolean {
     for (const f of this.fx) if (f.kind === kind && Math.abs(f.born - born) < ms && (f.x - x) ** 2 + (f.y - y) ** 2 <= r * r) return true;
     return false;
+  }
+
+  /** 도구가 지금 움찔하는 중인가 */
+  private busy(id: number, now: number): boolean {
+    const tl = this.tells.get(id);
+    return !!tl && now - tl.at < tl.len;
   }
 
   /** 도구가 움찔한다 (같은 도구는 TELLS 의 guard 안에 다시 움찔하지 않는다: 빨라도 깜빡임이 너무 잦지 않게) */
@@ -469,13 +482,10 @@ export class Renderer {
    * 공격은 누가 했는지 짐작해서 (attackfx.ts) 도구마다의 모양으로, 한 번에 온 것은 0 ~ 90ms 에 나눠 띄운다
    */
   consume(events: readonly GameEvent[], now: number, s?: ViewState | null): void {
+    this.now = now;
     const speed = s?.speed ?? 1;
     const lite = isLite(this.calm, speed, this.fx.length);
-    const busy = (id: number): boolean => {
-      const tl = this.tells.get(id);
-      return !!tl && now - tl.at < tl.len;
-    };
-    const { attacks, used } = planAttacks(events, s?.towers ?? [], busy);
+    const { attacks, used } = planAttacks(events, s?.towers ?? [], this.busyNow);
     const kills = killPoints(events);
     for (const p of attacks) {
       const d = attackDelay(p, events.length, kills);
@@ -518,14 +528,16 @@ export class Renderer {
         this.addOld({ kind: 'text', x, y: y - 0.45, text: `★${e.level + 1}`, color, born: now + STREAK_MS - 40, life: 1000 });
       } else if (e.t === 'wave_clear' && e.payout > 0 && s) {
         // 버그 바운티: 선 자리마다 PAID 도장이 찍히고 금화가 튀고, 받은 SP
+        let banks = 0;
+        for (const t of s.towers) if (payoutOf(s, t) > 0) banks++;
         for (const t of s.towers) {
           const p = payoutOf(s, t);
           if (p <= 0) continue;
           const cx = t.col * TILE + 8;
           const cy = t.row * TILE + 8;
-          // 금화를 먼저 넣어 도장이 그 위에 그려진다: 도장 뒤에서 튀어나와 양옆으로 번갈아 떨어진다
-          let coins = clamp(Math.ceil(p / 100) + 1, 2, 5);
-          if (lite) coins = Math.max(1, coins >> 1);
+          // 금화를 먼저 넣어 도장이 그 위에 그려진다: 도장 뒤에서 튀어나와 양옆으로 번갈아 떨어진다.
+          // 바운티가 많으면 도구마다 덜 (모두 합쳐 금화 한도 안: 앞 도구의 금화가 그려지기도 전에 지워지지 않게)
+          const coins = coinCount(p, banks, lite);
           for (let i = 0; i < coins; i++) {
             const vx = (i % 2 ? -1 : 1) * (1.5 + 0.8 * ((hash(t.id, i) & 255) / 255));
             this.addNew('coin', AIR, now + 40 * i, 700, null, cx, cy - 2, { dx: vx });
@@ -551,7 +563,8 @@ export class Renderer {
       case 'hit': {
         const hx = Math.round(a.x * TILE);
         const hy = Math.round(a.y * TILE);
-        this.tell(a.src, born);
+        // 쏠 때 (탄이 막 나간 상태에서) 이미 움찔한 탄이면 닿을 때는 움찔하지 않는다. 보지 못한 탄만 지금
+        if (this.shots.landed(a.tower, a.x, a.y, now) < 0) this.tell(a.src, born);
         if (a.tower === 'log' && a.splash <= 0) {
           // console.log(): 맞은 버그 머리 바로 위에 로그 한 줄 (가까운 곳에 막 찍힌 줄이 있으면 하나로). 자리는 종이의 왼쪽 위
           const i = this.bugs.nearest(a.x, a.y, 0.8);
@@ -627,6 +640,14 @@ export class Renderer {
         const groups = fistGroups(a.x, a.y, a.hits);
         const g0 = groups[0];
         this.tell(a.src, born, g0?.fx ?? 0, g0?.fy ?? 0);
+        // 부딪혀 쓰러진 버그는 지금 상태에서 빠졌다: 장갑이 닿을 때까지 그 자리에 그대로 그리고 (떨어짐처럼), 닿으면 터지고 +N.
+        // 장갑보다 먼저 넣어 장갑이 그 위에 그려진다
+        for (const k of a.kills) {
+          const hold = contact - now;
+          if (hold > 0) this.addOld({ kind: 'fall', x: k.x, y: k.y, x2: k.x, y2: k.y, enemy: k.kind, color: '', born: now, life: hold, v: hold });
+          this.addOld({ kind: 'pop', x: k.x, y: k.y, color: '#f38ba8', born: contact, life: 220 });
+          this.addOld({ kind: 'text', x: k.x, y: k.y - 0.3, text: `+${k.bounty}`, color: '#f9e2af', born: contact, life: 650 });
+        }
         if (groups.length) {
           const cx = Math.round(a.x * TILE);
           const cy = Math.round(a.y * TILE);
@@ -653,17 +674,18 @@ export class Renderer {
             this.addNew('pow', AIR, contact, 140, speed, hx - 4 * g.fx, g.fy < 0 ? hy : hy - 4 * g.fy);
           }
         }
-        for (const h of a.hits) {
+        a.hits.forEach((h, j) => {
           if (h.hazard === 'fall') this.fall(h, now, contact - now);
-          else this.slam(h, contact);
-        }
+          // 쓰러진 버그는 되튀지 않는다 (가까운 다른 버그가 대신 흔들리지 않게)
+          else this.slam(h, contact, !a.kills.some((k) => k.hit === j));
+        });
         return;
       }
     }
   }
 
-  /** 밀쳐져 부딪혔다: 벽 조각 / 가시 / 낭떠러지 끝에서 버팀. born: 장갑이 닿는 때 */
-  private slam(e: Pick<ShoveHit, 'x' | 'y' | 'dx' | 'dy' | 'hazard'>, born: number): void {
+  /** 밀쳐져 부딪혔다: 벽 조각 / 가시 / 낭떠러지 끝에서 버팀. born: 장갑이 닿는 때. bump: 버그가 그쪽으로 잠깐 밀렸다 돌아온다 */
+  private slam(e: Pick<ShoveHit, 'x' | 'y' | 'dx' | 'dy' | 'hazard'>, born: number, bump = true): void {
     // 부딪힌 곳: 버그가 선 칸의 그쪽 가장자리
     const ix = e.x + e.dx * 0.45;
     const iy = e.y + e.dy * 0.45;
@@ -676,6 +698,7 @@ export class Renderer {
     } else {
       this.addOld({ kind: 'debris', x: ix, y: iy, dx: e.dx, dy: e.dy, color: '#9399b2', born, life: 260 });
     }
+    if (!bump) return;
     if (this.bumps.length >= MAX_BUMPS) this.bumps.shift();
     this.bumps.push({ x: e.x, y: e.y, dx: e.dx, dy: e.dy, wobble: e.hazard === 'pit', born, life: e.hazard === 'pit' ? 520 : 200 });
   }
@@ -701,6 +724,10 @@ export class Renderer {
     const speed = vs.speed ?? 1;
     const paused = vs.paused ?? false;
     const wave = s.status === 'wave';
+    this.now = now;
+    // 박자의 시계: 멈춘 동안 (또는 창을 내려 그리지 않은 동안) 은 서 있다가, 다시 움직이면 도구마다 어긋난 박자 그대로 이어진다
+    if (wave && this.clockAt > 0 && holdPulses(this.pulses.values(), now - this.clockAt, !paused)) this.waveAt += now - this.clockAt;
+    this.clockAt = now;
     if (wave && !this.wasWave) {
       this.waveAt = now;
       this.pulses.clear();
@@ -791,6 +818,8 @@ export class Renderer {
     this.pen.setMap(this.ox, this.oy, sc);
     this.cacheBugs(s);
     this.loops(s, now, speed, wave && !paused, lite);
+    // 막 나간 탄 (console.log · 테스트): 탄이 닿을 때가 아니라 나갈 때 움찔한다
+    for (const t of this.shots.update(s.shots, s.towers, now, this.busyNow)) this.tell(t, now);
 
     // 바닥 층: 오라 도구의 사거리 점선, 러버덕 물결, 바닥 효과
     this.auraEdges(s, now, wave, lite);
@@ -1048,16 +1077,15 @@ export class Renderer {
         if (!this.bugs.any(cx, cy, lv.range)) continue;
         this.active.add(t.id);
       }
+      // 멈춘 동안은 타지 않는다 (박자는 draw 앞에서 멈춘 시간만큼 미뤄 두어 다시 움직이면 도구마다 어긋난 그대로)
       if (!live) continue;
       let p = this.pulses.get(t.id);
       if (!p) {
-        p = { next: kind === 'coffee' ? this.waveAt + coffeeFirst(t.id) : now, at: -1e9, n: 0 };
+        // 커피는 웨이브 시작에서 도구마다 어긋난 박자 위에서 (늦게 깔아도 그 박자로), 러버덕 · 방화벽은 일하기 시작하자마자
+        p = { next: kind === 'coffee' ? phaseNext(this.waveAt + coffeeFirst(t.id), COFFEE_EVERY, now) : now, at: -1e9, n: 0 };
         this.pulses.set(t.id, p);
       }
-      if (now < p.next) continue;
-      p.at = now;
-      p.n++;
-      p.next = now + (kind === 'duck' ? DUCK_EVERY : kind === 'coffee' ? COFFEE_EVERY : firewallEvery(speed));
+      if (!tickPulse(p, now, kind === 'duck' ? DUCK_EVERY : kind === 'coffee' ? COFFEE_EVERY : firewallEvery(speed))) continue;
       this.tell(t, now);
       const C0x = t.col * TILE + 8;
       const C0y = t.row * TILE + 8;
@@ -1339,8 +1367,11 @@ export class Renderer {
         const ix = Math.round(this.px(cx, 'x') - w / 2);
         const iy = Math.round(this.px(cy, 'y') - h / 2);
         ctx.drawImage(img, ix, iy, w, h);
-        ctx.globalAlpha = Math.min(1, sink * 1.4);
-        ctx.drawImage(this.spr.enemyShade[f.enemy], ix, iy, w, h);
+        // 버티는 동안 (장갑이 닿기 전) 은 그림자가 없다
+        if (sink > 0) {
+          ctx.globalAlpha = Math.min(1, sink * 1.4);
+          ctx.drawImage(this.spr.enemyShade[f.enemy], ix, iy, w, h);
+        }
       }
     }
     ctx.globalAlpha = 1;
