@@ -22,7 +22,7 @@ export interface ReleaseNote {
 export const RELEASES: readonly ReleaseNote[] = [
   {
     version: '3.1.0',
-    date: '2026-12-04',
+    date: '2026-12-07',
     title: '도구마다 공격하는 모습이 달라졌어요',
     items: [
       '도구 12종의 공격을 모양에 맞게 새로 그렸어요. 규칙과 수치는 그대로예요.',
