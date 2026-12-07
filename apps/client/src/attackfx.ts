@@ -4,7 +4,7 @@
  * 빔 · 얼림 · 밀치기는 도구 칸의 한가운데서 시작하고, 튕기는 빔은 앞 빔이 끝난 곳에서 이어지고, 밀친 자리(slam)는 밀치기 바로 앞에 온다 (sim.ts).
  * 짐작은 그리기에만 쓴다. 게임 판단 · 화면의 버튼 · 서버로 보내는 것에는 쓰지 않는다.
  */
-import { ENTER_DIST, TILE, TOWERS, ULIMIT, isTowerId, type EnemyId, type GameEvent, type Shot, type Tower, type TowerId } from '@code-freeze/shared';
+import { ENEMIES, ENTER_DIST, TILE, TOWERS, ULIMIT, isTowerId, type Enemy, type EnemyId, type GameEvent, type Shot, type Tower, type TowerId } from '@code-freeze/shared';
 
 /** 정해진 모양의 흩뿌림 (Math.random 을 쓰지 않는다: 같은 자리는 늘 같은 모양) */
 export function hash(a: number, b: number): number {
@@ -480,6 +480,23 @@ export class BugCache implements BugList {
     }
     return false;
   }
+}
+
+/**
+ * 쓰러짐 · 떨어짐 일 (ev, 서버에서 온 값이라 모양을 믿지 않는다) 의 버그가 지난 프레임에 어떻게 보였는지:
+ * 얼어 보였는가, 체력 막대가 있었으면 남은 몫, 반투명했는가. 일에 적힌 버그 id (3.1.0) 로 지난 프레임의 bugs · ens (같은 순서) 에서 찾는다.
+ * 지난 프레임에 없던 버그 (나오자마자 쓰러짐) 나 id 가 없는 일은 기본 모양 ({})
+ */
+export function lastLookOf(ev: unknown, bugs: BugCache, ens: readonly Enemy[]): Pick<Fx, 'hp' | 'ice' | 'ghost'> {
+  const id = typeof ev === 'object' && ev !== null ? (ev as { id?: unknown }).id : undefined;
+  if (typeof id !== 'number' || !Number.isInteger(id) || id < 0) return {};
+  const i = bugs.index(id);
+  const e = i >= 0 ? ens[i] : undefined;
+  if (!e || e.id !== id) return {};
+  const look: Pick<Fx, 'hp' | 'ice' | 'ghost'> = { ice: bugs.ice[i] === 1 };
+  if (e.hp < e.maxHp || ENEMIES[e.kind]?.boss) look.hp = Math.max(0, e.hp / e.maxHp);
+  if (e.age < 0) look.ghost = true;
+  return look;
 }
 
 /** 체력 막대의 폭 (논리 픽셀, 바탕 빼고): 그림 폭의 0.9, 적어도 10 */

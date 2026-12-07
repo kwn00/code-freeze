@@ -5,17 +5,22 @@ import {
   TOWERS,
   TOWER_IDS,
   ULIMIT,
+  canBuildAt,
   install,
   mapGeo,
   newGame,
+  pathPoint,
   seededRng,
   snapshotOf,
   startWave,
   step,
+  type Enemy,
+  type EnemyId,
   type GameEvent,
   type Tower,
   type TowerId,
 } from '@code-freeze/shared';
+import { View } from './view';
 import {
   BACKLOG_KEEP,
   BACKLOG_N,
@@ -44,6 +49,7 @@ import {
   holdPulses,
   isLite,
   killPoints,
+  lastLookOf,
   lifeMs,
   lifeScale,
   lineMatches,
@@ -162,8 +168,8 @@ test('git push --force: 밀치기 앞의 부딪힘과 뒤의 떨어짐을 그 �
     { t: 'shove', x: 4.5, y: 3.5, r: 1.1 },
     { t: 'slam', x: 1.5, y: 5.5, dx: 0, dy: -1, hazard: 'pit' },
     { t: 'shove', x: 1.5, y: 6.5, r: 1.1 },
-    { t: 'kill', x: 7, y: 7, kind: 'bug', bounty: 3 },
-    { t: 'fall', x: 3.6, y: 2.5, dx: 0, dy: -1, kind: 'bug', bounty: 4 },
+    { t: 'kill', x: 7, y: 7, id: 101, kind: 'bug', bounty: 3 },
+    { t: 'fall', x: 3.6, y: 2.5, dx: 0, dy: -1, id: 102, kind: 'bug', bounty: 4 },
   ];
   const { attacks, used } = planAttacks(ev, [f1, f2]);
   const sh = attacks.filter((p) => p.a.k === 'shove');
@@ -203,7 +209,7 @@ test('띄우는 시간 나누기: 0 ~ 90ms, 순서대로, 쓰러뜨린 것은 �
   const hit = (x: number, y: number, i: number): Planned => ({ i, a: { k: 'hit', tower: 'log', x, y, splash: 0, src: null } });
   const ev: GameEvent[] = [
     { t: 'hit', x: 3, y: 2.5, splash: 0, tower: 'log' },
-    { t: 'kill', x: 3.2, y: 2.6, kind: 'bug', bounty: 1 },
+    { t: 'kill', x: 3.2, y: 2.6, id: 103, kind: 'bug', bounty: 1 },
   ];
   const kills = killPoints(ev);
   assert.deepEqual(kills, [3.2, 2.6]);
@@ -461,9 +467,9 @@ test('git push --force 로 쓰러짐: 부딪힌 자리의 kill 은 그 밀치기
     { t: 'slam', x: 4.5, y: 2.5, dx: 0, dy: -1, hazard: 'spike' },
     { t: 'slam', x: 5.2, y: 2.5, dx: 0, dy: -1, hazard: 'wall' },
     { t: 'shove', x: 4.5, y: 3.5, r: 1.1 },
-    { t: 'kill', x: 4.5, y: 2.5, kind: 'bug', bounty: 4 },
-    { t: 'kill', x: 4.5, y: 2.5, kind: 'off_by_one', bounty: 5 },
-    { t: 'kill', x: 7, y: 7, kind: 'bug', bounty: 3 },
+    { t: 'kill', x: 4.5, y: 2.5, id: 104, kind: 'bug', bounty: 4 },
+    { t: 'kill', x: 4.5, y: 2.5, id: 105, kind: 'off_by_one', bounty: 5 },
+    { t: 'kill', x: 7, y: 7, id: 106, kind: 'bug', bounty: 3 },
   ];
   const { attacks, used } = planAttacks(ev, [f1]);
   const p = attacks.find((x) => x.a.k === 'shove')!;
@@ -497,7 +503,7 @@ test('떨어짐은 그 버그를 도구 반대쪽으로 민 밀치기에 붙는�
     const ev: GameEvent[] = [
       { t: 'shove', x: 4.5, y: 3.5, r: 1.1 },
       { t: 'shove', x: 4.5, y: 1.5, r: 1.1 },
-      { t: 'fall', x: 4.5, y: 2.5, dx, dy, kind: 'bug', bounty: 4 },
+      { t: 'fall', x: 4.5, y: 2.5, dx, dy, id: 107, kind: 'bug', bounty: 4 },
     ];
     const r = planAttacks(ev, [up, down]);
     return { hits: only(r.attacks, 'shove').map((a) => a.hits.map((h) => h.i)), used: [...r.used] };
@@ -762,8 +768,8 @@ test('너무 밀려 버린 밀치기 묶음: 거기 붙어 따로 그려지지 �
   const ev: GameEvent[] = [
     { t: 'slam', x: 4.5, y: 2.5, dx: 0, dy: -1, hazard: 'spike' },
     { t: 'shove', x: 4.5, y: 3.5, r: 1.1 },
-    { t: 'kill', x: 4.5, y: 2.5, kind: 'bug', bounty: 4 },
-    { t: 'fall', x: 3.5, y: 3.5, dx: -1, dy: 0, kind: 'off_by_one', bounty: 6 },
+    { t: 'kill', x: 4.5, y: 2.5, id: 108, kind: 'bug', bounty: 4 },
+    { t: 'fall', x: 3.5, y: 3.5, dx: -1, dy: 0, id: 109, kind: 'off_by_one', bounty: 6 },
   ];
   // 앞에 이것이 오고 뒤에 일이 많이 쌓였다
   const n = BACKLOG_N + 50;
@@ -827,3 +833,70 @@ test('체력 막대가 뒤 버그에 덮이는가: 흔들림 · 부딪힘을 뺀
   assert.ok(below.barCovered(0, spanOf, 1));
   assert.ok(!pair(80 / 16, 93 / 16).barCovered(0, spanOf, 1), '1px 넘게 떨어지면 맨 위로');
 });
+
+const enemyOf = (id: number, kind: EnemyId, hp: number, maxHp: number, dist = 3, age = 1, stunLeft = 0): Enemy => ({
+  id, kind, hp, maxHp, dist, slow: 1, burnDps: 0, burnLeft: 0, flash: 0, stunLeft, stunImmune: 0, age, knockImmune: 0,
+});
+
+test('lastLookOf: 일에 적힌 id 의 버그가 지난 프레임에 보인 모양 (얼음 · 체력 막대 · 반투명), 틀린 id 는 기본 모양', () => {
+  const c = new BugCache();
+  const ens = [enemyOf(10, 'bug', 5, 10), enemyOf(11, 'bug', 10, 10, 3, -1), enemyOf(12, 'boss_bug', 100, 100)];
+  c.add(10, 'bug', 1, 1, 10, 8, 3, 1, 1);
+  c.add(11, 'bug', 2, 1, 10, 8, 3, -1, 0);
+  c.add(12, 'boss_bug', 3, 1, 10, 8, 3, 1, 0);
+  assert.deepEqual(lastLookOf({ t: 'fall', id: 10 }, c, ens), { ice: true, hp: 0.5 });
+  assert.deepEqual(lastLookOf({ t: 'kill', id: 11 }, c, ens), { ice: false, ghost: true });
+  assert.deepEqual(lastLookOf({ t: 'kill', id: 12 }, c, ens), { ice: false, hp: 1 }, '보스는 다치지 않아도 막대');
+  for (const id of [99, -1, 1.5, '10', NaN, Infinity, null, undefined, [10], { v: 10 }]) {
+    assert.deepEqual(lastLookOf({ t: 'fall', id }, c, ens), {}, `id ${String(id)}`);
+  }
+  for (const ev of [null, undefined, 10, 'x']) assert.deepEqual(lastLookOf(ev, c, ens), {});
+  // 자리 번호의 버그가 다른 버그면 (그리는 목록과 어긋났으면) 기본 모양
+  assert.deepEqual(lastLookOf({ t: 'fall', id: 10 }, c, [ens[1]!, ens[0]!, ens[2]!]), {});
+});
+
+test('밀쳐 떨어진 버그: 서버 일의 id → 받은 일의 번호 (planAttacks 의 떨어짐) → 지난 프레임의 그 버그 모양', () => {
+  const map = 'devnull';
+  const s = newGame(map);
+  s.status = 'wave';
+  s.wave = 20;
+  s.money = 1e6;
+  s.queue = [{ at: 9999, kind: 'bug' }];
+  // 낭떠러지 (3, 0) 옆 길 (4, 0) 의 버그를 (5, 0) 의 force 가 왼쪽으로 밀친다
+  assert.ok(canBuildAt(s, 5, 0));
+  s.towers.push({ id: s.nextId++, kind: 'force', col: 5, row: 0, level: TOWERS.force.levels.length - 1, cd: 0, aim: 0 });
+  let at = -1;
+  for (let k = 0; k <= 500 && at < 0; k++) {
+    const [x, y] = pathPoint(map, k / 100);
+    if (Math.abs(x - 4.5) < 1e-9 && Math.abs(y - 0.5) < 1e-9) at = k / 100;
+  }
+  assert.ok(at >= 0);
+  // 얼고 다친 버그 하나와, 길 다른 곳의 버그 하나
+  const frozen = enemyOf(s.nextId++, 'typo', 4, 4 * 2, at, 1, 99);
+  s.enemies.push(frozen, enemyOf(s.nextId++, 'typo', 5, 5, 12));
+  const v = new View();
+  const send = (): void => v.push(JSON.parse(JSON.stringify(snapshotOf(s, 1, false, s.events.splice(0)))), 0);
+  send();
+  v.events.length = 0;
+  // 지난 프레임 (화면은 보간하지만 여기서는 받은 그대로)
+  const ens = s.enemies.map((e) => ({ ...e }));
+  const c = new BugCache();
+  for (const e of ens) {
+    const [x, y] = pathPoint(map, e.dist);
+    c.add(e.id, e.kind, x, y, 10, 8, e.dist, e.age, e.stunLeft);
+  }
+  let hit: { i: number } | undefined;
+  for (let k = 0; k < 60 && !hit; k++) {
+    for (let n = 0; n < 3; n++) step(s);
+    send();
+    for (const p of planAttacks(v.events, s.towers).attacks) if (p.a.k === 'shove') hit ??= p.a.hits.find((h) => h.hazard === 'fall');
+    if (!hit) v.events.length = 0;
+  }
+  assert.ok(hit, '떨어졌다');
+  const ev = v.events[hit.i]!;
+  assert.equal(ev.t, 'fall');
+  assert.equal((ev as { id?: unknown }).id, frozen.id);
+  assert.ok(!s.enemies.some((e) => e.id === frozen.id));
+  assert.deepEqual(lastLookOf(ev, c, ens), { ice: true, hp: 0.5 });
+});
+
