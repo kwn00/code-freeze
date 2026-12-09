@@ -152,6 +152,10 @@ test('머지 충돌은 쓰러지면 버그 둘로 갈라진다', () => {
   e.hp = 0;
   step(s);
   assert.equal(s.enemies.filter((x) => x.kind === 'bug').length, 2);
+  // 쓰러짐 일에는 그 버그의 id 가 적힌다 (화면이 그 버그의 마지막 모습을 그리려고. 3.1.0)
+  const kill = s.events.filter((x) => x.t === 'kill');
+  assert.deepEqual(kill.map((x) => x.id), [e.id]);
+  assert.ok(!s.enemies.some((x) => x.id === e.id), '갈라져 나온 버그는 새 id');
 });
 
 test('같은 입력이면 같은 결과 (결정론)', () => {

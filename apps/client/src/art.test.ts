@@ -1,7 +1,28 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ENEMY_IDS, MAX_STAR, TOWER_IDS } from '@code-freeze/shared';
-import { ENEMY_ART, PAL, TOWER_ART, PROD_SERVER, DEV, SHOT_ART, SPIKE_TILE, PACKAGE_BOX, TIER_CHARS, outlined, starBadge, tierArt, tierColor } from './art';
+import {
+  ENEMY_ART,
+  PAL,
+  TOWER_ART,
+  PROD_SERVER,
+  DEV,
+  SHOT_ART,
+  SPARK_ART,
+  SPIKE_TILE,
+  PACKAGE_BOX,
+  TIER_CHARS,
+  FX_ART,
+  FIRE_TOP,
+  TOWER_FIRE,
+  fliph,
+  outlined,
+  rot90,
+  starBadge,
+  tierArt,
+  tierColor,
+} from './art';
+import { tellFrame } from './attackfx';
 
 /** 그림이 네모이고 팔레트에 있는 글자만 쓰는지 */
 function wellFormed(name: string, rows: readonly string[]): void {
@@ -89,4 +110,74 @@ test('외곽선: 사방 한 칸씩 커지고, 칠한 칸 둘레만 k', () => {
   assert.deepEqual(outlined(['#']), ['kkk', 'k#k', 'kkk']);
   assert.deepEqual(outlined(['#..', '...', '...']), ['kkk..', 'k#k..', 'kkk..', '.....', '.....']);
   assert.deepEqual(outlined(['..']), ['....', '....', '....']);
+});
+
+test('공격 효과 그림 (3.1.0): 네모, 팔레트 글자, 칸 하나 (16×16) 안', () => {
+  const all: [string, readonly string[]][] = [...Object.entries(FX_ART), ...Object.entries(SPARK_ART).map(([k, v]) => [`spark ${k}`, v!] as [string, string[]])];
+  for (const [name, rows] of all) {
+    wellFormed(name, rows);
+    assert.ok(rows.length <= 16 && rows[0]!.length <= 16, `${name}: ${rows[0]!.length}×${rows.length}`);
+    assert.ok(rows.join('').replace(/[.k]/g, '').length > 0, `${name}: 칠한 칸이 있다`);
+  }
+  // 정해 둔 크기 (fxdraw.ts 가 이 크기로 자리를 잡는다)
+  const size = (id: keyof typeof FX_ART): string => `${FX_ART[id][0]!.length}×${FX_ART[id].length}`;
+  assert.equal(size('logLineA'), '13×5');
+  assert.equal(size('logLineB'), '13×5');
+  assert.equal(size('flameA'), '5×6');
+  assert.equal(size('packet'), '5×5');
+  assert.equal(size('pow'), '9×9');
+  assert.equal(size('paid'), '15×7');
+  // 버그에 붙는 불꽃은 바깥 줄이 외곽선 (버그 머리 위에 겹쳐 놓는다)
+  for (const id of ['flameA', 'flameB'] as const) assert.ok(/^[k.]+$/.test(FX_ART[id][FX_ART[id].length - 1]!), `${id} 아래 줄`);
+});
+
+test('돌리기 · 뒤집기: 네 번 돌리면 그대로, 두 번 뒤집으면 그대로, 돌린 장갑 · 되감기는 가로세로가 바뀐다', () => {
+  assert.deepEqual(rot90(['ab', 'cd']), ['ca', 'db']);
+  assert.deepEqual(fliph(['abc', 'de.']), ['cba', '.ed']);
+  for (const art of [FX_ART.fistR, FX_ART.rewindL, FX_ART.paid, TOWER_ART.force]) {
+    assert.deepEqual(rot90(rot90(rot90(rot90(art)))), [...art]);
+    assert.deepEqual(fliph(fliph(art)), [...art]);
+  }
+  const w = (r: readonly string[]): number => r[0]!.length;
+  for (const [a, b] of [
+    ['fistR', 'fistU'],
+    ['fistR', 'fistD'],
+    ['rewindL', 'rewindU'],
+    ['rewindL', 'rewindD'],
+  ] as const) {
+    assert.equal(w(FX_ART[a]), FX_ART[b].length, `${a} → ${b}`);
+    assert.equal(FX_ART[a].length, w(FX_ART[b]), `${a} → ${b}`);
+  }
+  assert.deepEqual(FX_ART.fistL, fliph(FX_ART.fistR));
+  assert.deepEqual(FX_ART.rewindR, fliph(FX_ART.rewindL));
+});
+
+test('공격 장면 (도구 위에 덧그림): 도구마다 있고, 14×16, 책상은 건드리지 않고, 도구 그림 밖으로는 정해 둔 곳만', () => {
+  for (const id of TOWER_IDS) {
+    const frames = TOWER_FIRE[id];
+    assert.ok(frames.length >= 1, `${id} 장면`);
+    // 움찔하는 동안 쓰는 장면 번호가 모두 있다 (방화벽 흔들림 · 바운티 반짝임은 0 번)
+    for (let t = 0; t < 400; t += 5) assert.ok(tellFrame(id, t) < frames.length, `${id} ${t}ms`);
+    frames.forEach((f, n) => {
+      wellFormed(`${id} 장면 ${n}`, f);
+      assert.equal(f.length, 14 + FIRE_TOP, `${id} 장면 ${n} 높이`);
+      assert.equal(f[0]!.length, 14, `${id} 장면 ${n} 폭`);
+      let painted = 0;
+      f.forEach((row, y) => {
+        const sy = y - FIRE_TOP;
+        for (let x = 0; x < row.length; x++) {
+          if (row[x] === '.') continue;
+          painted++;
+          // 책상 (아래 두 줄) 은 ★ 색이라 건드리지 않는다: 장면 한 벌로 모든 ★ 에 쓴다
+          assert.ok(sy < 12, `${id} 장면 ${n}: 책상 (${x}, ${sy})`);
+          if (sy < 0) continue;
+          const base = TOWER_ART[id][sy]![x]!;
+          const beak = id === 'duck' && x >= 10 && x <= 13 && sy >= 3 && sy <= 7;
+          const flare = id === 'firewall' && x >= 2 && x <= 11 && sy <= 4;
+          assert.ok(base !== '.' || beak || flare, `${id} 장면 ${n}: 그림 밖 (${x}, ${sy})`);
+        }
+      });
+      assert.ok(painted > 0, `${id} 장면 ${n} 이 비었다`);
+    });
+  }
 });
