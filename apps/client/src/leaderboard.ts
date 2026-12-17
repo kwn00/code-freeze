@@ -169,6 +169,29 @@ export function boardKey(season: number, map: MapId, view: 'best' | 'all'): stri
   return `${season}:${map}:${view}`;
 }
 
+/** '모든 판' 에서 접어 두는 짧은 판: 프리즈를 못 하고 이만큼 이하의 스프린트에서 끝난 판 (다시 시작하며 생긴 기록이 대부분이다) */
+export const SHORT_RUN = 2;
+
+/** 짧은 판인지 (화면에서만 접는다. 기록은 서버에 그대로 있고 순위도 서버가 매긴 그대로다) */
+export function isShortRun(e: Pick<LeaderboardEntry, 'won' | 'cleared'>): boolean {
+  return !e.won && e.cleared <= SHORT_RUN;
+}
+
+/**
+ * 보여 줄 줄 (3.2.0). '모든 판' 에서만 짧은 판을 접는다 (사람별 최고는 그대로). 방금 세운 내 기록(mineRank)은 짧아도 보인다.
+ * hidden: 접은 줄 수 (펼치는 버튼에 쓴다)
+ */
+export function visibleEntries(entries: readonly LeaderboardEntry[], view: 'best' | 'all', showShort: boolean, mineRank = -1): { shown: LeaderboardEntry[]; hidden: number } {
+  if (view !== 'all' || showShort) return { shown: [...entries], hidden: 0 };
+  const shown = entries.filter((e) => !isShortRun(e) || e.rank === mineRank);
+  return { shown, hidden: entries.length - shown.length };
+}
+
+/** 접기 버튼의 글 */
+export function shortToggleText(hidden: number, showShort: boolean): string {
+  return showShort ? `스프린트 ${SHORT_RUN} 이하에서 끝난 짧은 판 접기` : `스프린트 ${SHORT_RUN} 이하에서 끝난 짧은 판 ${hidden}개를 접어 뒀어요 · 펼치기`;
+}
+
 /** 이 순위표에서 강조할 내 기록의 순위 (-1 = 없음). 내 기록은 지금 시즌의, 그 판을 한 맵의 순위표에만 있다 */
 export function mineRankOn(mine: MyPlace | null, data: Pick<LeaderboardResponse, 'season' | 'current' | 'map' | 'entries'>): number {
   if (!mine || data.season !== data.current || data.map !== mine.map) return -1;
@@ -254,6 +277,10 @@ export class Leaderboard {
   private cache = new Map<string, { at: number; data: LeaderboardResponse }>();
   /** 보기: 사람별 최고 기록(기본) / 모든 판 */
   private view: 'best' | 'all' = 'best';
+  /** '모든 판' 에서 짧은 판을 펼쳐 보는 중 (열 때마다 접은 채로) */
+  private showShort = false;
+  /** 마지막으로 그린 순위표 (짧은 판을 펼치고 접을 때 다시 받지 않고 그린다) */
+  private shownData: LeaderboardResponse | null = null;
   private readonly viewBtns = document.getElementById('board-views') as HTMLElement;
   /** 보고 있는 시즌 (null = 지금 시즌) */
   private season: number | null = null;
@@ -322,6 +349,7 @@ export class Leaderboard {
     }
     this.season = null; // 열 때는 지금 시즌의 사람별 최고 기록부터
     this.view = 'best';
+    this.showShort = false;
     this.map = map;
     this.paintMaps(map);
     void this.load(false);
@@ -429,6 +457,7 @@ export class Leaderboard {
   }
 
   private render(data: LeaderboardResponse): void {
+    this.shownData = data;
     this.body.removeAttribute('aria-busy');
     this.renderTabs(data);
     this.renderViews(data);
@@ -448,11 +477,12 @@ export class Leaderboard {
       return;
     }
     const mineRank = mineRankOn(this.mine, data);
+    const { shown, hidden } = visibleEntries(data.entries, data.view, this.showShort, mineRank);
     const list = node('ol', 'rows');
     list.setAttribute('aria-label', listLabel(data));
     let mineRow: HTMLElement | null = null;
     const seen = { towers: false, stars: false, levels: false, deck: false };
-    for (const e of data.entries) {
+    for (const e of shown) {
       const li = node('li', `row${e.won ? ' row--won' : ''}`);
       const rank = node('span', `row__rank${e.rank <= 3 ? ` row__rank--${e.rank}` : ''}`, String(e.rank));
       const name = node('span', 'row__names');
@@ -480,7 +510,19 @@ export class Leaderboard {
       }
       list.append(li);
     }
-    this.body.replaceChildren(list);
+    this.body.replaceChildren(shown.length ? list : node('p', 'board__msg', `스프린트 ${SHORT_RUN} 이하에서 끝난 짧은 판만 있어요.`));
+    // 짧은 판을 접었으면(또는 펼쳐 보는 중이면) 펼치기 · 접기 버튼 (순위 번호는 서버가 매긴 그대로라 접은 자리는 건너뛴다)
+    if (data.view === 'all' && (hidden > 0 || (this.showShort && data.entries.some(isShortRun)))) {
+      const b = node('button', 'link board__short', shortToggleText(hidden, this.showShort));
+      b.type = 'button';
+      b.setAttribute('aria-expanded', String(this.showShort));
+      b.addEventListener('click', () => {
+        this.showShort = !this.showShort;
+        if (this.shownData) this.render(this.shownData);
+        (this.body.querySelector('.board__short') as HTMLElement | null)?.focus();
+      });
+      this.body.append(b);
+    }
     this.body.append(node('p', 'board__legend', legendText(seen)));
     this.body.scrollTop = 0;
     mineRow?.scrollIntoView({ block: 'nearest' });
