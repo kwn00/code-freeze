@@ -22,6 +22,15 @@ export interface RunRecord extends BoardEntry {
 }
 
 export type BoardView = 'best' | 'all';
+
+/**
+ * 순위표 저장소 상태 (`/healthz`). DB 에 따로 묻지 않고 마지막 불러오기 · 저장 결과로만 정한다.
+ * - memory: 기록이 서버 메모리에만 있다 (DATABASE_URL 이 없거나 저장소를 열지 못함). 재시작하면 사라진다
+ * - connecting: DB 에서 처음 불러오는 중
+ * - ok: 불러오기와 마지막 저장이 됐다
+ * - retrying: 불러오기나 저장이 실패해 15초마다 다시 시도하는 중 (그동안 기록은 메모리에 쌓인다)
+ */
+export type StoreState = 'memory' | 'connecting' | 'ok' | 'retrying';
 export const BOARD_VIEWS: readonly BoardView[] = ['best', 'all'];
 
 export interface LeaderboardStore {
@@ -116,6 +125,10 @@ export class Leaderboard {
   private pending: RunRecord[] = [];
   private retry: NodeJS.Timeout | null = null;
   ready = false;
+  /** 처음 불러오기가 한 번이라도 실패했다 (성공하면 ready 가 된다) */
+  private loadFailed = false;
+  /** 마지막 저장이 실패했고, 아직 남은 기록을 다 쓰지 못했다 */
+  private saveFailing = false;
 
   constructor(
     private readonly store: LeaderboardStore,
@@ -124,6 +137,18 @@ export class Leaderboard {
 
   get persistent(): boolean {
     return this.store.persistent;
+  }
+
+  /** 저장소 상태 (`/healthz`). DB 에 묻지 않는다 */
+  get storeState(): StoreState {
+    if (!this.store.persistent) return 'memory';
+    if (this.saveFailing || (!this.ready && this.loadFailed)) return 'retrying';
+    return this.ready ? 'ok' : 'connecting';
+  }
+
+  /** 아직 저장소에 쓰지 못한 기록 수 */
+  get unsaved(): number {
+    return this.pending.length;
   }
 
   private board(map: MapId): Board {
@@ -143,6 +168,7 @@ export class Leaderboard {
       }
       this.ready = true;
     } catch (err) {
+      this.loadFailed = true;
       console.error('[leaderboard] 불러오기 실패, 다시 시도합니다', err instanceof Error ? err.message : err);
       setTimeout(() => void this.init(), RETRY_MS).unref();
     }
@@ -268,7 +294,9 @@ export class Leaderboard {
         await this.store.save(this.pending[0]!);
         this.pending.shift();
       }
+      this.saveFailing = false;
     } catch (err) {
+      this.saveFailing = true;
       console.error('[leaderboard] 저장 실패, 다시 시도합니다', err instanceof Error ? err.message : err);
       if (!this.retry) {
         this.retry = setTimeout(() => {
