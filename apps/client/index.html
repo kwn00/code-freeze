@@ -7,6 +7,22 @@
     <meta name="description" content="npm install 로 무작위 도구를 깔고 git merge 로 합쳐서 prod 로 몰려오는 버그를 막는 개발자 픽셀아트 랜덤 디펜스" />
     <title>CODE FREEZE</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <!-- 홈 화면에 추가 (3.2.0) -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-title" content="CODE FREEZE" />
+    <!-- 링크 미리보기 (3.2.0). 미리보기를 만드는 쪽(메신저 등)은 그림 주소가 전체 주소여야 읽는 곳이 많다 -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="CODE FREEZE" />
+    <meta property="og:title" content="CODE FREEZE" />
+    <meta property="og:description" content="코드 프리즈 전날 밤, prod 를 지켜라. npm install 로 깔고 git merge 로 합쳐서 버그를 막는 픽셀 디펜스" />
+    <meta property="og:url" content="https://code-freeze.onrender.com/" />
+    <meta property="og:image" content="https://code-freeze.onrender.com/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="CODE FREEZE: 코드 프리즈 전날 밤, prod 를 지켜라" />
+    <meta property="og:locale" content="ko_KR" />
+    <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body>
     <div id="app" class="app">
@@ -20,6 +36,10 @@
       <main class="stage" id="stage">
         <canvas id="game" aria-label="게임 화면"></canvas>
         <p id="banner" class="banner hidden" role="status"></p>
+        <div id="coach" class="coach hidden" role="status">
+          <p id="coach-text" class="coach__text"></p>
+          <button id="btn-coach-off" class="coach__off" type="button" aria-label="첫 판 안내 끄기" title="안내 끄기">✕</button>
+        </div>
       </main>
 
       <footer class="dock">

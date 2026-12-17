@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DECK_SIZE, DEFAULT_DECK, DEFAULT_MAP, MAP_IDS, MAPS, MAX_STAR, TOWER_IDS, TOWERS, deckIndexOf } from '@code-freeze/shared';
-import { boardKey, checkBoard, checkEntry, clock, emptyText, findMine, legendText, listLabel, mineRankOn, towerGroups, usesStars, type MyPlace } from './leaderboard';
+import { SHORT_RUN, boardKey, checkBoard, checkEntry, clock, emptyText, findMine, isShortRun, legendText, listLabel, mineRankOn, shortToggleText, towerGroups, usesStars, visibleEntries, type MyPlace } from './leaderboard';
 
 const ok = { rank: 1, name: '버그헌터', cleared: 10, lives: 5, kills: 300, won: true, endedAt: 1, towers: [[0, 2]], version: '0.1.1' };
 
@@ -151,4 +151,30 @@ test('순위표 풀이는 목록에 보이는 것만 (★ · 지난 시즌 단�
   const s3 = legendText({ towers: true, stars: true, levels: false, deck: true });
   assert.ok(s3.includes('★') && s3.includes('📦') && s3.includes('package.json'));
   assert.ok(legendText({ towers: true, stars: true, levels: true, deck: false }).includes('지난 시즌'));
+});
+
+test('모든 판: 스프린트 2 이하에서 끝난 짧은 판은 화면에서만 접는다 (사람별 최고 · 순위 번호 · 내 기록은 그대로)', () => {
+  const a = { ...ok, won: false, towers: undefined, version: undefined };
+  const rows = [
+    { ...a, rank: 1, cleared: 30, won: true },
+    { ...a, rank: 2, cleared: 19 },
+    { ...a, rank: 3, cleared: SHORT_RUN + 1 },
+    { ...a, rank: 4, cleared: SHORT_RUN },
+    { ...a, rank: 5, cleared: 1 },
+  ];
+  assert.equal(isShortRun(rows[2]!), false);
+  assert.equal(isShortRun(rows[3]!), true);
+  assert.equal(isShortRun({ won: true, cleared: 1 }), false); // 프리즈 성공은 짧지 않다 (지난 시즌의 짧은 프리즈 포함)
+  const all = visibleEntries(rows, 'all', false);
+  assert.deepEqual(all.shown.map((e) => e.rank), [1, 2, 3]);
+  assert.equal(all.hidden, 2);
+  // 받은 목록은 건드리지 않는다
+  assert.equal(rows.length, 5);
+  // 펼치면 모두, 사람별 최고는 늘 모두
+  assert.equal(visibleEntries(rows, 'all', true).shown.length, 5);
+  assert.deepEqual(visibleEntries(rows, 'best', false), { shown: rows, hidden: 0 });
+  // 방금 세운 내 기록은 짧아도 보인다
+  assert.deepEqual(visibleEntries(rows, 'all', false, 5).shown.map((e) => e.rank), [1, 2, 3, 5]);
+  assert.ok(shortToggleText(2, false).includes('2개'));
+  assert.ok(shortToggleText(0, true).includes('접기'));
 });

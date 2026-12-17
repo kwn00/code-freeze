@@ -50,11 +50,13 @@ import { tierColor } from './art';
 import { Audio } from './audio';
 import { DeckPicker } from './deckpick';
 import { DECK_KEY, buffedBy, deckHint, installInfo, slotInfos, sortDeck, storedDeck, type InstallBlock } from './kit';
+import { COACH_KEY, COACH_STEPS, COACH_TEXT, STAR_MS, coachStep, coachWanted, finishedSteps, type CoachStep } from './coach';
 import { Leaderboard } from './leaderboard';
 import { mapName, storedMap } from './maps';
 import { MapPicker } from './picker';
 import { rankText } from './result';
 import { Net } from './net';
+import { connectingText } from './netmsg';
 import { Pending } from './pending';
 import { Renderer, type Preview } from './render';
 import { shoveSpotRows, shoveTargets, type ShoveHint } from './shove';
@@ -130,6 +132,42 @@ function setText(el: HTMLElement, text: string): void {
 function setOff(el: HTMLElement, off: boolean): void {
   el.classList.toggle('is-off', off);
   setAttr(el, 'aria-disabled', String(off));
+}
+
+// ── 첫 판 안내 (3.2.0. coach.ts) ──
+// 새 소식이 뜨기 전에 정한다: 처음 온 사람만. 정했으면 남겨 둔다 (첫 판 도중에 새로 고쳐도 이어서)
+let coachOn = coachWanted(store(COACH_KEY), store('cf-seen-version'), store('cf-name'));
+if (coachOn) store(COACH_KEY, 'todo');
+const coachDone = new Set<CoachStep>();
+let coachShown: CoachStep | null = null;
+let coachStarAt = 0;
+function endCoach(): void {
+  coachOn = false;
+  coachShown = null;
+  store(COACH_KEY, 'done');
+  $('coach').classList.add('hidden');
+}
+$('btn-coach-off').addEventListener('click', () => endCoach());
+/** 상태가 올 때마다: 끝난 안내를 지우고, 지금 할 안내 하나를 무대 위에 */
+function refreshCoach(s: ViewState | null, pairs: boolean): void {
+  if (!coachOn) return;
+  if (!s || !playing) {
+    $('coach').classList.add('hidden');
+    return;
+  }
+  for (const k of finishedSteps(s)) coachDone.add(k);
+  // ★ 안내는 할 일이 없으니 잠깐 보여 주고 끝낸다
+  if (coachShown === 'star' && performance.now() - coachStarAt >= STAR_MS) coachDone.add('star');
+  // 첫 판이 끝났거나 안내를 다 했으면 끝 (다음 판부터는 보이지 않는다)
+  if (isOver(s) || COACH_STEPS.every((k) => coachDone.has(k))) return endCoach();
+  const step = coachStep(s, pairs, coachDone);
+  if (step === 'star' && coachShown !== 'star') {
+    coachStarAt = performance.now();
+    window.setTimeout(() => refreshUi(), STAR_MS + 50);
+  }
+  coachShown = step;
+  $('coach').classList.toggle('hidden', !step);
+  if (step) setText($('coach-text'), COACH_TEXT[step]);
 }
 
 // ── 타이틀 ──
@@ -372,6 +410,8 @@ function refreshUi(): void {
   else if (paired.size) setHint('✨ 합칠 수 있는 짝이 있어요: 도구를 누르고 git merge', '✨ 합칠 짝이 있어요', true);
   else setHint('빈칸을 누르면 📦 npm install · 도구를 누르면 합치기 · 옮기기', '빈칸을 누르면 도구가 깔려요', false);
 
+  refreshCoach(s, paired.size > 0);
+
   // 둘은 같은 칸에 겹쳐 있다: 보이지만 않게 해서 독의 높이가 바뀌지 않게 한다 (맵 크기가 흔들리지 않게)
   $('tower-panel').classList.toggle('is-away', !t);
   $('deck-bar').classList.toggle('is-away', !!t);
@@ -578,7 +618,7 @@ function startGame(): void {
   }
   store('cf-name', myName);
   nameInput.value = myName;
-  setTitleStatus('서버에 연결하는 중… (잠든 서버는 깨는 데 1분쯤 걸려요)');
+  setTitleStatus(connectingText(0, navigator.onLine !== false, false));
   connecting = true;
   refreshStart();
   net.start(myName, titlePicker.value, deck);
@@ -784,23 +824,48 @@ function showResult(r: RunResult): void {
 }
 
 // ── 서버 메시지 ──
+/** 마지막으로 받은 연결 상태 (오래 붙지 못하면 글을 바꾸려고 잠깐씩 다시 쓴다) */
+let netShown: { st: 'connecting' | 'offline'; why?: string } | null = null;
+/** 연결 상태 글: 연결하는 중이면 기다린 시간과 브라우저의 온라인 여부로 글을 고른다 (netmsg.ts) */
+function paintNet(): void {
+  if (!netShown) return;
+  const { st, why } = netShown;
+  const waitText = connectingText(net.waited, navigator.onLine !== false, playing);
+  if (!playing) {
+    const text = why ?? (st === 'connecting' ? waitText : '연결이 끊겼어요');
+    if ($('status-text').textContent !== text) setTitleStatus(text);
+    return;
+  }
+  const el = $('net-text');
+  setText(el, why ?? waitText);
+  el.classList.remove('hidden');
+}
 net.onStatus = (st, why) => {
   const el = $('net-text');
   if (st === 'online') {
+    netShown = null;
     connecting = false;
     refreshStart();
     el.classList.add('hidden');
     return;
   }
+  netShown = { st, why };
+  paintNet();
   if (!playing) {
-    setTitleStatus(why ?? (st === 'connecting' ? '서버에 연결하는 중… (잠든 서버는 깨는 데 1분쯤 걸려요)' : '연결이 끊겼어요'));
     connecting = st === 'connecting';
     refreshStart();
-    return;
   }
-  el.textContent = why ?? '연결이 끊겼어요. 다시 연결하는 중…';
-  el.classList.remove('hidden');
 };
+// 잠든 서버를 깨우는 요청은 1분 가까이 답이 없을 수 있다: 그동안에도 글이 시간에 맞게 바뀌게
+window.setInterval(() => {
+  if (netShown?.st === 'connecting') paintNet();
+}, 5000);
+// 브라우저가 오프라인 · 온라인을 알려 주면 글을 바로 바꾸고, 다시 온라인이면 기다리지 않고 다시 시도한다
+window.addEventListener('offline', () => paintNet());
+window.addEventListener('online', () => {
+  paintNet();
+  net.nudge();
+});
 
 /** 서버가 알려 준 지금 판의 package.json 을 고르는 칸에도 (이어 하기로 다른 덱의 판을 이어 가는 때 등. 고치는 중에는 건드리지 않는다) */
 function syncDeck(deck: readonly TowerId[]): void {

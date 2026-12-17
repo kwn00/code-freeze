@@ -159,6 +159,47 @@ body {
   }
 }
 
+/* 첫 판 안내 (3.2.0): 무대 위쪽에 한 줄. 맵은 누를 수 있게 글은 누름을 받지 않고, 끄기 버튼만 받는다 */
+.coach {
+  position: absolute;
+  left: 50%;
+  top: 8px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  padding: 6px 4px 6px 10px;
+  color: var(--yellow);
+  background: rgba(var(--shade-rgb), 0.9);
+  box-shadow: 0 0 0 var(--px) var(--line), 0 0 0 calc(var(--px) * 2) var(--yellow);
+  pointer-events: none;
+  animation: pop 0.25s steps(3);
+}
+.coach__text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: keep-all;
+}
+.coach__off {
+  flex: none;
+  pointer-events: auto;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 4px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.coach__off:focus-visible {
+  outline: var(--px) solid var(--yellow);
+}
+
 /* ── 아래 독 ── */
 .dock {
   display: flex;
@@ -738,6 +779,19 @@ body {
   font-size: 10px;
   color: var(--muted);
   white-space: nowrap;
+}
+/* 3.2.0: '모든 판' 에서 접어 둔 짧은 판 펼치기 · 접기 */
+.board__short {
+  display: block;
+  margin: 8px auto 0;
+  min-height: 24px;
+  font-size: 11px;
+  text-align: center;
+  word-break: keep-all;
+}
+.board__short:focus-visible {
+  outline: var(--px) solid var(--yellow);
+  outline-offset: var(--px);
 }
 .board__legend {
   margin: 8px 4px 0;

@@ -26,7 +26,12 @@ export class Net {
   private timer = 0;
   private name = '';
   onMessage: (m: ServerMsg) => void = () => {};
-  onStatus: (s: NetStatus, why?: string) => void = () => {};
+  /** waited: 'connecting' 일 때 붙지 못한 채 지난 시간 (ms. 마지막으로 붙어 있던 때 또는 연결을 시작한 때부터) */
+  onStatus: (s: NetStatus, why?: string, waited?: number) => void = () => {};
+  /** 붙지 못한 채 기다리기 시작한 때 (performance.now. 붙어 있으면 null) */
+  private since: number | null = null;
+  /** 다시 시도를 기다리는 중 (nudge 가 앞당긴다) */
+  private waiting = false;
 
   get resumeKey(): string | null {
     return storage()?.getItem(RESUME_KEY) ?? null;
@@ -79,8 +84,30 @@ export class Net {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
   }
 
+  /** 붙지 못한 채 지난 시간 (붙어 있으면 0) */
+  get waited(): number {
+    return this.since === null ? 0 : performance.now() - this.since;
+  }
+
+  /**
+   * 브라우저가 다시 온라인이 되었다: 다시 시도를 기다리는 중이면 바로 시도한다 (최대 10초를 기다리지 않게).
+   * 시도하는 중이거나 붙어 있으면 아무것도 하지 않는다
+   */
+  nudge(): void {
+    if (this.stopped || !this.waiting) return;
+    window.clearTimeout(this.timer);
+    this.waiting = false;
+    void this.open();
+  }
+
+  private status(s: NetStatus, why?: string): void {
+    if (s === 'online') this.since = null;
+    else if (this.since === null) this.since = performance.now();
+    this.onStatus(s, why, this.waited);
+  }
+
   private async open(): Promise<void> {
-    this.onStatus('connecting');
+    this.status('connecting');
     let token: string;
     try {
       const res = await fetch('/api/session', { method: 'POST' });
@@ -110,13 +137,13 @@ export class Net {
       if (m.t === 'welcome') {
         this.retry = 0;
         this.resumeKey = typeof m.resume === 'string' ? m.resume : null;
-        this.onStatus('online');
+        this.status('online');
       }
       if (m.t === 'error') {
         if (m.code === 'resume_failed') this.resumeKey = null; // 다음 시도는 새 판으로
         if (FATAL.has(m.code)) {
           this.stopped = true;
-          this.onStatus('offline', m.message);
+          this.status('offline', m.message);
         }
       }
       this.onMessage(m);
@@ -130,9 +157,13 @@ export class Net {
 
   private later(): void {
     if (this.stopped) return;
-    this.onStatus('connecting');
+    this.status('connecting');
     const wait = Math.min(10_000, 500 * 2 ** this.retry++);
     window.clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => void this.open(), wait);
+    this.waiting = true;
+    this.timer = window.setTimeout(() => {
+      this.waiting = false;
+      void this.open();
+    }, wait);
   }
 }
