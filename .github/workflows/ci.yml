@@ -1,0 +1,47 @@
+name: ci
+
+# PR 과 main 푸시마다 타입 검사 · 단위 테스트 · 클라이언트 빌드를 돌린다 (CLAUDE.md 의 "검증" 과 같은 명령).
+# - 배포는 하지 않는다. 배포는 Render 가 main 푸시를 보고 따로 한다.
+# - 저장소를 읽기만 한다 (contents: read). 비밀값을 쓰지 않는다.
+# - DB 테스트(store-postgres.test.ts)는 TEST_DATABASE_URL 이 없으면 건너뛴다. 여기서는 넣지 않는다 (운영 DB 에 닿지 않게).
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # PR 에 새 커밋이 오면 앞의 검사는 멈춘다. main 은 커밋마다 끝까지 돈다
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 코드 받기
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Node 22
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      # Render 와 같은 설치 명령 (빌드에 Vite 같은 개발 의존성이 필요하다)
+      - name: 설치
+        run: npm ci --include=dev
+
+      - name: 타입 검사
+        run: npm run typecheck
+
+      - name: 단위 테스트
+        run: npm test
+
+      - name: 클라이언트 빌드
+        run: npm run build
