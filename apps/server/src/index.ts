@@ -2,7 +2,7 @@
  * 서버 진입점: 화면 파일 · API · WebSocket 을 한 프로세스가 모두 서빙한다 (Render 무료 플랜 한 대).
  *
  * HTTP
- *   GET  /healthz          살아 있는지 + 버전 (배포 확인용)
+ *   GET  /healthz          살아 있는지 + 버전 + 순위표 저장소 상태 (배포 · 운영 확인용. DB 에 묻지 않는다)
  *   POST /api/session      1회용 세션 토큰 (IP 당 제한)
  *   GET  /api/leaderboard  읽기 전용 순위표 (메모리에서 답한다. ?season=N&map=ID&view=best|all)
  *   GET  그 밖             apps/client/dist 의 화면 파일
@@ -141,7 +141,9 @@ function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string
 function handleRequest(req: IncomingMessage, res: ServerResponse): void {
   const pathname = pathnameOf(req.url);
   if (pathname === null) return json(res, 400, { error: 'bad_request' });
-  if (pathname === '/healthz') return json(res, 200, { ok: true, games: games.count, version: APP_VERSION });
+  // Render 의 헬스 체크 주소다. DB 가 죽어도 게임은 도니까 늘 200 이고, DB 에 묻지 않는다 (Neon 을 깨우지 않게).
+  // db: 마지막 불러오기 · 저장 결과 (leaderboard.ts StoreState), unsaved: 아직 DB 에 쓰지 못한 기록 수. 주소 · 에러 원문은 내보내지 않는다
+  if (pathname === '/healthz') return json(res, 200, { ok: true, games: games.count, version: APP_VERSION, db: leaderboard.storeState, unsaved: leaderboard.unsaved });
   if (pathname === '/api/session') {
     if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' });
     if (!originAllowed(req)) return json(res, 403, { error: 'forbidden_origin' });

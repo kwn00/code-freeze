@@ -622,6 +622,53 @@ test('리더보드: 종료할 때 돌고 있던 저장을 기다리고 남은 �
   assert.equal(closed, true);
 });
 
+test('healthz: 저장소 상태는 DB 에 묻지 않고 마지막 불러오기 · 저장 결과로 정한다', async () => {
+  // DATABASE_URL 이 없으면 메모리
+  const mem = new Leaderboard(new MemoryStore(), 3);
+  assert.equal(mem.storeState, 'memory');
+  await mem.init();
+  assert.equal(mem.storeState, 'memory', '불러와도 메모리는 메모리');
+
+  let failLoad = true;
+  let failSave = true;
+  let asked = 0;
+  const store = {
+    persistent: true,
+    top: async () => {
+      asked++;
+      if (failLoad) throw new Error('postgres://user:secret@host/db 연결 실패');
+      return [];
+    },
+    seasons: async () => [],
+    save: async () => {
+      if (failSave) throw new Error('db down');
+    },
+    close: async () => {},
+  };
+  const lb = new Leaderboard(store as never, 3);
+  assert.equal(lb.storeState, 'connecting', '처음 불러오기 전');
+  await lb.init();
+  assert.equal(lb.storeState, 'retrying', '불러오기 실패 → 다시 시도 중');
+  const before = asked;
+  assert.equal(lb.storeState, 'retrying');
+  assert.equal(asked, before, '상태를 볼 때 저장소에 묻지 않는다');
+  failLoad = false;
+  await lb.init();
+  assert.equal(lb.storeState, 'ok', '다시 불러오면 ok');
+
+  // 저장이 실패하면 retrying, 못 쓴 기록 수를 센다
+  const base = { map: 'main' as const, won: false, lives: 5, kills: 10, time: 100, simSeconds: 100, wallSeconds: 100, cleared: 2, towers: [] as [number, number][], deck: DECK_IX };
+  lb.record({ ...base, name: 'a' });
+  await lb.flush();
+  assert.equal(lb.storeState, 'retrying');
+  assert.equal(lb.unsaved, 1);
+  failSave = false;
+  await lb.flush();
+  assert.equal(lb.storeState, 'ok', '남은 기록을 다 쓰면 ok');
+  assert.equal(lb.unsaved, 0);
+  await lb.close();
+});
+
 test('판 하나의 오류는 그 판만 닫고 소켓 정리 콜백을 부른다', () => {
   const expired: string[] = [];
   const m = new GameManager((_g, why) => expired.push(why));
