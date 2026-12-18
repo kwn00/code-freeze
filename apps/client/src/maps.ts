@@ -29,11 +29,11 @@ export function stepMap(map: MapId, key: string): MapId | null {
  * 맵의 작은 그림: 글자 격자 (art.ts 와 같은 방식. 글자 하나 = 픽셀 하나, 색은 PAL, '.' 은 투명).
  * 칸 하나 = t 픽셀. 바닥은 투명(뒤의 배경색), 칸 귀퉁이에 점 'd'.
  * 길은 외곽선 'k' 안에 밝은 줄 'n' (t 가 3 보다 작으면 외곽선 없이), 버그가 들어오는 첫 칸의 줄은 'r',
- * prod 서버는 'k' 테두리 안에 'u'.
+ * prod 서버는 'k' 테두리 안에 'u' (고리 맵은 prod 가 없다).
  * 낭떠러지(2.2.0)는 'd' 로 두른 검은 구멍 'k', 가시는 'e' 와 'k' 의 바둑판 (가운데는 늘 'e').
  */
 export function mapThumb(map: MapId, t: number): string[] {
-  const { path, tiles, prod, pits, spikes } = mapGeo(map);
+  const { path, tiles, prod, pits, spikes, loop } = mapGeo(map);
   const W = COLS * t;
   const H = ROWS * t;
   const g: string[][] = Array.from({ length: H }, () => Array<string>(W).fill('.'));
@@ -78,7 +78,8 @@ export function mapThumb(map: MapId, t: number): string[] {
   // 버그가 들어오는 곳: 맵 바깥의 첫 점에서 맵 안의 첫 칸까지
   const [sx, sy] = path[0]!;
   bar(path[0]!, [Math.min(COLS - 1, Math.max(0, sx)), Math.min(ROWS - 1, Math.max(0, sy))], 'r');
-  // prod 서버
+  // prod 서버 (고리 맵은 prod 가 없다: 고리가 끝없이 이어진다. 4.0.0)
+  if (loop) return g.map((r) => r.join(''));
   const [pc, pr] = prod;
   fill(pc, pr, 'k');
   const o = t >= 3 ? 1 : 0;

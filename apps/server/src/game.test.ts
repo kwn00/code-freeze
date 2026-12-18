@@ -12,10 +12,11 @@ import {
   ROWS,
   START_MONEY,
   TOWERS,
-  TOWER_IDS,
+  DECK_TOWER_IDS, TOWER_IDS,
   ULIMIT,
   UPDATE,
   canBuildAt,
+  auditCost,
   canMerge,
   deckIndexOf,
   deckOfIndex,
@@ -46,7 +47,7 @@ type Ranked = { rank: number | null; best: number | null } | null;
 /** 기본 package.json 의 도구 번호 */
 const DECK_IX = deckIndexOf(DEFAULT_DECK);
 /** 가장 큰 번호 DECK_SIZE 개 (새 도구 coffee·bounty 가 들어 있다) */
-const TOP_IX = TOWER_IDS.map((_, i) => i).slice(-DECK_SIZE);
+const TOP_IX = DECK_TOWER_IDS.map((_, i) => i).slice(-DECK_SIZE);
 
 function setup(record: (r: RunReport) => Promise<Ranked> = async () => null, opts: { map?: MapId; deck?: readonly TowerId[]; rng?: Rng } = {}) {
   const out: ServerMsg[] = [];
@@ -92,7 +93,7 @@ test('클라이언트는 의도만 보내고, 돈과 무엇이 나올지는 서�
   assert.equal(last().towers.length, 1);
   const [id, kind, col, row, level] = last().towers[0]!;
   assert.deepEqual([col, row, level], [spot[0], spot[1], 0], '칸을 주지 않으면 서버가 고른 다음 자리에 ★1');
-  assert.ok(DEFAULT_DECK.includes(TOWER_IDS[kind]!), 'package.json 의 도구');
+  assert.ok(DEFAULT_DECK.includes(DECK_TOWER_IDS[kind]!), 'package.json 의 도구');
   assert.equal(g.state.towers[0]!.id, id);
   // 길 위, 이미 깐 칸은 서버가 무시한다
   const path = blockedCell(g.state);
@@ -132,6 +133,80 @@ test('3.0.0: ulimit 만큼만 서 있을 수 있고, 지우면 다시 깔 수 �
   g.handle({ t: 'install' });
   assert.equal(g.state.towers.length, ULIMIT);
   assert.equal(g.state.installs, ULIMIT + 1);
+});
+
+test('4.0.0: npm audit fix --force 는 서버가 뽑고 판정한다 (값 · ★6 · 없는 도구)', () => {
+  // 깔기 0, 그다음 0 → 붙는다 (40% 아래), 그다음 99 → 안 붙고 다른 종류의 첫 번째(0)
+  const rolls = [0, 0, 99, 0];
+  const { g, last, events } = setup(undefined, { rng: (n) => Math.min(rolls.length ? rolls.shift()! : 0, n - 1) });
+  const s = g.state;
+  g.handle({ t: 'install' });
+  const t = s.towers[0]!;
+  const kind = t.kind;
+  const m0 = s.money;
+  const c0 = auditCost(s.installs, 0, 0);
+  g.handle({ t: 'audit', id: t.id });
+  g.tick(0);
+  assert.deepEqual([t.kind, t.level, s.audits], [kind, 1, 1]);
+  assert.equal(s.money, m0 - c0);
+  assert.deepEqual(events().find((e) => e.t === 'audit'), { t: 'audit', col: t.col, row: t.row, kind, level: 1, ok: true });
+  assert.equal(last().kit?.audits, 1);
+  assert.deepEqual(last().towers.find((r) => r[0] === t.id), [t.id, TOWER_IDS.indexOf(kind), t.col, t.row, 1]);
+  // 안 붙으면 ★ 은 그대로, 다른 종류
+  const c1 = auditCost(s.installs, 1, 1);
+  const m1 = s.money;
+  g.handle({ t: 'audit', id: t.id });
+  g.tick(0);
+  assert.equal(t.level, 1);
+  assert.equal(t.kind, s.deck.filter((k) => k !== kind)[0]);
+  assert.equal(s.money, m1 - c1);
+  // 없는 도구, ★6, SP 가 모자라면 무시한다
+  g.handle({ t: 'audit', id: 99999 });
+  t.level = MAX_STAR - 1;
+  g.handle({ t: 'audit', id: t.id });
+  t.level = 1;
+  s.money = auditCost(s.installs, 1, s.audits) - 1;
+  g.handle({ t: 'audit', id: t.id });
+  assert.deepEqual([t.level, s.audits], [1, 2]);
+});
+
+test('4.0.0: git merge --octopus 는 서버가 판정한다 (조합법 · ★4 · 하나만)', () => {
+  const deck: TowerId[] = ['test', 'ai', 'revert', 'log', 'duck'];
+  const { g, last, events } = setup(undefined, { deck });
+  const s = g.state;
+  const put = (kind: TowerId, level: number): Tower => {
+    const [col, row] = nextSpot(s)!;
+    const t: Tower = { id: s.nextId++, kind, col, row, level, cd: 0, aim: 0 };
+    s.towers.push(t);
+    return t;
+  };
+  const [a, b, c] = [put('test', 3), put('ai', 3), put('revert', 2)];
+  const other = put('log', 5);
+  const m0 = s.money;
+  // ★3 이 섞이면, 조합법 밖의 도구면, 없는 도구면 무시한다
+  g.handle({ t: 'octopus', id: a.id, a: b.id, b: c.id });
+  g.handle({ t: 'octopus', id: a.id, a: b.id, b: other.id });
+  g.handle({ t: 'octopus', id: a.id, a: b.id, b: 99999 });
+  g.tick(0);
+  assert.equal(s.towers.length, 4);
+  assert.equal(events().filter((e) => e.t === 'octopus').length, 0);
+  c.level = 3;
+  g.handle({ t: 'octopus', id: c.id, a: a.id, b: b.id });
+  g.tick(0);
+  assert.deepEqual(
+    s.towers.map((t) => t.id),
+    [c.id, other.id],
+  );
+  assert.equal(c.kind, 'cicd');
+  assert.equal(s.money, m0);
+  assert.deepEqual(events().find((e) => e.t === 'octopus'), { t: 'octopus', col: c.col, row: c.row, col2: a.col, row2: a.row, col3: b.col, row3: b.row, kind: 'cicd' });
+  assert.deepEqual(last().towers.find((r) => r[0] === c.id), [c.id, TOWER_IDS.indexOf('cicd'), c.col, c.row, 0]);
+  // 둘째 전설은 안 된다
+  const more = [put('test', 5), put('ai', 5), put('revert', 5)];
+  g.handle({ t: 'octopus', id: more[0]!.id, a: more[1]!.id, b: more[2]!.id });
+  g.tick(0);
+  assert.equal(s.towers.filter((t) => t.kind === 'cicd').length, 1);
+  assert.equal(s.towers.length, 5);
 });
 
 test('3.0.0: git merge · git mv · npm update · npm uninstall 을 서버가 판정한다', () => {
@@ -190,7 +265,7 @@ test('3.0.0: git merge · git mv · npm update · npm uninstall 을 서버가 �
   g.tick(0);
   assert.equal(s.money, m0 - updateCost(0)!);
   assert.deepEqual(last().kit?.ups, DEFAULT_DECK.map((_, i) => (i === 2 ? 1 : 0)));
-  const outside = TOWER_IDS.find((k) => !DEFAULT_DECK.includes(k))!;
+  const outside = DECK_TOWER_IDS.find((k) => !DEFAULT_DECK.includes(k))!;
   g.handle({ t: 'update', kind: outside });
   assert.equal(s.money, m0 - updateCost(0)!);
   for (let i = 0; i < UPDATE.costs.length + 3; i++) g.handle({ t: 'update', kind: up });
@@ -278,7 +353,7 @@ test('3.0.0: 아무 순서로 명령을 보내도 웨이브 사이에는 SP 가 
           g.handle({ t: 'move', id: anyId(), col: rnd(COLS), row: rnd(ROWS) });
           break;
         case 5:
-          g.handle({ t: 'update', kind: TOWER_IDS[rnd(TOWER_IDS.length)]! });
+          g.handle({ t: 'update', kind: DECK_TOWER_IDS[rnd(DECK_TOWER_IDS.length)]! });
           break;
         case 6:
           g.handle({ t: 'uninstall', id: anyId() });
@@ -351,7 +426,7 @@ test('3.0.0: package.json·뽑기 상태(kit)는 바뀔 때만 보내고, 다시
   const deck = deckOfIndex(TOP_IX);
   const { g, snaps } = setup(undefined, { deck });
   g.tick(0);
-  assert.deepEqual(snaps()[0]!.kit, { deck: TOP_IX, ups: TOP_IX.map(() => 0), bag: [], installs: 0 }, '첫 상태에는 들어 있다');
+  assert.deepEqual(snaps()[0]!.kit, { deck: TOP_IX, ups: TOP_IX.map(() => 0), bag: [], installs: 0, audits: 0 }, '첫 상태에는 들어 있다');
   g.handle({ t: 'speed', s: 2 });
   g.tick(0);
   assert.equal(snaps().length, 2);
@@ -539,10 +614,10 @@ test('3.0.0 리더보드: package.json 이 틀린 기록은 남기지 않고, �
   const bad: unknown[] = [
     [],
     DECK_IX.slice(0, -1),
-    [...DECK_IX, TOWER_IDS.findIndex((_, i) => !DECK_IX.includes(i))],
+    [...DECK_IX, DECK_TOWER_IDS.findIndex((_, i) => !DECK_IX.includes(i))],
     [DECK_IX[0], ...DECK_IX.slice(0, -1)],
     [-1, ...rest],
-    [TOWER_IDS.length, ...rest],
+    [DECK_TOWER_IDS.length, ...rest],
     [0.5, ...rest],
     [...DEFAULT_DECK],
     DECK_IX.map(String),
@@ -911,4 +986,29 @@ test('2.2.0: /dev/null 맵의 판과 새 타워(revert·force)가 순위표에 �
   const [e] = again.top('all', 'devnull');
   assert.equal(e?.name, '널');
   assert.deepEqual(e?.towers, towers);
+});
+
+test('4.0.0 고리 맵: 버그가 한도를 넘어 지면 결과의 까닭은 oom, 기록은 진 판과 같게 남는다', async () => {
+  const reports: RunReport[] = [];
+  const { g, out, events } = setup(
+    async (r) => {
+      reports.push(r);
+      return null;
+    },
+    { map: 'loop' },
+  );
+  const s = g.state;
+  s.wave = 12;
+  s.status = 'wave';
+  s.queue = [{ at: 9999, kind: 'bug' }];
+  for (let i = 0; i < 81; i++) s.enemies.push({ id: s.nextId++, kind: 'bug', hp: 1e9, maxHp: 1e9, dist: 1, slow: 1, burnDps: 0, burnLeft: 0, flash: 0, stunLeft: 0, stunImmune: 0, age: 0, knockImmune: 0, laps: 0 });
+  g.tick(1e6);
+  await settle();
+  assert.equal(s.status, 'lost');
+  assert.ok(events().some((e) => e.t === 'oom'));
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0]!.map, 'loop');
+  assert.equal(reports[0]!.cleared, 11);
+  const res = out.find((m) => m.t === 'result');
+  assert.ok(res && res.t === 'result' && res.result.reason === 'oom' && res.result.map === 'loop');
 });

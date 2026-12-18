@@ -9,20 +9,24 @@ import {
   MAPS,
   TOWERS,
   TOWER_IDS,
+  isLegend,
   MAX_CLEARED,
+  DEPLOY_WAVE,
   WIN_WAVE,
+  overtimeDay,
   deckOfIndex,
   isBoardTowers,
   isCleanName,
   isDeckIndex,
   isMapId,
+  type BoardEntry,
   type BoardTower,
   type LeaderboardEntry,
   type LeaderboardResponse,
   type MapId,
   type TowerId,
 } from '@code-freeze/shared';
-import { tierColor } from './art';
+import { towerColor } from './art';
 import { mapThumb } from './maps';
 import { bake } from './sprites';
 
@@ -116,8 +120,10 @@ export function towerGroups(towers: readonly BoardTower[], stars: boolean): Towe
     else groups.set(key, { kind, level, n: 1, mark: '', title: '' });
   }
   for (const g of groups.values()) {
-    g.mark = stars ? `★${g.level + 1}` : String(g.level + 1);
-    g.title = `${TOWERS[g.kind].name} ${stars ? `★${g.level + 1}` : `Lv.${g.level + 1}`}${g.n > 1 ? ` ×${g.n}` : ''}`;
+    // 전설 도구 (4.0.0) 는 ★ 이 없다: 전설
+    const legend = isLegend(g.kind);
+    g.mark = legend ? '전설' : stars ? `★${g.level + 1}` : String(g.level + 1);
+    g.title = `${TOWERS[g.kind].name} ${legend ? '전설' : stars ? `★${g.level + 1}` : `Lv.${g.level + 1}`}${g.n > 1 ? ` ×${g.n}` : ''}`;
   }
   return [...groups.values()];
 }
@@ -165,6 +171,17 @@ export function checkBoard(body: unknown, map: MapId): LeaderboardResponse {
 }
 
 /** 보관해 둔 순위표를 찾는 열쇠: 시즌 · 맵 · 보기마다 따로 */
+/**
+ * 순위표 한 줄의 막은 스프린트 글. 시즌 3 까지는 30 뒤가 곧 야근, 시즌 4 부터는 31~40 이 4막이고 야근은 41 부터다 (4.0.0)
+ */
+export function clearedLabel(e: Pick<BoardEntry, 'won' | 'cleared'>, season: number): string {
+  if (!e.won) return `Sprint ${e.cleared}`;
+  const ot = overtimeDay(e.cleared, season);
+  if (season >= 4 && e.cleared >= DEPLOY_WAVE) return ot ? `🚀 새해 배포 · 야근 ${ot}일` : '🚀 새해 배포 성공';
+  if (ot) return `🎉 프리즈 · 야근 ${ot}일`;
+  return e.cleared > WIN_WAVE ? `🎉 프리즈 · 4막 ${e.cleared - WIN_WAVE}일` : '🎉 프리즈 성공';
+}
+
 export function boardKey(season: number, map: MapId, view: 'best' | 'all'): string {
   return `${season}:${map}:${view}`;
 }
@@ -235,7 +252,7 @@ function towerLine(towers: readonly BoardTower[], stars: boolean, icon: TowerIco
     item.setAttribute('aria-hidden', 'true');
     item.append(toolIcon(g.kind, icon));
     const mark = node('b', stars ? 'row__star' : '', g.mark);
-    if (stars) mark.style.color = tierColor(g.level);
+    if (stars) mark.style.color = towerColor(g.kind, g.level);
     item.append(mark);
     if (g.n > 1) item.append(node('small', '', `×${g.n}`));
     line.append(item);
@@ -488,7 +505,7 @@ export class Leaderboard {
       const name = node('span', 'row__names');
       name.append(e.name);
       const meta = node('span', 'row__meta');
-      for (const t of [e.won ? (e.cleared > WIN_WAVE ? `🎉 프리즈 · 야근 ${e.cleared - WIN_WAVE}일` : '🎉 프리즈 성공') : `Sprint ${e.cleared}`, `🖥️ ${e.lives}`, `⏱ ${e.time === undefined ? '—' : clock(e.time)}`, `🐞 ${e.kills}`, shortDate(e.endedAt)]) if (t) meta.append(node('span', '', t));
+      for (const t of [clearedLabel(e, data.season), `🖥️ ${e.lives}`, `⏱ ${e.time === undefined ? '—' : clock(e.time)}`, `🐞 ${e.kills}`, shortDate(e.endedAt)]) if (t) meta.append(node('span', '', t));
       // 기록을 세운 버전 (메이저.마이너): 같은 시즌 안에서도 밸런스가 바뀌었을 수 있다
       if (e.version) meta.append(node('span', 'row__ver', `v${e.version.split('.').slice(0, 2).join('.')}`));
       li.append(rank, name);

@@ -3,7 +3,7 @@
  * Friday Deploy 와 같은 방식, 같은 팔레트(Catppuccin Mocha + 외곽선 #11111b)를 쓴다.
  * 화면(DOM)을 쓰지 않아서 단위 테스트에서 모양을 검사할 수 있다. 캔버스로 굽는 것은 sprites.ts 가 한다.
  */
-import type { EnemyId, TowerId } from '@code-freeze/shared';
+import { isLegend, type EnemyId, type TowerId } from '@code-freeze/shared';
 
 export const PAL: Record<string, string> = {
   k: '#11111b', // 외곽선
@@ -320,6 +320,77 @@ const TOWER_LB = [
   '.kkkkkkkkkkkk.',
 ];
 
+// ── 4.0.0 (4막) 에 더한 그림 ──
+
+const ZOMBIE = [
+  '..kkkkkk..',
+  '.kggggggk.',
+  'kggGggggGk',
+  'kgkgkgwwgk',
+  'kggkggkwgk',
+  'kgkgkggggk',
+  'kggggggggk',
+  'kgeeeeeegk',
+  'kGgwgwgwGk',
+  '.kGggggGk.',
+  'kGk.kk.kGk',
+  'kk......kk',
+];
+const N_PLUS_ONE = [
+  '..kkkkkkkk..',
+  '.kuuuuuuuuk.',
+  'kbuuuuuuuubk',
+  'kBbbbbbbbbBk',
+  'kbkkbkbkkbbk',
+  'kbkbkbkbkbbk',
+  'kBbbbbbbbbBk',
+  'kbwwbbbbwwbk',
+  'kbkwbbbbkwbk',
+  'kBbbbbbbbbBk',
+  'kbbbbeebbbbk',
+  'kBbbbbbbbbBk',
+  '.kBBBBBBBBk.',
+  '..kkkkkkkk..',
+];
+const DIST_MONOLITH = [
+  '..kkkkkkkk..kkkkkkkk..',
+  '..knnnnnnk..knnnnnnk..',
+  '..kndddmmk..kndddmmk..',
+  '..kndeedmk..kndeedmk..',
+  '..kndEEdmk..kndEEdmk..',
+  '..kndddmmk..kndddmmk..',
+  '..kndudumk..kndudumk..',
+  '..kkkkkkkkcckkkkkkkk..',
+  '.....kcccccccccck.....',
+  '..kkkkkkkkcckkkkkkkk..',
+  '..knnnnnnk..knnnnnnk..',
+  '..kndddmmk..kndddmmk..',
+  '..kndgdumk..kndudgmk..',
+  '..kndmmmmk..kndmmmmk..',
+  '..kndddmmk..kndddmmk..',
+  '..kndudumk..kndgdumk..',
+  '..kndmmmmk..kndmmmmk..',
+  '..kndddmmk..kndddmmk..',
+  '..kndgdumk..kndudumk..',
+  '.kkndddmmkkkkndddmmkk.',
+  'knnnnnnnnnnnnnnnnnnnnk',
+  'kmmmmmmcmmmmmmcmmmmmmk',
+  'kmmmmmmmmmmmmmmmmmmmmk',
+  '.kkkkkkkkkkkkkkkkkkkk.',
+];
+const SERVICE = [
+  '.kkkkkkkkkk.',
+  'kllllllllllk',
+  'klkkkkkkkklk',
+  'klkugkkeeklk',
+  'kllllllllllk',
+  'klkkkkkkkklk',
+  'klkuukkeeklk',
+  'kllllllllllk',
+  'knnnnnnnnnnk',
+  '.kkkkkkkkkk.',
+];
+
 export const ENEMY_ART: Record<EnemyId, string[]> = {
   bug: BUG,
   off_by_one: OFF_BY_ONE,
@@ -335,6 +406,10 @@ export const ENEMY_ART: Record<EnemyId, string[]> = {
   legacy_code: LEGACY_CODE,
   spaghetti: SPAGHETTI,
   monolith: MONOLITH,
+  zombie: ZOMBIE,
+  n_plus_one: N_PLUS_ONE,
+  dist_monolith: DIST_MONOLITH,
+  service: SERVICE,
 };
 
 // ── 타워: 14×14 책상 위 물건. 아래 두 줄은 받침(책상) ──
@@ -489,6 +564,78 @@ const TOWER_BOUNTY = [
   ...DESK,
 ];
 
+/** 전설 도구 (4.0.0)의 책상: 주황 (★ 색에 없는 색이라 ★ 도구와 헷갈리지 않는다). tierArt 는 이 책상을 다시 칠하지 않는다 */
+export const LEGEND_DESK_CHAR = 'o';
+const LEGEND_DESK = [DESK[0]!.replace(/m/g, LEGEND_DESK_CHAR), DESK[1]!];
+
+/** CI/CD 파이프라인 (4.0.0 전설): 하얀 로켓, 아래로 불꽃 */
+const TOWER_CICD = [
+  '......kk......',
+  '.....kwwk.....',
+  '....kwwwwk....',
+  '....kwbbwk....',
+  '....kwbbwk....',
+  '....kwwwwk....',
+  '...kkwwwwkk...',
+  '..krkwllwkrk..',
+  '..krkllllkrk..',
+  '..kkkkkkkkkk..',
+  '....koyyok....',
+  '.....kook.....',
+  ...LEGEND_DESK,
+];
+
+/** 쿠버네티스 (4.0.0 전설): 파란 조타륜 */
+const TOWER_K8S = [
+  '......kk......',
+  '..kk.kbbk.kk..',
+  '..kbkbbbbkbk..',
+  '...kbbwwbbk...',
+  '.kkbbwbbwbbkk.',
+  'kbbbwbkkbwbbbk',
+  'kbbbwbkkbwbbbk',
+  '.kkbbwbbwbbkk.',
+  '...kbbwwbbk...',
+  '..kbkbbbbkbk..',
+  '..kk.kbbk.kk..',
+  '......kk......',
+  ...LEGEND_DESK,
+];
+
+/** 옵저버빌리티 (4.0.0 전설): 막대그래프가 선 대시보드 모니터 */
+const TOWER_OBSERV = [
+  '..............',
+  'kkkkkkkkkkkkkk',
+  'kddddddddddddk',
+  'kddddddddddpdk',
+  'kdddddddgddpdk',
+  'kdddcdddgddpdk',
+  'kdddcdddgdypdk',
+  'kdbdcdrdgdypdk',
+  'kdbdcdrdgdypdk',
+  'kddddddddddddk',
+  '.kkkkkddkkkkk.',
+  '....kmmmmk....',
+  ...LEGEND_DESK,
+];
+
+/** 제로 트러스트 (4.0.0 전설): 자물쇠가 달린 보라 방패 */
+const TOWER_ZEROTRUST = [
+  '.kkkkkkkkkkkk.',
+  'kppppppppppppk',
+  'kpPPPPPPPPPPpk',
+  'kpPPPkkkkPPPpk',
+  'kpPPkPPPPkPPpk',
+  'kpPPkPPPPkPPpk',
+  'kpPkyyyyyykPpk',
+  '.kpkyykkyykpk.',
+  '.kpkyyykyykpk.',
+  '..kpkYYYYkpk..',
+  '...kpkkkkpk...',
+  '....kkkkkk....',
+  ...LEGEND_DESK,
+];
+
 export const TOWER_ART: Record<TowerId, string[]> = {
   log: TOWER_LOG,
   duck: TOWER_DUCK,
@@ -502,6 +649,10 @@ export const TOWER_ART: Record<TowerId, string[]> = {
   force: TOWER_FORCE,
   coffee: TOWER_COFFEE,
   bounty: TOWER_BOUNTY,
+  cicd: TOWER_CICD,
+  k8s: TOWER_K8S,
+  observ: TOWER_OBSERV,
+  zerotrust: TOWER_ZEROTRUST,
 };
 
 // ── ★ (3.0.0): 등급마다 색 하나 (모두 PAL). 타워 받침(책상)과 ★ 표시가 이 색이 된다 ──
@@ -513,6 +664,11 @@ export const TIER_CHARS: readonly string[] = ['n', 'g', 'b', 'p', 'y', 'r'];
 export function tierColor(level: number): string {
   const i = Math.max(0, Math.min(TIER_CHARS.length - 1, Math.floor(level) || 0));
   return PAL[TIER_CHARS[i]!]!;
+}
+
+/** 도구 하나의 색: ★ 도구는 등급 색, 전설 도구(4.0.0)는 책상과 같은 주황 */
+export function towerColor(kind: TowerId, level: number): string {
+  return isLegend(kind) ? PAL[LEGEND_DESK_CHAR]! : tierColor(level);
 }
 
 /** 타워 그림의 받침(아래 두 줄, DESK)을 등급 색으로 칠한다. 받침이 없는 그림은 그대로 */
@@ -567,6 +723,12 @@ export function starBadge(level: number): string[] {
   const digit = DIGITS[n]!;
   const rows = STAR_PIP.map((s, i) => `${s}.${digit[i]}`.replace(/#/g, ch));
   return outlined(rows);
+}
+
+/** 전설 도구 (4.0.0)의 표시: ★ 대신 작은 왕관 (책상과 같은 주황, 외곽선). 타워 칸 오른쪽 아래에 그린다 */
+export function legendBadge(): string[] {
+  const crown = ['#..#..#', '##.#.##', '#######', '#######', '.#####.'];
+  return outlined(crown.map((r) => r.replace(/#/g, LEGEND_DESK_CHAR)));
 }
 
 /** npm install 효과: 위에서 떨어지는 택배 상자 (테이프는 노랑) */
@@ -1058,6 +1220,86 @@ export const TOWER_FIRE: Record<TowerId, readonly string[][]> = {
       '..............',
       '...........w..',
       '............w.',
+      '..............',
+      '..............',
+      '..............',
+      '..............',
+    ],
+  ],
+  cicd: [
+    [
+      '..............',
+      '..............',
+      '..............',
+      '..............',
+      '..............',
+      '......cc......',
+      '......cc......',
+      '..............',
+      '..............',
+      '..............',
+      '..............',
+      '..............',
+      '.....yrry.....',
+      '......yy......',
+      '..............',
+      '..............',
+    ],
+  ],
+  k8s: [
+    [
+      '..............',
+      '..............',
+      '..............',
+      '..............',
+      '..............',
+      '......cc......',
+      '..............',
+      '....c.cc......',
+      '......cc.c....',
+      '..............',
+      '......cc......',
+      '..............',
+      '..............',
+      '..............',
+      '..............',
+      '..............',
+    ],
+  ],
+  observ: [
+    [
+      '..............',
+      '..............',
+      '..............',
+      '..............',
+      '............r.',
+      '...........w..',
+      '........w.....',
+      '....w.........',
+      '..........w...',
+      '..w...w.......',
+      '..............',
+      '..............',
+      '..............',
+      '..............',
+      '..............',
+      '..............',
+    ],
+  ],
+  zerotrust: [
+    [
+      '..............',
+      '..............',
+      '..............',
+      '..............',
+      '..............',
+      '..............',
+      '..............',
+      '..............',
+      '....wwwwww....',
+      '......rr......',
+      '.......r......',
+      '..............',
       '..............',
       '..............',
       '..............',

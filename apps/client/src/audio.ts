@@ -19,6 +19,9 @@ export type SfxId =
   | 'leak'
   | 'install'
   | 'merge'
+  | 'audit'
+  | 'audit_fail'
+  | 'octopus'
   | 'move'
   | 'update'
   | 'uninstall'
@@ -60,6 +63,36 @@ export const SFX: Record<SfxId, { tones: Tone[]; gap: number }> = {
       { wave: 'square', f: 1568, at: 0.27, dur: 0.12, vol: 0.07 },
     ],
     gap: 80,
+  },
+  /** npm audit fix --force 가 붙었다 (4.0.0): 주사위 구르는 딸깍 셋 뒤에 오르는 두 음 */
+  audit: {
+    tones: [
+      { wave: 'noise', f: 3200, dur: 0.03, vol: 0.06 },
+      { wave: 'noise', f: 2600, at: 0.07, dur: 0.03, vol: 0.06 },
+      { wave: 'noise', f: 2000, at: 0.15, dur: 0.03, vol: 0.06 },
+      { wave: 'square', f: 659, at: 0.24, dur: 0.07, vol: 0.09 },
+      { wave: 'square', f: 1319, at: 0.31, dur: 0.16, vol: 0.08 },
+    ],
+    gap: 80,
+  },
+  /** npm audit fix --force 가 안 붙었다 (4.0.0): 같은 딸깍 셋 뒤에 내려앉는 소리 (잃은 것은 없으니 짧게) */
+  audit_fail: {
+    tones: [
+      { wave: 'noise', f: 3200, dur: 0.03, vol: 0.06 },
+      { wave: 'noise', f: 2600, at: 0.07, dur: 0.03, vol: 0.06 },
+      { wave: 'noise', f: 2000, at: 0.15, dur: 0.03, vol: 0.06 },
+      { wave: 'triangle', f: 330, to: 247, at: 0.24, dur: 0.16, vol: 0.12 },
+    ],
+    gap: 80,
+  },
+  /** git merge --octopus (4.0.0): 셋이 빨려 들어가는 긴 휘익 뒤에 크게 오르는 다섯 음 */
+  octopus: {
+    tones: [
+      { wave: 'triangle', f: 147, to: 880, dur: 0.24, vol: 0.12 },
+      { wave: 'noise', f: 5000, at: 0.02, dur: 0.18, vol: 0.03 },
+      ...[523, 659, 784, 1047, 1319].map((f, i) => ({ wave: 'square' as const, f, at: 0.26 + i * 0.06, dur: i === 4 ? 0.2 : 0.06, vol: 0.08 })),
+    ],
+    gap: 200,
   },
   /** git mv: 짧은 두 음 (2.x 의 짓기 소리) */
   move: { tones: [{ wave: 'square', f: 392, dur: 0.06, vol: 0.1 }, { wave: 'square', f: 587, at: 0.06, dur: 0.08, vol: 0.1 }], gap: 0 },

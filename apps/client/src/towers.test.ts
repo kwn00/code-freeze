@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_STAR, SHOVE_RULES, TOWER_IDS, TOWERS, UPDATE } from '@code-freeze/shared';
+import { MAX_STAR, SHOVE_RULES, DECK_TOWER_IDS, TOWERS, UPDATE } from '@code-freeze/shared';
 import { starText, towerStats } from './towers';
 
 test('★ 글: 단계(★-1) → ★N, 범위 밖은 끝으로', () => {
@@ -11,11 +11,11 @@ test('★ 글: 단계(★-1) → ★N, 범위 밖은 끝으로', () => {
 });
 
 test('도구마다 ★ 수만큼 수치가 있다 (패널 · ★ 그림이 MAX_STAR 까지 그린다)', () => {
-  for (const id of TOWER_IDS) assert.equal(TOWERS[id].levels.length, MAX_STAR, id);
+  for (const id of DECK_TOWER_IDS) assert.equal(TOWERS[id].levels.length, MAX_STAR, id);
 });
 
 test('도구 패널 능력치: 공격하는 도구는 데이터대로, 밀기 거리(칸)와 가시 배수는 피해 바로 뒤에', () => {
-  for (const id of TOWER_IDS) {
+  for (const id of DECK_TOWER_IDS) {
     const def = TOWERS[id];
     if (def.attack === 'buff' || def.attack === 'bank') continue;
     for (const [i, lv] of def.levels.entries()) {
@@ -29,15 +29,15 @@ test('도구 패널 능력치: 공격하는 도구는 데이터대로, 밀기 �
     }
   }
   // 범위 밖 단계는 가까운 끝 단계로
-  const id = TOWER_IDS[0]!;
+  const id = DECK_TOWER_IDS[0]!;
   assert.deepEqual(towerStats(id, 99), towerStats(id, TOWERS[id].levels.length - 1));
   assert.deepEqual(towerStats(id, -1), towerStats(id, 0));
-  assert.ok(TOWER_IDS.some((t) => TOWERS[t].levels.some((l) => l.knock)), '뒤로 미는 도구가 있다');
+  assert.ok(DECK_TOWER_IDS.some((t) => TOWERS[t].levels.some((l) => l.knock)), '뒤로 미는 도구가 있다');
 });
 
 test('npm update 배수는 피해 · 화상 · 커피 · 바운티에 곱해서 보인다 (사거리 · 간격은 그대로)', () => {
   const power = 1 + UPDATE.bonus * 2;
-  for (const id of TOWER_IDS) {
+  for (const id of DECK_TOWER_IDS) {
     const def = TOWERS[id];
     const lv = def.levels[0]!;
     const base = towerStats(id, 0);
@@ -54,12 +54,12 @@ test('npm update 배수는 피해 · 화상 · 커피 · 바운티에 곱해서 
     }
   }
   // 이상한 배수는 1 로
-  for (const bad of [0, -1, NaN, Infinity]) assert.deepEqual(towerStats(TOWER_IDS[0]!, 0, bad), towerStats(TOWER_IDS[0]!, 0));
+  for (const bad of [0, -1, NaN, Infinity]) assert.deepEqual(towerStats(DECK_TOWER_IDS[0]!, 0, bad), towerStats(DECK_TOWER_IDS[0]!, 0));
 });
 
 test('커피 머신과 버그 바운티: 공격 수치 대신 그 도구가 하는 일', () => {
-  const buff = TOWER_IDS.filter((id) => TOWERS[id].attack === 'buff');
-  const bank = TOWER_IDS.filter((id) => TOWERS[id].attack === 'bank');
+  const buff = DECK_TOWER_IDS.filter((id) => TOWERS[id].attack === 'buff');
+  const bank = DECK_TOWER_IDS.filter((id) => TOWERS[id].attack === 'bank');
   assert.ok(buff.length > 0 && bank.length > 0, '커피 · 바운티가 있다');
   for (const id of buff)
     for (const [i, lv] of TOWERS[id].levels.entries()) {

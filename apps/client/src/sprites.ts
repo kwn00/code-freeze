@@ -1,6 +1,6 @@
 /** 픽셀아트 스프라이트: 외부 이미지 없이 글자 격자(art.ts) → 오프스크린 캔버스로 굽는다 */
 import { ENEMY_IDS, MAX_STAR, TOWER_IDS, type EnemyId, type TowerId } from '@code-freeze/shared';
-import { DEV, ENEMY_ART, FX_ART, PACKAGE_BOX, PAL, PROD_SERVER, SHOT_ART, SPIKE_TILE, TOWER_ART, TOWER_FIRE, starBadge, tierArt, type FxArtId } from './art';
+import { DEV, ENEMY_ART, FX_ART, PACKAGE_BOX, PAL, PROD_SERVER, SHOT_ART, SPIKE_TILE, TOWER_ART, TOWER_FIRE, legendBadge, starBadge, tierArt, type FxArtId } from './art';
 
 export type Sprite = HTMLCanvasElement;
 
@@ -46,6 +46,8 @@ export interface Sprites {
   towerTier: Record<TowerId, Sprite[]>;
   /** ★ 표시 (작은 별 + 숫자, 등급 색. level 순). 3.0.0 */
   star: Sprite[];
+  /** 전설 도구 (4.0.0)의 표시: ★ 대신 왕관 */
+  legend: Sprite;
   /** npm install 효과의 택배 상자. 3.0.0 */
   box: Sprite;
   shot: Partial<Record<TowerId, Sprite>>;
@@ -77,6 +79,7 @@ export function makeSprites(): Sprites {
     towerTier[id] = Array.from({ length: MAX_STAR }, (_, lv) => bake(tierArt(TOWER_ART[id], lv)));
   }
   const star = Array.from({ length: MAX_STAR }, (_, lv) => bake(starBadge(lv)));
+  const legend = bake(legendBadge());
   const shot: Partial<Record<TowerId, Sprite>> = {};
   for (const id of TOWER_IDS) {
     const art = SHOT_ART[id];
@@ -85,5 +88,5 @@ export function makeSprites(): Sprites {
   const fx = Object.fromEntries(Object.entries(FX_ART).map(([k, v]) => [k, bake(v)])) as Record<FxArtId, Sprite>;
   const fire = {} as Record<TowerId, Sprite[]>;
   for (const id of TOWER_IDS) fire[id] = TOWER_FIRE[id].map((f) => bake(f));
-  return { enemy, enemyFlash, enemyFrozen, enemyShade, tower, towerTier, star, box: bake(PACKAGE_BOX), shot, prod: bake(PROD_SERVER), dev: bake(DEV), spikes: bake(SPIKE_TILE), fx, fire };
+  return { enemy, enemyFlash, enemyFrozen, enemyShade, tower, towerTier, star, legend, box: bake(PACKAGE_BOX), shot, prod: bake(PROD_SERVER), dev: bake(DEV), spikes: bake(SPIKE_TILE), fx, fire };
 }

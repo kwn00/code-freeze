@@ -302,6 +302,32 @@ body {
   background: var(--panel);
   box-shadow: 0 0 0 var(--px) var(--line);
 }
+/* 이름 줄 오른쪽에 git merge --octopus (4.0.0, 조합법 재료일 때만). 이름 두 줄 높이 안에 들어가게 (독 높이가 바뀌면 맵 크기가 흔들린다) */
+.panel-tower__top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.panel-tower__top .panel-tower__info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.btn--octopus {
+  flex: none;
+  padding: 1px 6px 2px;
+  gap: 0;
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--line);
+  background: var(--orange);
+}
+.btn--octopus small {
+  color: #5c3a1e;
+}
+.btn--octopus[hidden] {
+  display: none;
+}
 .panel-tower__info {
   display: flex;
   flex-direction: column;
@@ -340,6 +366,27 @@ body {
 }
 .panel-tower__btns .btn--icon {
   min-width: 40px;
+}
+/* npm audit fix --force (4.0.0): 도박은 노란 버튼 */
+.btn--audit {
+  color: var(--line);
+  background: var(--yellow);
+}
+.btn--audit small {
+  color: #5c4a1e;
+}
+/* 좁은 폰(400px 아래): 도구 버튼 넷이 한 줄에 들어가게 명령 앞의 git · npm 을 빼고 (merge · audit · mv · uninstall), 사이를 좁힌다 */
+@media (max-width: 400px) {
+  .panel-tower__btns {
+    gap: 4px;
+  }
+  .panel-tower__btns .cmd,
+  .btn--octopus .cmd {
+    display: none;
+  }
+  .panel-tower__btns .btn--icon {
+    min-width: 32px;
+  }
 }
 /* 지우기를 한 번 더 누르라고 할 때 (★3 부터) */
 .btn.is-armed {
@@ -1061,7 +1108,7 @@ body {
   .panel--result .buttons {
     gap: 8px;
   }
-  /* 오른쪽 칸의 맵 넷: 가장 긴 이름(/dev/null)이 잘리지 않게 사이를 조금 좁힌다 (568px 폭) */
+  /* 오른쪽 칸의 맵 다섯: 가장 긴 이름(/dev/null)이 잘리지 않게 사이를 조금 좁힌다 (568px 폭) */
   .panel--result .map-pick {
     gap: 4px;
   }
@@ -1176,8 +1223,8 @@ body {
 }
 .map-pick {
   display: grid;
-  /* 맵 4개(2.2.0)가 320px 폭에서도 한 줄에 (두 줄이 되면 시작 버튼이 첫 화면 밖으로 밀린다) */
-  grid-template-columns: repeat(auto-fit, minmax(52px, 1fr));
+  /* 맵 5개(4.0.0)가 320px 폭에서도 한 줄에 (두 줄이 되면 시작 버튼이 첫 화면 밖으로 밀린다). 320px 폭의 안쪽은 250px 쯤: 44×5 + 6×4 = 244 */
+  grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
   gap: 6px;
   padding: var(--px);
 }
@@ -1226,7 +1273,7 @@ body {
   content: '* ';
   color: var(--green);
 }
-/* 좁은 곳 (320px 폭, 가로 폰): 맵 4개가 한 줄에 들어가게 이름을 조금 작게, '*' 는 빼고 테두리로만 고른 맵을 보인다 */
+/* 좁은 곳 (320px 폭, 가로 폰): 맵 5개가 한 줄에 들어가게 이름을 조금 작게, '*' 는 빼고 테두리로만 고른 맵을 보인다 */
 @media (max-width: 360px), (max-height: 500px) {
   .map-pick__opt {
     padding-left: 3px;
@@ -1413,6 +1460,13 @@ body {
   color: var(--muted);
 }
 .deck-info.is-warn {
+  color: var(--orange);
+}
+/* 조합법 (4.0.0): 설명 아래 한 줄, 전설 색 */
+.deck-info__recipe {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
   color: var(--orange);
 }
 /* 보통 폰 폭: 여섯 칸에 가장 긴 짧은 이름(강제 푸시)이 들어가게 타이틀 좌우 여백을 줄인다 */

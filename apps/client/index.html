@@ -47,14 +47,18 @@
         <div class="dock__slot">
           <div id="deck-bar" class="dock__deck" role="group" aria-label="package.json 도구 (누르면 npm update)"></div>
           <div id="tower-panel" class="panel-tower is-away">
-            <div class="panel-tower__info">
-              <b id="tp-name">·</b>
-              <span id="tp-stats" class="muted">·</span>
+            <div class="panel-tower__top">
+              <div class="panel-tower__info">
+                <b id="tp-name">·</b>
+                <span id="tp-stats" class="muted">·</span>
+              </div>
+              <button id="tp-octopus" class="btn btn--two btn--octopus" type="button" hidden><span id="tp-oc-main">🐙 <span class="cmd">git merge </span>--octopus</span><small id="tp-oc-sub">전설</small></button>
             </div>
             <div class="panel-tower__btns">
-              <button id="tp-merge" class="btn btn--primary btn--two" type="button"><span id="tp-merge-main">⤵ git merge</span><small id="tp-merge-sub">합치기</small></button>
-              <button id="tp-move" class="btn btn--two" type="button"><span id="tp-move-main">git mv</span><small id="tp-move-sub">옮기기</small></button>
-              <button id="tp-uninstall" class="btn btn--two" type="button"><span id="tp-un-main">npm uninstall</span><small id="tp-un-sub">지우기</small></button>
+              <button id="tp-merge" class="btn btn--primary btn--two" type="button"><span id="tp-merge-main">⤵ <span class="cmd">git </span>merge</span><small id="tp-merge-sub">합치기</small></button>
+              <button id="tp-audit" class="btn btn--two btn--audit" type="button"><span id="tp-audit-main">🎲 <span class="cmd">npm </span>audit</span><small id="tp-audit-sub">도박</small></button>
+              <button id="tp-move" class="btn btn--two" type="button"><span id="tp-move-main"><span class="cmd">git </span>mv</span><small id="tp-move-sub">옮기기</small></button>
+              <button id="tp-uninstall" class="btn btn--two" type="button"><span id="tp-un-main"><span class="cmd">npm </span>uninstall</span><small id="tp-un-sub">지우기</small></button>
               <button id="tp-close" class="btn btn--icon" type="button" aria-label="고른 도구 놓기">✕</button>
             </div>
           </div>
@@ -127,14 +131,14 @@
 
     <section id="screen-freeze" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="freeze-title">
       <div class="panel">
-        <pre class="result-code is-good">$ git tag freeze-done
+        <pre id="freeze-code" class="result-code is-good">$ git tag freeze-done
 ✔ All checks passed
 ✔ 30 sprints merged</pre>
         <h2 id="freeze-title">🎉 코드 프리즈 성공!</h2>
-        <p class="muted">30 스프린트를 모두 막았어요. 여기서 퇴근해 기록을 남길 수도 있고, 야근을 이어 가며 더 높은 기록에 도전할 수도 있어요.</p>
+        <p id="freeze-text" class="muted">30 스프린트를 모두 막았어요. 여기서 퇴근해 기록을 남길 수도 있고, 4막 새해 첫 배포로 이어 가며 더 높은 기록에 도전할 수도 있어요.</p>
         <div class="buttons">
           <button id="btn-freeze-retire" class="btn btn--primary btn--wide" type="button">🏠 퇴근하기 <small>프리즈 성공으로 기록</small></button>
-          <button id="btn-freeze-continue" class="btn btn--wide" type="button">🌙 야근 계속 <small>어디까지 버티나</small></button>
+          <button id="btn-freeze-continue" class="btn btn--wide" type="button">🚀 4막 계속 <small>40 스프린트까지</small></button>
         </div>
       </div>
     </section>

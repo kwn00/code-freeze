@@ -18,8 +18,17 @@ import {
   UPDATE,
   waveBonusAt,
   WIN_WAVE,
+  DEPLOY_WAVE,
   bountyScaleAt,
   hpScaleAt,
+  auditChance,
+  auditCost,
+  isLegend,
+  LEGEND_LIMIT,
+  OCTOPUS_MIN_LEVEL,
+  RECIPES,
+  recipeOf,
+  type LegendId,
   installCost,
   isDeck,
   normalHpScaleAt,
@@ -93,6 +102,12 @@ export interface Enemy {
   knocks?: number;
   /** 낭떠러지로 떨어졌다: 밀쳐진 방향 (쓰러짐을 처리할 때 'fall' 로 알린다). 2.2.0 */
   fell?: [number, number];
+  /** 한 번 다시 일어났다 (좀비 프로세스). 4.0.0 */
+  revived?: boolean;
+  /** 지금까지 떼어 낸 수 (분산 모놀리스). 4.0.0 */
+  shed?: number;
+  /** 고리 맵에서 가용성을 깎은 바퀴 수 (뒤로 밀렸다가 다시 지나가도 한 바퀴는 한 번만). 4.0.0 */
+  laps?: number;
 }
 
 export interface Tower {
@@ -136,6 +151,10 @@ export type GameEvent =
   | { t: 'install'; col: number; row: number; kind: TowerId }
   /** git merge: (col2, row2) 의 도구가 (col, row) 로 합쳐져 kind ★level+1 이 됐다 (3.0.0) */
   | { t: 'merge'; col: number; row: number; col2: number; row2: number; kind: TowerId; level: number }
+  /** npm audit fix --force: (col, row) 의 도구가 kind ★level+1 이 됐다. ok: 붙었다(★+1) / 아니면 같은 ★ 의 다른 종류. 4.0.0 */
+  | { t: 'audit'; col: number; row: number; kind: TowerId; level: number; ok: boolean }
+  /** git merge --octopus: (col2, row2) · (col3, row3) 의 도구가 (col, row) 로 모여 전설 도구 kind 가 됐다. 4.0.0 */
+  | { t: 'octopus'; col: number; row: number; col2: number; row2: number; col3: number; row3: number; kind: LegendId }
   | { t: 'boss'; kind: EnemyId }
   /** 뒤로 밀렸다 (git revert): 밀리기 전 자리 → 밀린 자리. 2.2.0 */
   | { t: 'knock'; x1: number; y1: number; x2: number; y2: number }
@@ -145,14 +164,22 @@ export type GameEvent =
   | { t: 'slam'; x: number; y: number; dx: number; dy: number; hazard: 'wall' | 'spike' | 'pit' }
   /** 낭떠러지로 떨어졌다 (쓰러진 것으로 친다). 2.2.0. id: 떨어진 버그 (3.1.0) */
   | { t: 'fall'; x: number; y: number; dx: number; dy: number; id: number; kind: EnemyId; bounty: number }
-  /** WIN_WAVE 스프린트를 막았다 (판은 야근으로 이어진다) */
+  /** 쓰러졌다가 다시 일어났다 (좀비 프로세스). 4.0.0 */
+  | { t: 'revive'; x: number; y: number; id: number; kind: EnemyId }
+  /** 보스가 한 조각을 떼어 냈다 (분산 모놀리스). (x, y) 는 보스 자리, kind 는 떼어 낸 것. 4.0.0 */
+  | { t: 'shed'; x: number; y: number; kind: EnemyId }
+  /** WIN_WAVE 스프린트를 막았다 (판은 4막으로 이어진다) */
   | { t: 'freeze_done'; wave: number }
+  /** DEPLOY_WAVE 스프린트를 막았다: 4막 끝, 새해 배포 성공 (판은 야근으로 이어진다). 4.0.0 */
+  | { t: 'deploy_done'; wave: number }
   | { t: 'lost' }
+  /** 고리 맵에서 버그가 한도를 넘어 끝났다 (바로 뒤에 lost 가 온다). count: 그때 맵 위 버그 수. 4.0.0 */
+  | { t: 'oom'; count: number }
   | { t: 'retired' };
 
 /**
  * build: 짓는 중 / wave: 웨이브 중 / lost: prod 가 내려가 끝 / retired: 스스로 퇴근해서 끝.
- * 'won' 은 0.1.x 의 끝(10 스프린트)이었고 지금은 쓰지 않는다 (30 스프린트 뒤에도 야근이 이어진다)
+ * 'won' 은 0.1.x 의 끝(10 스프린트)이었고 지금은 쓰지 않는다 (30 스프린트 뒤에도 4막과 야근이 이어진다)
  */
 export type Status = 'build' | 'wave' | 'won' | 'lost' | 'retired';
 
@@ -170,6 +197,8 @@ export interface State {
   bag: TowerId[];
   /** 이 판에서 npm install 한 횟수 (installCost) */
   installs: number;
+  /** 이 판에서 npm audit fix --force 한 횟수 (auditCost 가 한 번마다 비싸진다. 4.0.0) */
+  audits: number;
   /** npm update 단계: deck 의 같은 자리 도구마다 0~UPDATE.costs.length */
   ups: number[];
   time: number;
@@ -193,6 +222,8 @@ export interface State {
   /** 이번 웨이브의 보스가 아닌 버그 체력 배수 (content.ts normalHpScaleAt) */
   waveHpScale: number;
   nextId: number;
+  /** 고리 맵에서 버그가 너무 많아져(OOM) 끝났다. 4.0.0 */
+  oom?: boolean;
 }
 
 // ── 길 ─────────────────────────────────────────
@@ -212,11 +243,13 @@ export interface MapGeo {
   pits: ReadonlySet<string>;
   /** 가시 칸 ("col,row"). 지을 수 없다 (2.2.0) */
   spikes: ReadonlySet<string>;
+  /** 고리 (4.0.0 while(true)): 고리가 시작되는 거리 start 와 한 바퀴 길이 len. 없으면 보통 맵 (prod 에서 끝난다) */
+  loop: { start: number; len: number } | null;
 }
 
 const cellKeys = (cells: readonly Cell[] | undefined): ReadonlySet<string> => new Set((cells ?? []).map(([c, r]) => `${c},${r}`));
 
-function makeGeo(def: { path: readonly Cell[]; pits?: readonly Cell[]; spikes?: readonly Cell[] }): MapGeo {
+function makeGeo(def: { path: readonly Cell[]; pits?: readonly Cell[]; spikes?: readonly Cell[]; loop?: number }): MapGeo {
   const { path } = def;
   const seg: number[] = [0];
   const tiles = new Set<string>();
@@ -233,7 +266,15 @@ function makeGeo(def: { path: readonly Cell[]; pits?: readonly Cell[]; spikes?: 
       tiles.add(`${x},${y}`);
     }
   }
-  return { path, seg, length: seg[seg.length - 1]!, tiles, prod: path[path.length - 1]!, pits: cellKeys(def.pits), spikes: cellKeys(def.spikes) };
+  const length = seg[seg.length - 1]!;
+  let loop: MapGeo['loop'] = null;
+  if (def.loop !== undefined) {
+    const a = path[def.loop];
+    const b = path[path.length - 1]!;
+    if (!a || a[0] !== b[0] || a[1] !== b[1] || def.loop === 0) throw new Error('bad loop');
+    loop = { start: seg[def.loop]!, len: length - seg[def.loop]! };
+  }
+  return { path, seg, length, tiles, prod: path[path.length - 1]!, pits: cellKeys(def.pits), spikes: cellKeys(def.spikes), loop };
 }
 
 const GEO = new Map<MapId, MapGeo>();
@@ -249,10 +290,25 @@ export function mapGeo(map: MapId): MapGeo {
   return g;
 }
 
+/**
+ * 고리 맵 (4.0.0): 버그의 거리는 걸어 온 거리 그대로 계속 늘어난다 (가장 많이 돈 버그가 '가장 앞선' 버그).
+ * 자리를 셀 때만 고리 위로 감는다. 보통 맵은 그대로 돌려준다
+ */
+function wrapDist(g: MapGeo, dist: number): number {
+  if (!g.loop || dist <= g.loop.start) return dist;
+  return g.loop.start + ((dist - g.loop.start) % g.loop.len);
+}
+
+/** 고리 맵에서 이 거리까지 돈 바퀴 수 (보통 맵은 0) */
+export function lapsAt(g: MapGeo, dist: number): number {
+  if (!g.loop || dist <= g.loop.start) return 0;
+  return Math.floor((dist - g.loop.start) / g.loop.len);
+}
+
 /** 길 위 거리 → 칸 좌표 (칸의 가운데가 정수 + 0.5). 꺾임점이 몇 개뿐이라 앞에서부터 찾는다 (2.0.0 과 같은 계산) */
 function pointOn(g: MapGeo, dist: number): [number, number] {
   const { path, seg, length } = g;
-  const d = Math.max(0, Math.min(length, dist));
+  const d = Math.max(0, Math.min(length, wrapDist(g, dist)));
   let i = 1;
   while (i < seg.length - 1 && seg[i]! < d) i++;
   const [ax, ay] = path[i - 1]!;
@@ -265,7 +321,7 @@ function pointOn(g: MapGeo, dist: number): [number, number] {
 /** 길 위 거리에서 걷는 방향 (가로나 세로의 단위 벡터). pointOn 과 같은 구간을 고른다 */
 function dirOn(g: MapGeo, dist: number): [number, number] {
   const { path, seg, length } = g;
-  const d = Math.max(0, Math.min(length, dist));
+  const d = Math.max(0, Math.min(length, wrapDist(g, dist)));
   let i = 1;
   while (i < seg.length - 1 && seg[i]! < d) i++;
   const [ax, ay] = path[i - 1]!;
@@ -291,6 +347,7 @@ export function newGame(map: MapId = DEFAULT_MAP, deck: readonly TowerId[] = DEF
     deck: [...deck],
     bag: [],
     installs: 0,
+    audits: 0,
     ups: deck.map(() => 0),
     time: 0,
     money: START_MONEY,
@@ -394,7 +451,7 @@ export function install(s: State, rng: Rng, col?: number, row?: number): Tower |
 
 /** 둘을 합칠 수 있는가: 다른 도구 둘, 같은 종류, 같은 ★, 가장 높은 ★ 이 아님 */
 export function canMerge(a: Tower, b: Tower): boolean {
-  return a.id !== b.id && a.kind === b.kind && a.level === b.level && a.level < MAX_STAR - 1;
+  return a.id !== b.id && a.kind === b.kind && a.level === b.level && a.level < MAX_STAR - 1 && !isLegend(a.kind);
 }
 
 /** t 와 합칠 수 있는 도구들 */
@@ -418,6 +475,94 @@ export function merge(s: State, rng: Rng, id: number, withId: number): Tower | n
   a.cd = TOWERS[kind].levels[a.level]!.cooldown;
   s.events.push({ t: 'merge', col: a.col, row: a.row, col2: b.col, row2: b.row, kind, level: a.level });
   return a;
+}
+
+/** npm audit fix --force 의 값 (이 판에서 한 도박 수까지 넣어서) */
+export function auditCostOf(s: Pick<State, 'installs' | 'audits'>, t: Pick<Tower, 'level'>): number {
+  return auditCost(s.installs, t.level, s.audits);
+}
+
+/** 이 도구에 도박할 수 있는가: 판이 진행 중, ★ 이 도박할 수 있는 단계, SP 가 넉넉하다 */
+export function canAudit(s: State, t: Tower): boolean {
+  return !isOver(s) && !isLegend(t.kind) && auditChance(t.level) !== null && s.money >= auditCostOf(s, t);
+}
+
+/**
+ * npm audit fix --force (4.0.0): 도구 하나의 ★ 을 걸고 뽑는다. 웨이브 중에도 된다 (합치기처럼).
+ * 붙으면 같은 종류 ★+1. 아니면 ★ 은 그대로, 종류만 package.json 의 다른 종류 가운데 하나로 바뀐다 (부서지거나 ★ 이 내려가지는 않는다).
+ * 결과는 Rng(서버는 CSPRNG)로 그때그때 정한다. 어느 쪽이든 쿨다운은 처음부터 다시 (도박해서 바로 쏘지 못하게)
+ */
+export function audit(s: State, rng: Rng, id: number): Tower | null {
+  const t = s.towers.find((x) => x.id === id);
+  if (!t || !canAudit(s, t)) return null;
+  s.money -= auditCostOf(s, t);
+  s.audits++;
+  const ok = roll(rng, 100) < auditChance(t.level)!;
+  if (ok) t.level++;
+  else {
+    const others = s.deck.filter((k) => k !== t.kind);
+    t.kind = others[roll(rng, others.length)]!;
+  }
+  t.cd = TOWERS[t.kind].levels[t.level]!.cooldown;
+  s.events.push({ t: 'audit', col: t.col, row: t.row, kind: t.kind, level: t.level, ok });
+  return t;
+}
+
+/** 판 위의 전설 도구 수 */
+export function legendCount(s: Pick<State, 'towers'>): number {
+  return s.towers.reduce((n, t) => n + (isLegend(t.kind) ? 1 : 0), 0);
+}
+
+/**
+ * git merge --octopus 의 재료 셋 (4.0.0): t 가 조합법 재료라면, 나머지 두 재료로 쓸 도구를 고른다.
+ * 재료마다 ★4 이상 가운데 가장 낮은 ★ (같으면 먼저 깐 것): 높은 ★ 은 남겨 두는 편이 낫다.
+ * 셋이 다 모이지 않으면 null. 이 판의 package.json 에 든 조합법이어야 한다 (판 위 도구는 모두 package.json 의 종류다)
+ */
+export function octopusSet(s: Pick<State, 'towers' | 'deck'>, t: Tower): [Tower, Tower, Tower] | null {
+  const legend = recipeOf(s.deck);
+  if (!legend || t.level < OCTOPUS_MIN_LEVEL || !(RECIPES[legend] as readonly TowerId[]).includes(t.kind)) return null;
+  const out: Tower[] = [t];
+  for (const kind of RECIPES[legend]) {
+    if (kind === t.kind) continue;
+    let best: Tower | undefined;
+    for (const x of s.towers) {
+      if (x.kind !== kind || x.level < OCTOPUS_MIN_LEVEL) continue;
+      if (!best || x.level < best.level || (x.level === best.level && x.id < best.id)) best = x;
+    }
+    if (!best) return null;
+    out.push(best);
+  }
+  return out as [Tower, Tower, Tower];
+}
+
+/** 이 셋으로 전설 도구를 만들 수 있는가: 판이 진행 중, 서로 다른 셋, 모두 ★4 이상, 이 덱의 조합법 재료와 꼭 맞음, 판에 전설이 아직 한도 아래 */
+export function canOctopus(s: State, a: Tower, b: Tower, c: Tower): boolean {
+  if (isOver(s) || legendCount(s) >= LEGEND_LIMIT) return false;
+  if (a.id === b.id || a.id === c.id || b.id === c.id) return false;
+  if (a.level < OCTOPUS_MIN_LEVEL || b.level < OCTOPUS_MIN_LEVEL || c.level < OCTOPUS_MIN_LEVEL) return false;
+  const legend = recipeOf(s.deck);
+  if (!legend) return false;
+  const need = RECIPES[legend] as readonly TowerId[];
+  const kinds = new Set([a.kind, b.kind, c.kind]);
+  return kinds.size === 3 && need.every((k) => kinds.has(k));
+}
+
+/**
+ * git merge --octopus (4.0.0): 조합법 재료 셋 → 전설 도구 하나. 결과는 id 의 칸에 서고 나머지 두 칸은 빈다.
+ * 뽑기가 없다 (결과가 정해져 있다). 웨이브 중에도 된다 (합치기처럼). 전설은 쿨다운을 처음부터 기다린다
+ */
+export function octopus(s: State, id: number, aId: number, bId: number): Tower | null {
+  const t = s.towers.find((x) => x.id === id);
+  const a = s.towers.find((x) => x.id === aId);
+  const b = s.towers.find((x) => x.id === bId);
+  if (!t || !a || !b || !canOctopus(s, t, a, b)) return null;
+  const kind = recipeOf(s.deck)!;
+  s.towers = s.towers.filter((x) => x !== a && x !== b);
+  t.kind = kind;
+  t.level = 0;
+  t.cd = TOWERS[kind].levels[0]!.cooldown;
+  s.events.push({ t: 'octopus', col: t.col, row: t.row, col2: a.col, row2: a.row, col3: b.col, row3: b.row, kind });
+  return t;
 }
 
 /** git mv: 웨이브 사이에만, 빈칸으로, 공짜로 (웨이브 중에 옮기면 멈춤을 눌러 보스를 따라다닐 수 있다) */
@@ -458,7 +603,8 @@ export function uninstall(s: State, id: number): boolean {
   if (isOver(s)) return false;
   const i = s.towers.findIndex((x) => x.id === id);
   if (i < 0) return false;
-  s.money += uninstallValue(s.towers[i]!.level);
+  // 전설 도구는 돌려받지 못한다 (4.0.0. 재료 셋의 값을 하나로 돌려받지 않게)
+  if (!isLegend(s.towers[i]!.kind)) s.money += uninstallValue(s.towers[i]!.level);
   s.towers.splice(i, 1);
   return true;
 }
@@ -528,6 +674,9 @@ function spawn(s: State, kind: EnemyId, dist = 0): Enemy | null {
   const scale = hpScale(s.wave);
   const hp = Math.max(1, Math.round(ENEMIES[kind].hp * (ENEMIES[kind].boss ? 1 + (scale - 1) * BOSS_HP_SHARE : s.waveHpScale || scale)));
   const e: Enemy = { id: s.nextId++, kind, hp, maxHp: hp, dist, slow: 1, burnDps: 0, burnLeft: 0, flash: 0, stunLeft: 0, stunImmune: 0, age: 0, knockImmune: 0 };
+  // 고리 맵 (4.0.0): 돌던 버그에게서 나온 버그는 이미 지난 바퀴를 다시 깎지 않는다
+  const g = mapGeo(s.map);
+  if (g.loop) e.laps = lapsAt(g, dist);
   s.enemies.push(e);
   if (ENEMIES[kind].boss) s.events.push({ t: 'boss', kind });
   return e;
@@ -554,8 +703,8 @@ function damage(e: Enemy, amount: number, pierce: boolean): void {
 }
 
 /** 겨냥할 수 있는 버그인가 (맵에 들어왔고, 살아 있고, 사라져 있지 않다) */
-function targetable(e: Enemy): boolean {
-  return e.hp > 0 && e.dist >= ENTER_DIST && !isPhased(e);
+function targetable(e: Enemy, reveal = false): boolean {
+  return e.hp > 0 && e.dist >= ENTER_DIST && (reveal || !isPhased(e));
 }
 
 /** 아직 더 밀 수 있는 거리 (칸): 한 버그는 모두 합쳐 KNOCK_RULES.budget 칸까지만 밀린다 */
@@ -577,11 +726,11 @@ function knockable(e: Enemy, knock: number): boolean {
 }
 
 /** 사거리 안에서 prod 에 가장 가까운(가장 멀리 간) 버그. knock(미는 거리)이 있으면 지금 밀 수 있는 버그(knockable)를 먼저 고른다 */
-function pickTarget(s: State, g: MapGeo, x: number, y: number, range: number, knock = 0): Enemy | undefined {
+function pickTarget(s: State, g: MapGeo, x: number, y: number, range: number, knock = 0, reveal = false): Enemy | undefined {
   let best: Enemy | undefined;
   let bestFree: Enemy | undefined;
   for (const e of s.enemies) {
-    if (!targetable(e)) continue;
+    if (!targetable(e, reveal)) continue;
     const [ex, ey] = pointOn(g, e.dist);
     if ((ex - x) ** 2 + (ey - y) ** 2 > range * range) continue;
     if (!best || e.dist > best.dist) best = e;
@@ -640,7 +789,8 @@ function shoveOne(s: State, g: MapGeo, e: Enemy, ex: number, ey: number, x: numb
 export function step(s: State): void {
   // 버그 위치는 틱마다 여러 번 묻는다: 맵의 길 모양은 한 번만 찾아 둔다
   const geo = mapGeo(s.map);
-  const pathLen = geo.length;
+  /** 버그가 prod 에 닿는 거리. 고리 맵은 끝이 없다 (4.0.0) */
+  const pathLen = geo.loop ? Infinity : geo.length;
   if (s.status !== 'wave') return;
   const dt = STEP;
   s.time += dt;
@@ -662,6 +812,22 @@ export function step(s: State): void {
     }
   }
 
+  // 쿠버네티스 (4.0.0): 도구마다 받는 가장 센 피해 배수 하나 (자기 자신은 빼고). 옵저버빌리티: 맵 전체가 받는 피해 배수와, 사라진 것도 보이는지
+  const amp = new Map<number, number>();
+  let vuln = 0;
+  let reveal = false;
+  for (const c of s.towers) {
+    const cl = TOWERS[c.kind].levels[c.level]!;
+    if (cl.vuln && cl.vuln > vuln) vuln = cl.vuln;
+    if (cl.reveal) reveal = true;
+    if (!cl.amp) continue;
+    for (const t of s.towers) {
+      if (t === c) continue;
+      if ((t.col - c.col) ** 2 + (t.row - c.row) ** 2 > cl.range * cl.range) continue;
+      if (cl.amp > (amp.get(t.id) ?? 0)) amp.set(t.id, cl.amp);
+    }
+  }
+
   // 타워
   for (const e of s.enemies) e.slow = 1;
   for (const t of s.towers) {
@@ -671,8 +837,8 @@ export function step(s: State): void {
     const lv = def.levels[t.level]!;
     const x = t.col + 0.5;
     const y = t.row + 0.5;
-    /** npm update 배수: 피해와 화상에 곱한다 */
-    const pw = powerOf(s, t.kind);
+    /** npm update 배수: 피해와 화상에 곱한다. 쿠버네티스 · 옵저버빌리티도 여기에 곱한다 (4.0.0) */
+    const pw = powerOf(s, t.kind) * (1 + (amp.get(t.id) ?? 0)) * (1 + vuln);
     /** 쿨다운이 도는 빠르기 (커피) */
     const tdt = dt * (1 + (haste.get(t.id) ?? 0));
     if (def.attack === 'aura') {
@@ -688,9 +854,11 @@ export function step(s: State): void {
         if (lv.slow) e.slow = Math.min(e.slow, lv.slow);
         if (hitNow) {
           hitAny = true;
-          damage(e, lv.damage * pw, !!lv.pierce);
-          if (lv.burn && lv.burn * pw >= e.burnDps) {
-            e.burnDps = lv.burn * pw;
+          /** 제로 트러스트: 보스에게는 줄어든다 (4.0.0) */
+          const cut = lv.bossCut !== undefined && ENEMIES[e.kind].boss ? lv.bossCut : 1;
+          damage(e, lv.damage * pw * cut, !!lv.pierce);
+          if (lv.burn && lv.burn * pw * cut >= e.burnDps) {
+            e.burnDps = lv.burn * pw * cut;
             e.burnLeft = BURN_TIME;
           }
           // 얼어 있지 않고, 얼림 면역도 끝났을 때만 언다 (얼림이 풀리면 STUN_RULES.immune 초 동안 다시 얼지 않는다)
@@ -728,7 +896,7 @@ export function step(s: State): void {
     }
     t.cd -= tdt;
     if (t.cd > 1e-9) continue;
-    const target = pickTarget(s, geo, x, y, lv.range, def.attack === 'knock' ? (lv.knock ?? 0) : 0);
+    const target = pickTarget(s, geo, x, y, lv.range, def.attack === 'knock' ? (lv.knock ?? 0) : 0, reveal);
     if (!target) {
       t.cd = 0;
       continue;
@@ -740,6 +908,21 @@ export function step(s: State): void {
     if (def.attack === 'beam') {
       damage(target, lv.damage * pw, !!lv.pierce);
       s.events.push({ t: 'beam', x1: x, y1: y, x2: tx, y2: ty, tower: t.kind });
+      // 여럿을 맞히는 빔 (CI/CD 파이프라인, 4.0.0): 첫 대상 다음으로 앞선 버그들
+      if (lv.targets && lv.targets > 1) {
+        const more: Enemy[] = [];
+        for (const e of s.enemies) {
+          if (e === target || !targetable(e, reveal)) continue;
+          const [ex, ey] = pointOn(geo, e.dist);
+          if ((ex - x) ** 2 + (ey - y) ** 2 <= lv.range * lv.range) more.push(e);
+        }
+        more.sort((p, q) => q.dist - p.dist || p.id - q.id);
+        for (const e of more.slice(0, lv.targets - 1)) {
+          const [ex, ey] = pointOn(geo, e.dist);
+          damage(e, lv.damage * pw, !!lv.pierce);
+          s.events.push({ t: 'beam', x1: x, y1: y, x2: ex, y2: ey, tower: t.kind });
+        }
+      }
     } else if (def.attack === 'knock') {
       // 맞히고 길 뒤로 민다 (맵 입구보다 뒤로는 밀지 않고, 입구 바로 앞의 버그는 밀지 않는다). 밀린 버그는 KNOCK_RULES.immune 초 동안 다시 밀리지 않고,
       // 모두 합쳐 KNOCK_RULES.pushes 번, KNOCK_RULES.budget 칸까지만 밀린다 (어느 revert 가 밀었든 함께 센다)
@@ -760,7 +943,7 @@ export function step(s: State): void {
       const ux = (tx - x) / len;
       const uy = (ty - y) / len;
       for (const e of s.enemies) {
-        if (!targetable(e)) continue;
+        if (!targetable(e, reveal)) continue;
         const [ex, ey] = pointOn(geo, e.dist);
         const along = (ex - x) * ux + (ey - y) * uy;
         if (along < 0 || along > lv.range) continue;
@@ -782,7 +965,7 @@ export function step(s: State): void {
         let next: Enemy | undefined;
         let bestD = CHAIN_JUMP * CHAIN_JUMP;
         for (const e of s.enemies) {
-          if (hit.has(e.id) || !targetable(e)) continue;
+          if (hit.has(e.id) || !targetable(e, reveal)) continue;
           const [ex, ey] = pointOn(geo, e.dist);
           const d = (ex - at[0]) ** 2 + (ey - at[1]) ** 2;
           if (d <= bestD) {
@@ -841,6 +1024,26 @@ export function step(s: State): void {
     }
     if (e.hp > 0 && def.regen) e.hp = Math.min(e.maxHp, e.hp + def.regen * (e.maxHp / def.hp) * dt);
     e.flash = Math.max(0, e.flash - dt);
+    // 떼어 내기 (4.0.0): 체력이 정해진 비율 아래로 내려갈 때마다 한 조각씩, 한 칸 앞(prod 쪽)에. 한 번에 쓰러져도 남은 조각은 모두 나온다
+    if (def.sheds && e.dist >= ENTER_DIST) {
+      while ((e.shed ?? 0) < def.sheds.at.length && e.hp < e.maxHp * def.sheds.at[e.shed ?? 0]!) {
+        e.shed = (e.shed ?? 0) + 1;
+        born.push([def.sheds.kind, Math.max(e.dist, Math.min(e.dist + 1, pathLen - 1))]);
+        const [x, y] = pointOn(geo, e.dist);
+        s.events.push({ t: 'shed', x, y, kind: def.sheds.kind });
+      }
+    }
+    if (e.hp <= 0 && def.revive && !e.revived && !e.fell) {
+      // 다시 일어나기 (4.0.0): 한 번만. SP 와 잡은 수는 마지막으로 쓰러질 때 받는다. 화상·얼림은 털어 낸다
+      e.revived = true;
+      e.hp = Math.max(1, Math.round(e.maxHp * def.revive));
+      e.burnDps = 0;
+      e.burnLeft = 0;
+      e.stunLeft = 0;
+      const [x, y] = pointOn(geo, e.dist);
+      s.events.push({ t: 'revive', x, y, id: e.id, kind: e.kind });
+      return true;
+    }
     if (e.hp <= 0) {
       const [x, y] = pointOn(geo, e.dist);
       const bounty = Math.max(1, Math.round(def.bounty * bountyScale * (def.boss ? ECONOMY.boss : 1)));
@@ -870,6 +1073,16 @@ export function step(s: State): void {
       s.events.push({ t: 'leak', kind: e.kind, amount: def.leak });
       return false;
     }
+    // 고리 맵 (4.0.0): 한 바퀴를 돌 때마다 그 버그의 피해만큼. 버그는 사라지지 않고 계속 돈다
+    if (geo.loop) {
+      const laps = lapsAt(geo, e.dist);
+      if (laps > (e.laps ?? 0)) {
+        const amount = def.leak * (laps - (e.laps ?? 0));
+        e.laps = laps;
+        s.lives = Math.max(0, s.lives - amount);
+        s.events.push({ t: 'leak', kind: e.kind, amount });
+      }
+    }
     return true;
   });
   for (const [kind, dist] of born) spawn(s, kind, dist);
@@ -877,6 +1090,16 @@ export function step(s: State): void {
   if (s.lives <= 0) {
     s.status = 'lost';
     s.queue = [];
+    s.events.push({ t: 'lost' });
+    return;
+  }
+  // 고리 맵 (4.0.0): 버그가 한도(ulimit -u)를 넘으면 OOM 으로 끝난다
+  const oom = MAPS[s.map].oom;
+  if (oom !== undefined && s.enemies.length > oom) {
+    s.status = 'lost';
+    s.oom = true;
+    s.queue = [];
+    s.events.push({ t: 'oom', count: s.enemies.length });
     s.events.push({ t: 'lost' });
     return;
   }
@@ -893,5 +1116,6 @@ export function step(s: State): void {
     s.status = 'build';
     s.events.push({ t: 'wave_clear', wave: s.wave, bonus, payout });
     if (s.wave === WIN_WAVE) s.events.push({ t: 'freeze_done', wave: s.wave });
+    if (s.wave === DEPLOY_WAVE) s.events.push({ t: 'deploy_done', wave: s.wave });
   }
 }

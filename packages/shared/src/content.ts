@@ -34,11 +34,18 @@ export interface MapDef {
   pits?: readonly Cell[];
   /** 가시 칸 (2.2.0): 길 바로 옆. 여기로 밀쳐진 버그는 크게 다친다. 지을 수 없다 */
   spikes?: readonly Cell[];
+  /**
+   * 고리 (4.0.0 while(true)): 고리가 시작되는 꺾임점의 번호. 마지막 꺾임점은 이 점과 같아야 한다.
+   * 있으면 prod 서버가 없다: 버그는 고리를 끝없이 돌고, 한 바퀴를 돌 때마다 가용성이 그 버그의 피해만큼 준다
+   */
+  loop?: number;
+  /** 고리 맵의 버그 수 한도 (ulimit -u): 맵 위 버그가 이보다 많아지면 OOM 으로 끝난다. 4.0.0 */
+  oom?: number;
 }
 
-export type MapId = 'main' | 'circular' | 'hotfix' | 'devnull';
+export type MapId = 'main' | 'circular' | 'hotfix' | 'devnull' | 'loop';
 /** 고르는 화면에 나오는 순서 */
-export const MAP_IDS: readonly MapId[] = ['main', 'circular', 'hotfix', 'devnull'];
+export const MAP_IDS: readonly MapId[] = ['main', 'circular', 'hotfix', 'devnull', 'loop'];
 /** 2.1.0 전의 모든 판은 이 맵이었다 (저장소에 맵이 없는 예전 기록도 이 맵으로 읽는다) */
 export const DEFAULT_MAP: MapId = 'main';
 
@@ -127,6 +134,29 @@ export const MAPS: Record<MapId, MapDef> = {
       [3, 11],
     ],
   },
+  /**
+   * 4.0.0. prod 서버가 없다: 위에서 들어온 길이 (4,2) 에서 고리에 올라타 시계 방향으로 끝없이 돈다 (한 바퀴 28 칸).
+   * 놓친 버그는 사라지지 않고 다음 바퀴에 다시 온다. 대신 한 바퀴마다 가용성이 그 버그의 피해만큼 준다.
+   * 맵 위 버그가 oom 마리를 넘으면 그 자리에서 OOM 으로 끝난다 (갈라지고 낳는 버그가 쌓이면 진다)
+   */
+  loop: {
+    id: 'loop',
+    name: '무한 루프',
+    short: 'while(1)',
+    desc: '버그가 고리를 끝없이 돌아요. 한 바퀴마다 가용성이 줄고, 80 마리가 넘으면 OOM',
+    path: [
+      [-1, 11],
+      [4, 11],
+      [4, 8],
+      [7, 8],
+      [7, 1],
+      [1, 1],
+      [1, 8],
+      [4, 8],
+    ],
+    loop: 2,
+    oom: 80,
+  },
 };
 
 /** 이름이 맵 id 인지 (클라이언트·저장소에서 온 값을 확인할 때) */
@@ -155,26 +185,79 @@ export const ULIMIT = 20;
 export const UPDATE = { bonus: 0.15, costs: [100, 200, 300, 400, 500] as readonly number[] };
 /** npm uninstall 로 돌려받는 값: base × 2^(★-1). 늘 만드는 데 든 값보다 훨씬 적다 (지우고 다시 뽑기로 이득을 보지 못하게) */
 export const UNINSTALL = { base: 15 };
-/** 처음 하는 사람의 package.json (고르지 않으면 이것) */
-export const DEFAULT_DECK: readonly TowerId[] = ['log', 'test', 'duck', 'ai', 'firewall'];
+/**
+ * npm audit fix --force (4.0.0): 도구 하나의 ★ 을 걸고 뽑는다. 붙으면 같은 종류 ★+1, 아니면 같은 ★ 그대로 package.json 의 다른 종류로 바뀐다.
+ * 값 = installCost × 2^(★-1) × costScale × (1 + perUse × 이 판에서 한 도박 수). costScale 은 기획안의 0.5 에서 봇으로 재어 0.6 (늘 도박하는 것이 안 하는 것보다 이득이 되지 않게). chance: ★1~★5 의 붙을 확률(%). ★6 은 도박할 수 없다
+ */
+export const AUDIT = { costScale: 0.6, perUse: 0.1, chance: [40, 40, 40, 30, 20] as readonly number[] };
+/**
+ * 처음 하는 사람의 package.json (고르지 않으면 이것). 4.0.0 부터 조합법 하나(CI/CD 파이프라인: 테스트 · AI · revert)가 든다.
+ * 3.x 는 방화벽 자리였다. 밸런스 테스트(balance.test.ts)와 판 지문(loop.test.ts)이 이 덱으로 돈다
+ */
+export const DEFAULT_DECK: readonly TowerId[] = ['log', 'test', 'duck', 'ai', 'revert'];
 
-export type TowerId = 'log' | 'duck' | 'test' | 'ai' | 'firewall' | 'regex' | 'freeze' | 'lb' | 'revert' | 'force' | 'coffee' | 'bounty';
-/** 순서는 바꾸지 않는다: 순위표에 남는 타워 그림과 덱이 이 번호로 저장된다. 새 도구는 뒤에 붙인다 (coffee·bounty 는 3.0.0) */
-export const TOWER_IDS: readonly TowerId[] = ['log', 'duck', 'test', 'ai', 'firewall', 'regex', 'freeze', 'lb', 'revert', 'force', 'coffee', 'bounty'];
+/** package.json 에 넣을 수 있는 도구 (전설 도구는 넣지 못한다) */
+export type DeckTowerId = 'log' | 'duck' | 'test' | 'ai' | 'firewall' | 'regex' | 'freeze' | 'lb' | 'revert' | 'force' | 'coffee' | 'bounty';
+/** 전설 도구 (4.0.0): 조합법(git merge --octopus)으로만 생긴다 */
+export type LegendId = 'cicd' | 'k8s' | 'observ' | 'zerotrust';
+export type TowerId = DeckTowerId | LegendId;
+/** 순서는 바꾸지 않는다: 순위표에 남는 타워 그림과 덱이 이 번호로 저장된다. 새 도구는 뒤에 붙인다 (coffee·bounty 는 3.0.0, 전설 넷은 4.0.0) */
+export const TOWER_IDS: readonly TowerId[] = ['log', 'duck', 'test', 'ai', 'firewall', 'regex', 'freeze', 'lb', 'revert', 'force', 'coffee', 'bounty', 'cicd', 'k8s', 'observ', 'zerotrust'];
+/** package.json 에 넣을 수 있는 도구: TOWER_IDS 의 앞 12 종 (번호가 TOWER_IDS 와 같다) */
+export const DECK_TOWER_IDS: readonly DeckTowerId[] = ['log', 'duck', 'test', 'ai', 'firewall', 'regex', 'freeze', 'lb', 'revert', 'force', 'coffee', 'bounty'];
+/** 전설 도구 (4.0.0) */
+export const LEGEND_IDS: readonly LegendId[] = ['cicd', 'k8s', 'observ', 'zerotrust'];
 
-/** 이름이 도구 id 인지 */
+/** 이름이 도구 id 인지 (전설 도구 포함: 판 위에 설 수 있는 모든 도구) */
 export function isTowerId(v: unknown): v is TowerId {
   return typeof v === 'string' && (TOWER_IDS as readonly string[]).includes(v);
 }
 
-/** package.json 모양인지: 서로 다른 도구 DECK_SIZE 종 (클라이언트·저장소에서 온 값을 확인할 때) */
-export function isDeck(v: unknown): v is TowerId[] {
-  return Array.isArray(v) && v.length === DECK_SIZE && v.every(isTowerId) && new Set(v).size === DECK_SIZE;
+/** package.json 에 넣을 수 있는 도구인지 (전설 도구는 아니다) */
+export function isDeckTowerId(v: unknown): v is DeckTowerId {
+  return typeof v === 'string' && (DECK_TOWER_IDS as readonly string[]).includes(v);
 }
 
-/** 도구 번호(TOWER_IDS) 로 적은 package.json 모양인지 (통신·순위표 저장에 쓰는 모양) */
+/** 전설 도구인지 (4.0.0) */
+export function isLegend(kind: TowerId): kind is LegendId {
+  return (LEGEND_IDS as readonly string[]).includes(kind);
+}
+
+/** package.json 모양인지: 서로 다른 도구 DECK_SIZE 종, 전설 도구는 안 된다 (클라이언트·저장소에서 온 값을 확인할 때) */
+export function isDeck(v: unknown): v is TowerId[] {
+  return Array.isArray(v) && v.length === DECK_SIZE && v.every(isDeckTowerId) && new Set(v).size === DECK_SIZE;
+}
+
+/** 도구 번호(TOWER_IDS) 로 적은 package.json 모양인지 (통신·순위표 저장에 쓰는 모양). 전설 도구의 번호(12~)는 안 된다 */
 export function isDeckIndex(v: unknown): v is number[] {
-  return Array.isArray(v) && v.length === DECK_SIZE && v.every((i) => Number.isInteger(i) && i >= 0 && i < TOWER_IDS.length) && new Set(v).size === DECK_SIZE;
+  return Array.isArray(v) && v.length === DECK_SIZE && v.every((i) => Number.isInteger(i) && i >= 0 && i < DECK_TOWER_IDS.length) && new Set(v).size === DECK_SIZE;
+}
+
+/**
+ * 조합법 (4.0.0): 서로 다른 세 도구를 모두 ★4 이상으로 판 위에 두고 git merge --octopus 하면 그 전설 도구 하나가 된다.
+ * 도구 12 종은 꼭 하나의 조합법에만 든다. package.json 은 5 종이라 한 덱에는 조합법이 많아야 하나 든다
+ */
+export const RECIPES: Readonly<Record<LegendId, readonly [DeckTowerId, DeckTowerId, DeckTowerId]>> = {
+  cicd: ['test', 'ai', 'revert'],
+  k8s: ['lb', 'coffee', 'force'],
+  observ: ['log', 'regex', 'duck'],
+  zerotrust: ['firewall', 'freeze', 'bounty'],
+};
+/** 조합법 재료가 되는 가장 낮은 단계 (level: ★-1. 3 = ★4) */
+export const OCTOPUS_MIN_LEVEL = 3;
+/** 판 위에 동시에 설 수 있는 전설 도구 수 */
+export const LEGEND_LIMIT = 1;
+
+/** 이 package.json 에 든 조합법 (없으면 null) */
+export function recipeOf(deck: readonly TowerId[]): LegendId | null {
+  for (const id of LEGEND_IDS) if (RECIPES[id].every((k) => deck.includes(k))) return id;
+  return null;
+}
+
+/** 이 도구가 재료로 드는 조합법 (전설 도구는 null) */
+export function recipeWith(kind: TowerId): LegendId | null {
+  for (const id of LEGEND_IDS) if ((RECIPES[id] as readonly TowerId[]).includes(kind)) return id;
+  return null;
 }
 
 /**
@@ -206,6 +289,16 @@ export interface TowerLevel {
   haste?: number;
   /** 버그 바운티 (3.0.0): 웨이브를 막을 때마다 받는 SP */
   payout?: number;
+  /** 한 번에 맞히는 버그 수: 사거리 안에서 가장 앞선 것부터 (CI/CD 파이프라인, 4.0.0) */
+  targets?: number;
+  /** 사거리 안 다른 도구의 피해 +amp (쿠버네티스, 4.0.0). 여러 대는 겹치지 않고 가장 센 것 하나. 커피와는 겹친다 */
+  amp?: number;
+  /** 맵 위 모든 버그가 받는 피해 +vuln (옵저버빌리티, 4.0.0). 여러 대는 겹치지 않는다 */
+  vuln?: number;
+  /** 사라진 깨지는 테스트도 겨냥된다 (옵저버빌리티, 4.0.0) */
+  reveal?: boolean;
+  /** 보스에게는 피해·화상이 이 배 (제로 트러스트, 4.0.0) */
+  bossCut?: number;
 }
 
 export interface TowerDef {
@@ -222,7 +315,7 @@ export interface TowerDef {
    * 'buff' = 공격하지 않고 둘레 도구를 빠르게 (커피 머신), 'bank' = 공격하지 않고 웨이브마다 SP (버그 바운티)
    */
   attack: 'shot' | 'beam' | 'aura' | 'line' | 'chain' | 'knock' | 'shove' | 'buff' | 'bank';
-  /** ★1~★6 (MAX_STAR 개) */
+  /** ★1~★6 (MAX_STAR 개). 전설 도구는 하나뿐 (★ 이 없다) */
   levels: readonly TowerLevel[];
 }
 
@@ -433,11 +526,60 @@ export const TOWERS: Record<TowerId, TowerDef> = {
       { damage: 0, range: 0, cooldown: 1, payout: 470 },
     ],
   },
+  // 4.0.0 전설 도구 넷 (조합법으로만 생긴다). 힘은 ★6 하나 언저리 (셋을 하나로 줄여 자리가 남는 것이 덤).
+  // 합치기 · 도박 · npm update 를 받지 않고, 지우면 SP 를 돌려받지 못한다. 수치는 봇으로 맞췄다 (bots.ts, PR 본문)
+  // CI/CD 는 기본 package.json 에 들어서 1500 → 800 으로 낮췄다 (1500 이면 보통 봇도 40 을 막는 판이 23%)
+  cicd: {
+    id: 'cicd',
+    name: 'CI/CD 파이프라인',
+    short: 'CI/CD',
+    icon: '🚀',
+    desc: '맵 어디든, 가장 앞선 버그 여섯에게 갑옷 무시 큰 한 방',
+    attack: 'beam',
+    levels: [{ damage: 800, range: 99, cooldown: 2.5, pierce: true, targets: 6 }],
+  },
+  k8s: {
+    id: 'k8s',
+    name: '쿠버네티스',
+    short: 'k8s',
+    icon: '☸️',
+    desc: '쏘면서, 둘레 도구의 피해를 +30% (커피와 겹친다)',
+    attack: 'shot',
+    levels: [{ damage: 320, range: 3.2, cooldown: 0.3, splash: 0.8, amp: 0.3 }],
+  },
+  observ: {
+    id: 'observ',
+    name: '옵저버빌리티',
+    short: '관측',
+    icon: '📊',
+    desc: '맵 위 모든 버그가 받는 피해 +20%. 사라진 깨지는 테스트도 보인다',
+    attack: 'beam',
+    levels: [{ damage: 2200, range: 5.5, cooldown: 1, vuln: 0.2, reveal: true }],
+  },
+  zerotrust: {
+    id: 'zerotrust',
+    name: '제로 트러스트',
+    short: '제로트러스트',
+    icon: '🛡️',
+    desc: '넓게 태운다 (보스는 절반). 웨이브를 막으면 SP',
+    attack: 'aura',
+    levels: [{ damage: 160, range: 3, cooldown: 0.5, burn: 800, bossCut: 0.5, payout: 60 }],
+  },
 };
 
 /** npm install 값 (이 판에서 지금까지 깐 횟수 → 다음 한 번의 값) */
 export function installCost(installs: number): number {
   return INSTALL.base + INSTALL.step * Math.max(0, installs);
+}
+
+/** npm audit fix --force 의 붙을 확률(%). level: ★-1. 도박할 수 없는 ★ 이면 null (4.0.0) */
+export function auditChance(level: number): number | null {
+  return AUDIT.chance[level] ?? null;
+}
+
+/** npm audit fix --force 값 (4.0.0). installs: 이 판에서 깐 횟수, level: ★-1, audits: 이 판에서 한 도박 수 */
+export function auditCost(installs: number, level: number, audits: number): number {
+  return Math.round(installCost(installs) * 2 ** level * AUDIT.costScale * (1 + AUDIT.perUse * Math.max(0, audits)));
 }
 
 /** npm update 값 (지금 단계 → 다음 단계로 올리는 값). 이미 끝이면 null */
@@ -464,7 +606,11 @@ export type EnemyId =
   | 'god_class'
   | 'legacy_code'
   | 'spaghetti'
-  | 'monolith';
+  | 'monolith'
+  | 'zombie'
+  | 'n_plus_one'
+  | 'dist_monolith'
+  | 'service';
 export const ENEMY_IDS: readonly EnemyId[] = [
   'bug',
   'off_by_one',
@@ -481,6 +627,11 @@ export const ENEMY_IDS: readonly EnemyId[] = [
   'legacy_code',
   'spaghetti',
   'monolith',
+  // 4.0.0 에 더한 것 (4막)
+  'zombie',
+  'n_plus_one',
+  'dist_monolith',
+  'service',
 ];
 
 export interface EnemyDef {
@@ -505,6 +656,10 @@ export interface EnemyDef {
   phase?: readonly [number, number];
   /** 체력이 절반 아래면 이만큼 빨라진다 (레이스 컨디션) */
   enrage?: number;
+  /** 쓰러지면 한 번, 최대 체력의 이만큼으로 다시 일어난다 (좀비 프로세스, 4.0.0). 낭떠러지로 떨어지면 일어나지 못한다 */
+  revive?: number;
+  /** 체력이 최대 체력의 이 비율 아래로 내려갈 때마다 kind 를 한 마리씩 떼어 내 한 칸 앞에 둔다 (분산 모놀리스, 4.0.0) */
+  sheds?: { kind: EnemyId; at: readonly number[] };
   boss?: boolean;
   /** 무겁다 (2.2.0): 낭떠러지로 떨어지지 않고, 뒤로 밀리는 거리가 절반. 보스는 늘 무겁다 */
   heavy?: boolean;
@@ -525,6 +680,22 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
   legacy_code: { id: 'legacy_code', name: '레거시 코드', hp: 3200, speed: 0.32, armor: 10, bounty: 220, leak: 10, boss: true, regen: 8, spawns: { kind: 'typo', every: 3 } },
   spaghetti: { id: 'spaghetti', name: '스파게티 코드', hp: 2400, speed: 0.42, armor: 4, bounty: 200, leak: 10, boss: true, splits: { kind: 'merge_conflict', count: 6 } },
   monolith: { id: 'monolith', name: '모놀리스', hp: 5500, speed: 0.28, armor: 12, bounty: 600, leak: 12, boss: true, spawns: { kind: 'null_ptr', every: 8 } },
+  // ── 4.0.0: 4막 ──
+  zombie: { id: 'zombie', name: '좀비 프로세스', hp: 70, speed: 0.9, armor: 1, bounty: 8, leak: 2, revive: 0.3 },
+  n_plus_one: { id: 'n_plus_one', name: 'N+1 쿼리', hp: 110, speed: 0.7, armor: 2, bounty: 12, leak: 3, spawns: { kind: 'typo', every: 2 } },
+  dist_monolith: {
+    id: 'dist_monolith',
+    name: '분산 모놀리스',
+    hp: 2800,
+    speed: 0.3,
+    armor: 10,
+    bounty: 700,
+    leak: 15,
+    boss: true,
+    sheds: { kind: 'service', at: [0.75, 0.5, 0.25] },
+  },
+  /** 분산 모놀리스가 떼어 내는 것. 보스가 아니라서 체력은 그 웨이브의 예산 배수를 따른다 */
+  service: { id: 'service', name: '서비스', hp: 90, speed: 0.5, armor: 6, bounty: 20, leak: 5, heavy: true, splits: { kind: 'bug', count: 2 } },
 };
 
 /** 웨이브 한 무리: kind 를 count 마리, gap 초 간격으로. delay 는 웨이브 시작부터 이 무리가 나오기까지 */
@@ -546,6 +717,7 @@ export const ACTS: readonly { from: number; name: string }[] = [
   { from: 1, name: '1막: 코드 프리즈 전야' },
   { from: 11, name: '2막: 핫픽스 주간' },
   { from: 21, name: '3막: 레거시 마이그레이션' },
+  { from: 31, name: '4막: 새해 첫 배포' },
 ];
 
 export const WAVES: readonly WaveDef[] = [
@@ -582,16 +754,52 @@ export const WAVES: readonly WaveDef[] = [
   { name: '전환 D-3: 레거시의 반격', groups: [{ kind: 'legacy_code', count: 1, gap: 1 }, { kind: 'flaky_test', count: 20, gap: 0.5, delay: 4 }] },
   { name: '전환 D-2: 전부 다', groups: [{ kind: 'merge_conflict', count: 20, gap: 0.5 }, { kind: 'race_condition', count: 20, gap: 0.5, delay: 4 }, { kind: 'boss_bug', count: 3, gap: 4, delay: 8 }] },
   { name: '전환 D-day: 모놀리스', groups: [{ kind: 'tech_debt', count: 5, gap: 2 }, { kind: 'null_ptr', count: 12, gap: 0.8, delay: 2 }, { kind: 'monolith', count: 1, gap: 1, delay: 16 }] },
+  // ── 4막: 프리즈가 풀리고 새해 첫 배포 (4.0.0). 난이도는 예전 야근 1~10일차와 같은 곡선 ──
+  { name: '배포 1일: 밀린 배포', groups: [{ kind: 'merge_conflict', count: 22, gap: 0.5 }, { kind: 'typo', count: 30, gap: 0.15, delay: 3 }, { kind: 'off_by_one', count: 12, gap: 0.4, delay: 6 }] },
+  { name: '배포 2일: 롤아웃 10%', groups: [{ kind: 'zombie', count: 18, gap: 0.6 }, { kind: 'race_condition', count: 14, gap: 0.6, delay: 3 }, { kind: 'bug', count: 12, gap: 0.4, delay: 6 }] },
+  { name: '배포 3일: 캐시 스탬피드', groups: [{ kind: 'typo', count: 60, gap: 0.1 }, { kind: 'off_by_one', count: 30, gap: 0.2, delay: 2 }, { kind: 'null_ptr', count: 10, gap: 0.8, delay: 5 }] },
+  { name: '배포 4일: N+1 쿼리', groups: [{ kind: 'n_plus_one', count: 10, gap: 1.2 }, { kind: 'null_ptr', count: 18, gap: 0.6, delay: 3 }, { kind: 'off_by_one', count: 14, gap: 0.4, delay: 6 }] },
+  { name: '배포 5일: 왕버그 둘', groups: [{ kind: 'mem_leak', count: 10, gap: 0.9 }, { kind: 'race_condition', count: 18, gap: 0.6, delay: 2 }, { kind: 'boss_bug', count: 2, gap: 6, delay: 8 }] },
+  { name: '배포 6일: 롤아웃 50%', groups: [{ kind: 'zombie', count: 24, gap: 0.5 }, { kind: 'flaky_test', count: 18, gap: 0.6, delay: 3 }, { kind: 'typo', count: 20, gap: 0.15, delay: 6 }] },
+  { name: '배포 7일: 장애 회고', groups: [{ kind: 'tech_debt', count: 10, gap: 1.3 }, { kind: 'mem_leak', count: 10, gap: 0.9, delay: 3 }, { kind: 'merge_conflict', count: 16, gap: 0.6, delay: 6 }] },
+  { name: '배포 8일: 핫픽스 롤백', groups: [{ kind: 'n_plus_one', count: 12, gap: 1.1 }, { kind: 'zombie', count: 20, gap: 0.6, delay: 3 }, { kind: 'race_condition', count: 16, gap: 0.6, delay: 7 }] },
+  {
+    name: '배포 9일: 롤아웃 100%',
+    groups: [
+      { kind: 'bug', count: 20, gap: 0.3 },
+      { kind: 'off_by_one', count: 16, gap: 0.3, delay: 2 },
+      { kind: 'null_ptr', count: 10, gap: 0.7, delay: 4 },
+      { kind: 'merge_conflict', count: 10, gap: 0.7, delay: 6 },
+      { kind: 'mem_leak', count: 8, gap: 0.9, delay: 8 },
+      { kind: 'tech_debt', count: 6, gap: 1.4, delay: 10 },
+      { kind: 'typo', count: 30, gap: 0.12, delay: 12 },
+      { kind: 'flaky_test', count: 10, gap: 0.7, delay: 14 },
+      { kind: 'race_condition', count: 10, gap: 0.7, delay: 16 },
+      { kind: 'zombie', count: 10, gap: 0.7, delay: 18 },
+      { kind: 'n_plus_one', count: 6, gap: 1.2, delay: 20 },
+    ],
+  },
+  {
+    name: '새해 첫 배포: 분산 모놀리스',
+    groups: [
+      { kind: 'zombie', count: 16, gap: 0.6 },
+      { kind: 'null_ptr', count: 16, gap: 0.6, delay: 3 },
+      { kind: 'flaky_test', count: 10, gap: 0.7, delay: 6 },
+      { kind: 'dist_monolith', count: 1, gap: 1, delay: 14 },
+    ],
+  },
 ];
 
-/** 이 스프린트를 막으면 "프리즈 성공" (순위표의 🎉). 그 뒤로는 끝없는 야근이 이어진다 */
+/** 이 스프린트를 막으면 "프리즈 성공" (순위표의 🎉). 그 뒤로는 4막, 그다음 끝없는 야근이 이어진다 */
 export const WIN_WAVE = 30;
+/** 이 스프린트를 막으면 "새해 배포 성공" (4.0.0, 4막의 끝). 그 뒤로 야근이 이어진다 */
+export const DEPLOY_WAVE = 40;
 /** 0.1.x 의 "프리즈 성공" 기준 (예전 기록을 읽을 때만 쓴다) */
 export const OLD_WIN_WAVE = 10;
 
-/** 야근(30 스프린트 뒤)에 섞여 나오는 것 */
-const ENDLESS_POOL: readonly EnemyId[] = ['bug', 'off_by_one', 'null_ptr', 'merge_conflict', 'mem_leak', 'tech_debt', 'typo', 'flaky_test', 'race_condition'];
-const ENDLESS_BOSSES: readonly EnemyId[] = ['boss_bug', 'spaghetti', 'god_class', 'legacy_code', 'monolith'];
+/** 야근(정해진 스프린트 뒤)에 섞여 나오는 것 */
+const ENDLESS_POOL: readonly EnemyId[] = ['bug', 'off_by_one', 'null_ptr', 'merge_conflict', 'mem_leak', 'tech_debt', 'typo', 'flaky_test', 'race_condition', 'zombie', 'n_plus_one'];
+const ENDLESS_BOSSES: readonly EnemyId[] = ['boss_bug', 'spaghetti', 'god_class', 'legacy_code', 'monolith', 'dist_monolith'];
 
 /**
  * n 번째 스프린트 (1 부터). WAVES 뒤로는 끝없이 만들어 낸다 (같은 번호면 언제나 같은 웨이브: 결정론).
@@ -612,6 +820,11 @@ export function waveAt(n: number): WaveDef {
   return { name: `야근 ${k}일차`, groups };
 }
 
+/** 야근 며칠째인지 (야근이 아니면 0). 시즌 4 부터 야근은 4막 뒤(DEPLOY_WAVE 다음)에 시작한다 */
+export function overtimeDay(cleared: number, season = 4): number {
+  return Math.max(0, cleared - (season >= 4 ? DEPLOY_WAVE : WIN_WAVE));
+}
+
 /** 몇 막인지 (야근은 null) */
 export function actOf(n: number): string | null {
   if (n > WAVES.length) return null;
@@ -629,7 +842,7 @@ export const DIFFICULTY = {
   act1: 0.08,
   /** 11~30 스프린트: 스프린트마다 */
   later: 0.55,
-  /** 야근 n 일차: × (1 + over1·n + over2·n²) */
+  /** 31 스프린트부터 (n = 스프린트 − 30, 4막과 야근): × (1 + over1·n + over2·n²) */
   over1: 0.12,
   over2: 0.03,
 };
@@ -638,8 +851,9 @@ export const HP_GROWTH = DIFFICULTY.act1;
 export function hpScaleAt(wave: number): number {
   const w = Math.max(1, wave);
   const d = DIFFICULTY;
-  const base = 1 + d.act1 * (Math.min(w, 10) - 1) + d.later * Math.max(0, Math.min(w, WAVES.length) - 10);
-  const over = Math.max(0, w - WAVES.length);
+  // 31 스프린트부터 곡선이 가팔라진다. 4막(31~40)은 3.x 의 야근 1~10일차와 같은 곡선이다 (4.0.0 에서 WAVES 가 늘어도 곡선은 30 에 묶어 둔다)
+  const base = 1 + d.act1 * (Math.min(w, 10) - 1) + d.later * Math.max(0, Math.min(w, WIN_WAVE) - 10);
+  const over = Math.max(0, w - WIN_WAVE);
   return base * (1 + d.over1 * over + d.over2 * over * over);
 }
 /**
@@ -654,19 +868,19 @@ export const BUDGET = {
   power: 1.02,
   /** 스프린트마다 곱해지는 배수 (꾸준히) */
   growth: 1.075,
-  /** 야근 n 일차: × (1 + over·n)² */
+  /** 31 스프린트부터 (n = 스프린트 − 30): × (1 + over·n)² */
   over: 0.03,
 };
 export function hpBudgetAt(wave: number): number {
   const w = Math.max(1, wave);
-  const over = Math.max(0, w - WAVES.length);
+  const over = Math.max(0, w - WIN_WAVE);
   return BUDGET.base * w ** BUDGET.power * BUDGET.growth ** w * (1 + BUDGET.over * over) ** 2;
 }
 
 /** 버그 한 마리가 쓰러질 때까지의 체력 (갈라져 나오는 것까지 합쳐서, 배수 1 기준) */
 export function baseHpWithSplits(kind: EnemyId): number {
   const d = ENEMIES[kind];
-  return d.hp + (d.splits && !d.boss ? d.splits.count * baseHpWithSplits(d.splits.kind) : 0);
+  return d.hp * (1 + (d.revive ?? 0)) + (d.splits && !d.boss ? d.splits.count * baseHpWithSplits(d.splits.kind) : 0);
 }
 
 /** n 스프린트에서 보스가 아닌 버그의 체력 배수: 예산 ÷ (마릿수 × 기본 체력) */

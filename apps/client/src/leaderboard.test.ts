@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DECK_SIZE, DEFAULT_DECK, DEFAULT_MAP, MAP_IDS, MAPS, MAX_STAR, TOWER_IDS, TOWERS, deckIndexOf } from '@code-freeze/shared';
-import { SHORT_RUN, boardKey, checkBoard, checkEntry, clock, emptyText, findMine, isShortRun, legendText, listLabel, mineRankOn, shortToggleText, towerGroups, usesStars, visibleEntries, type MyPlace } from './leaderboard';
+import { DECK_SIZE, DEFAULT_DECK, DEFAULT_MAP, MAP_IDS, MAPS, MAX_STAR, DECK_TOWER_IDS, TOWERS, deckIndexOf } from '@code-freeze/shared';
+import { SHORT_RUN, boardKey, clearedLabel, checkBoard, checkEntry, clock, emptyText, findMine, isShortRun, legendText, listLabel, mineRankOn, shortToggleText, towerGroups, usesStars, visibleEntries, type MyPlace } from './leaderboard';
 
 const ok = { rank: 1, name: '버그헌터', cleared: 10, lives: 5, kills: 300, won: true, endedAt: 1, towers: [[0, 2]], version: '0.1.1' };
 
@@ -86,8 +86,8 @@ test('순위표 응답의 맵이 빠졌거나 이상하면 요청한 맵으로 (
 // ── 3.0.0: ★ 와 package.json. 시즌 2 기록은 예전처럼 ──
 /** 시즌 2 기록 모양: 타워 [종류 0~9, 단계 0~3], package.json 없음 */
 const season2 = { ...ok, towers: [[0, 3], [9, 0], [4, 1], [4, 1]], version: '2.3.0' };
-const deck = deckIndexOf(TOWER_IDS.slice(-DECK_SIZE));
-const season3 = { ...ok, towers: [[TOWER_IDS.length - 1, MAX_STAR - 1], [0, 0]], version: '3.0.0', deck };
+const deck = deckIndexOf(DECK_TOWER_IDS.slice(-DECK_SIZE));
+const season3 = { ...ok, towers: [[DECK_TOWER_IDS.length - 1, MAX_STAR - 1], [0, 0]], version: '3.0.0', deck };
 
 test('시즌 2 기록(package.json 없음, 단계 0~3)은 그대로 읽고 Lv 로 보인다', () => {
   const e = checkEntry(season2)!;
@@ -98,13 +98,13 @@ test('시즌 2 기록(package.json 없음, 단계 0~3)은 그대로 읽고 Lv �
   assert.deepEqual(
     g.map((x) => [x.kind, x.level, x.n, x.mark]),
     [
-      [TOWER_IDS[0], 3, 1, '4'],
-      [TOWER_IDS[9], 0, 1, '1'],
-      [TOWER_IDS[4], 1, 2, '2'],
+      [DECK_TOWER_IDS[0], 3, 1, '4'],
+      [DECK_TOWER_IDS[9], 0, 1, '1'],
+      [DECK_TOWER_IDS[4], 1, 2, '2'],
     ],
   );
-  assert.equal(g[0]!.title, `${TOWERS[TOWER_IDS[0]!].name} Lv.4`);
-  assert.equal(g[2]!.title, `${TOWERS[TOWER_IDS[4]!].name} Lv.2 ×2`);
+  assert.equal(g[0]!.title, `${TOWERS[DECK_TOWER_IDS[0]!].name} Lv.4`);
+  assert.equal(g[2]!.title, `${TOWERS[DECK_TOWER_IDS[4]!].name} Lv.2 ×2`);
   // 버전이 없는 아주 예전 기록도 Lv
   assert.equal(usesStars(undefined), false);
   assert.equal(usesStars('1.4.0'), false);
@@ -120,7 +120,7 @@ test('시즌 3 기록: ★ 로 보이고 package.json 을 읽는다 (새 도구 
   assert.equal(usesStars('2.9.9', deck), true, 'package.json 은 시즌 3 기록에만 있다');
   const g = towerGroups(e.towers!, true);
   assert.equal(g[0]!.mark, `★${MAX_STAR}`);
-  assert.equal(g[0]!.title, `${TOWERS[TOWER_IDS[TOWER_IDS.length - 1]!].name} ★${MAX_STAR}`);
+  assert.equal(g[0]!.title, `${TOWERS[DECK_TOWER_IDS[DECK_TOWER_IDS.length - 1]!].name} ★${MAX_STAR}`);
   assert.equal(g[1]!.mark, '★1');
   // 받은 배열을 그대로 쓰지 않는다 (복사본)
   assert.notEqual(e.deck, season3.deck);
@@ -131,7 +131,7 @@ test('package.json 이 틀리면 그것만 빼고 쓴다', () => {
     deck.slice(1),
     [...deck, 0].slice(0, DECK_SIZE + 1),
     [deck[0], ...deck.slice(0, -1)],
-    [...deck.slice(0, -1), TOWER_IDS.length],
+    [...deck.slice(0, -1), DECK_TOWER_IDS.length],
     [...deck.slice(0, -1), -1],
     [...deck.slice(0, -1), 1.5],
     DEFAULT_DECK,
@@ -177,4 +177,14 @@ test('모든 판: 스프린트 2 이하에서 끝난 짧은 판은 화면에서�
   assert.deepEqual(visibleEntries(rows, 'all', false, 5).shown.map((e) => e.rank), [1, 2, 3, 5]);
   assert.ok(shortToggleText(2, false).includes('2개'));
   assert.ok(shortToggleText(0, true).includes('접기'));
+});
+
+test('순위표의 막은 스프린트 글은 시즌을 따른다 (시즌 3: 30 뒤가 야근, 시즌 4: 31~40 이 4막)', () => {
+  assert.equal(clearedLabel({ won: false, cleared: 12 }, 4), 'Sprint 12');
+  assert.equal(clearedLabel({ won: true, cleared: 30 }, 3), '🎉 프리즈 성공');
+  assert.equal(clearedLabel({ won: true, cleared: 37 }, 3), '🎉 프리즈 · 야근 7일');
+  assert.equal(clearedLabel({ won: true, cleared: 37 }, 4), '🎉 프리즈 · 4막 7일');
+  assert.equal(clearedLabel({ won: true, cleared: 40 }, 4), '🚀 새해 배포 성공');
+  assert.equal(clearedLabel({ won: true, cleared: 47 }, 4), '🚀 새해 배포 · 야근 7일');
+  assert.equal(clearedLabel({ won: true, cleared: 47 }, 3), '🎉 프리즈 · 야근 17일');
 });

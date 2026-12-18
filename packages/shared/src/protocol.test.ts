@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { boardTowersOf, deckIndexOf, deckOfIndex, isBoardTowers, kitOf, parseClientMsg, snapshotOf, towerRowsOf, type ClientMsg } from './protocol';
 import { sanitizeName } from './names';
-import { COLS, DECK_SIZE, DEFAULT_DECK, MAP_IDS, MAX_STAR, ROWS, TOWERS, TOWER_IDS, isDeckIndex } from './content';
+import { COLS, DECK_SIZE, DEFAULT_DECK, MAP_IDS, MAX_STAR, ROWS, TOWERS, DECK_TOWER_IDS, LEGEND_IDS, TOWER_IDS, isDeckIndex } from './content';
 import { MAX_CLIENT_MSG_BYTES, PROTOCOL_VERSION } from './constants';
 import { canMerge, install, merge, newGame } from './sim';
 import { seededRng } from './rng';
@@ -12,7 +12,7 @@ const parse = (o: unknown): ClientMsg | null => parseClientMsg(JSON.stringify(o)
 /** 올바른 package.json (번호): 0 부터 DECK_SIZE 개 */
 const DECK = Array.from({ length: DECK_SIZE }, (_, i) => i);
 /** 가장 큰 번호 DECK_SIZE 개 (메시지가 가장 길어지는 package.json) */
-const TOP_DECK = TOWER_IDS.map((_, i) => i).slice(-DECK_SIZE);
+const TOP_DECK = DECK_TOWER_IDS.map((_, i) => i).slice(-DECK_SIZE);
 const hello = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({ t: 'hello', v: PROTOCOL_VERSION, token: TOKEN, name: 'a', ...extra });
 
 test('올바른 의도만 받는다', () => {
@@ -138,8 +138,8 @@ test('3.0.0 git mv: 도구 id 와 맵 안의 칸', () => {
 });
 
 test('3.0.0 npm update: 아는 도구 이름만 받는다', () => {
-  for (const kind of TOWER_IDS) assert.deepEqual(parse({ t: 'update', kind }), { t: 'update', kind });
-  for (const kind of ['nuke', '', 'LOG', 'log ', '__proto__', 'constructor', 'toString', 0, TOWER_IDS.length - 1, null, true, ['log'], { id: 'log' }])
+  for (const kind of DECK_TOWER_IDS) assert.deepEqual(parse({ t: 'update', kind }), { t: 'update', kind });
+  for (const kind of ['nuke', '', 'LOG', 'log ', '__proto__', 'constructor', 'toString', 0, DECK_TOWER_IDS.length - 1, null, true, ['log'], { id: 'log' }, ...LEGEND_IDS])
     assert.equal(parse({ t: 'update', kind }), null, JSON.stringify(kind));
   assert.equal(parse({ t: 'update' }), null);
 });
@@ -148,6 +148,27 @@ test('3.0.0 npm uninstall: 도구 id (정수) 만 받는다', () => {
   assert.deepEqual(parse({ t: 'uninstall', id: 1 }), { t: 'uninstall', id: 1 });
   for (const id of [0, -1, 1.5, '1', null, [1], {}, 2 ** 32]) assert.equal(parse({ t: 'uninstall', id }), null, JSON.stringify(id));
   assert.equal(parse({ t: 'uninstall' }), null);
+});
+
+test('4.0.0 npm audit fix --force: 도구 id (정수) 만 받는다. 결과 · 확률 · 종류를 보내는 통로가 없다', () => {
+  assert.deepEqual(parse({ t: 'audit', id: 1 }), { t: 'audit', id: 1 });
+  for (const id of [0, -1, 1.5, '1', null, [1], {}, 2 ** 32]) assert.equal(parse({ t: 'audit', id }), null, JSON.stringify(id));
+  assert.equal(parse({ t: 'audit' }), null);
+  assert.deepEqual(parse({ t: 'audit', id: 3, ok: true, kind: 'force', level: 5, chance: 100, cost: 0, roll: 0 }), { t: 'audit', id: 3 });
+});
+
+test('4.0.0 git merge --octopus: 서로 다른 도구 id 셋 (정수) 만 받는다. 만들 전설 · ★ 을 보내는 통로가 없다', () => {
+  assert.deepEqual(parse({ t: 'octopus', id: 1, a: 2, b: 3 }), { t: 'octopus', id: 1, a: 2, b: 3 });
+  for (const bad of [0, -1, 1.5, '2', null, [2], {}, 2 ** 32]) {
+    assert.equal(parse({ t: 'octopus', id: 1, a: bad, b: 3 }), null, JSON.stringify(bad));
+    assert.equal(parse({ t: 'octopus', id: bad, a: 2, b: 3 }), null, JSON.stringify(bad));
+    assert.equal(parse({ t: 'octopus', id: 1, a: 2, b: bad }), null, JSON.stringify(bad));
+  }
+  // 같은 도구를 두 번
+  assert.equal(parse({ t: 'octopus', id: 1, a: 1, b: 3 }), null);
+  assert.equal(parse({ t: 'octopus', id: 1, a: 2, b: 2 }), null);
+  assert.equal(parse({ t: 'octopus', id: 1, a: 2 }), null);
+  assert.deepEqual(parse({ t: 'octopus', id: 1, a: 2, b: 3, kind: 'cicd', level: 5, legend: 'k8s' }), { t: 'octopus', id: 1, a: 2, b: 3 });
 });
 
 test('3.0.0: 모르는 키는 버린다 (무엇이 나올지·★·값·돈을 클라이언트가 정하는 통로가 없다)', () => {
@@ -182,7 +203,7 @@ test('3.0.0 package.json: 새 판(hello)·다시 시작(restart)에 서로 다�
     [DECK[0], ...DECK.slice(0, -1)], // 겹침
     DECK.map(() => 0),
     [-1, ...rest],
-    [TOWER_IDS.length, ...rest],
+    [DECK_TOWER_IDS.length, ...rest],
     [999, ...rest],
     [0.5, ...rest],
     [1.5, ...rest],
@@ -263,7 +284,7 @@ test('3.0.0 상태: 도구 한 줄은 [id, 종류, x, y, ★-1] 다섯 칸, kit 
   const rng = seededRng(7);
   let snap = snapshotOf(s, 1, false, []);
   assert.deepEqual(snap.towers, []);
-  assert.deepEqual(snap.kit, { deck: TOP_DECK, ups: DECK.map(() => 0), bag: [], installs: 0 });
+  assert.deepEqual(snap.kit, { deck: TOP_DECK, ups: DECK.map(() => 0), bag: [], installs: 0, audits: 0 });
   const a = install(s, rng)!;
   snap = snapshotOf(s, 1, false, []);
   assert.deepEqual(snap.towers, [[a.id, TOWER_IDS.indexOf(a.kind), a.col, a.row, 0]]);
@@ -288,6 +309,10 @@ test('3.0.0 상태: 도구 한 줄은 [id, 종류, x, y, ★-1] 다섯 칸, kit 
   const b = install(s, rng)!;
   assert.equal(kitOf(s).bag.length, DECK_SIZE - 1);
   assert.equal(kitOf(s).installs, DECK_SIZE + 1);
+  assert.equal(kitOf(s).audits, 0);
+  s.audits = 4;
+  assert.equal(kitOf(s).audits, 4, '도박 수 (4.0.0): 화면이 다음 도박 값을 셀 수 있게');
+  s.audits = 0;
   // 합친 도구는 ★-1 이 1
   const pair = s.towers.find((t) => t !== b && canMerge(t, b))!;
   const m = merge(s, rng, pair.id, b.id)!;
@@ -309,7 +334,10 @@ test('3.0.0: 도구 번호는 바뀌지 않는다 (순위표의 예전 기록이
   assert.deepEqual(TOWER_IDS.slice(0, 10), ['log', 'duck', 'test', 'ai', 'firewall', 'regex', 'freeze', 'lb', 'revert', 'force']);
   assert.equal(TOWER_IDS.indexOf('coffee'), 10);
   assert.equal(TOWER_IDS.indexOf('bounty'), 11);
-  for (const id of TOWER_IDS) assert.equal(TOWERS[id].levels.length, MAX_STAR, `${id} 는 ★1~★${MAX_STAR}`);
+  assert.deepEqual(TOWER_IDS.slice(12), [...LEGEND_IDS], '4.0.0 전설 도구는 그 뒤에');
+  assert.deepEqual(TOWER_IDS.slice(0, 12), [...DECK_TOWER_IDS]);
+  for (const id of DECK_TOWER_IDS) assert.equal(TOWERS[id].levels.length, MAX_STAR, `${id} 는 ★1~★${MAX_STAR}`);
+  for (const id of LEGEND_IDS) assert.equal(TOWERS[id].levels.length, 1, `${id} 는 한 단계뿐`);
   assert.deepEqual(deckOfIndex(deckIndexOf(DEFAULT_DECK)), [...DEFAULT_DECK]);
   assert.deepEqual(deckIndexOf(deckOfIndex(TOP_DECK)), TOP_DECK);
 });
@@ -319,9 +347,11 @@ test('순위표의 타워 목록: 시즌 2 의 기록(종류 0~9, 단계 0~3)도
   for (let k = 0; k < 10; k++) for (let l = 0; l < 4; l++) season2.push([k, l]);
   assert.ok(isBoardTowers(season2));
   assert.ok(isBoardTowers([]));
-  const season3 = TOWER_IDS.flatMap((_, k) => Array.from({ length: MAX_STAR }, (_, l): [number, number] => [k, l]));
+  const season3 = DECK_TOWER_IDS.flatMap((_, k) => Array.from({ length: MAX_STAR }, (_, l): [number, number] => [k, l]));
   assert.ok(isBoardTowers(season3));
-  for (const bad of [[[0, MAX_STAR]], [[TOWER_IDS.length, 0]], [[-1, 0]], [[0, -1]], [[0, 0.5]], [[0]], [[0, 0, 0]], [['log', 0]], 'x', null, {}, Array(COLS * ROWS + 1).fill([0, 0])])
+  const season4 = LEGEND_IDS.map((id): [number, number] => [TOWER_IDS.indexOf(id), 0]);
+  assert.ok(isBoardTowers([...season3, ...season4]), '4.0.0 전설 도구 (한 단계)');
+  for (const bad of [[[0, MAX_STAR]], [[TOWER_IDS.length, 0]], [[TOWER_IDS.indexOf('cicd'), 1]], [[-1, 0]], [[0, -1]], [[0, 0.5]], [[0]], [[0, 0, 0]], [['log', 0]], 'x', null, {}, Array(COLS * ROWS + 1).fill([0, 0])])
     assert.equal(isBoardTowers(bad), false, JSON.stringify(bad)?.slice(0, 40));
   // 판에서 만든 목록: 종류 순, 단계 높은 것부터
   const s = newGame('main', deckOfIndex(TOP_DECK));
@@ -342,6 +372,8 @@ test('parseClientMsg: 아무렇게나 만든 메시지에도 던지지 않고, �
     move: ['t', 'id', 'col', 'row'],
     update: ['t', 'kind'],
     uninstall: ['t', 'id'],
+    audit: ['t', 'id'],
+    octopus: ['t', 'id', 'a', 'b'],
     wave: ['t'],
     speed: ['t', 's'],
     pause: ['t', 'on'],
@@ -350,7 +382,7 @@ test('parseClientMsg: 아무렇게나 만든 메시지에도 던지지 않고, �
     ping: ['t'],
   };
   const types = [...Object.keys(ALLOWED), 'build', 'upgrade', 'sell', 'x', 1, null];
-  const keys = ['v', 'token', 'name', 'resume', 'map', 'deck', 'col', 'row', 'id', 'other', 'kind', 's', 'on', 'level', 'cost', 'money', 'bag', '__proto__'];
+  const keys = ['v', 'token', 'name', 'resume', 'map', 'deck', 'col', 'row', 'id', 'other', 'a', 'b', 'kind', 's', 'on', 'level', 'cost', 'money', 'bag', '__proto__'];
   const values: unknown[] = [0, 1, 2, 3, -1, 1.5, 2 ** 31, 2 ** 32, COLS - 1, ROWS - 1, '', 'log', 'coffee', 'main', 'devnull', '__proto__', null, true, false, [], [0], DECK, TOP_DECK, [...DECK, 0], {}, TOKEN, 'A'.repeat(32), '가'.repeat(20)];
   const rnd = seededRng(2026);
   let accepted = 0;

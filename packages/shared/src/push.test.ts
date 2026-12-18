@@ -195,7 +195,7 @@ test(`git revert: 한 버그는 revert 가 몇 개든 모두 합쳐 ${KNOCK_RULE
 
 /**
  * 붙잡아 두기 판: 빈칸마다 revert·revert·러버덕·프리즈를 가장 높은 ★ 로 세우고 (ulimit 보다 훨씬 많다: 실제 판보다 센 판), 피해로는 쓰러지지 않는 버그 넷(회복하는 보스, 가장 느린 보스, 무거운 버그, 빠른 버그)을
- * 입구에 둔다. 넷이 모두 prod 에 닿을 때까지 걸린 게임 안 시간 (초, limit 에서 멈춘다).
+ * 입구에 둔다. 넷이 모두 prod 에 닿을 때까지 걸린 게임 안 시간 (초, limit 에서 멈춘다). 고리 맵은 넷이 모두 한 바퀴를 돌 때까지.
  * rot 에 커피 머신을 넣으면 둘레의 프리즈·revert 가 더 자주 쏜다 (3.0.0)
  */
 function holdSeconds(map: MapId, limit: number, rot: readonly TowerId[] = ['revert', 'revert', 'duck', 'freeze']): { sec: number; slow: Enemy[] } {
@@ -205,8 +205,10 @@ function holdSeconds(map: MapId, limit: number, rot: readonly TowerId[] = ['reve
   for (let r = 0; r < ROWS; r++)
     for (let c = 0; c < COLS; c++) if (canBuildAt(s, c, r)) place(s, rot[i++ % rot.length]!, c, r, TOP);
   const slow = [enemy(s, 'legacy_code', 0, 1e12), enemy(s, 'monolith', 0, 1e12), enemy(s, 'mem_leak', 0, 1e12), enemy(s, 'race_condition', 0, 1e12)];
+  // 고리 맵 (4.0.0): prod 가 없다. 한 바퀴를 돌아 가용성을 깎으면 닿은 것으로 본다
+  const reached = (e: Enemy): boolean => !s.enemies.includes(e) || (e.laps ?? 0) >= 1;
   let sec = 0;
-  while (slow.some((e) => s.enemies.includes(e)) && sec < limit) {
+  while (!slow.every(reached) && sec < limit) {
     for (let k = 0; k < 30; k++) step(s);
     s.events.length = 0;
     sec++;

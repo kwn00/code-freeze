@@ -6,10 +6,12 @@ import {
   DEFAULT_DECK,
   MAX_STAR,
   ROWS,
+  DECK_TOWER_IDS,
   TOWER_IDS,
   UPDATE,
   deckIndexOf,
   kitOf,
+  mapGeo,
   newGame,
   snapshotOf,
   spotOrder,
@@ -19,7 +21,7 @@ import {
 } from '@code-freeze/shared';
 import { View, checkEvent, checkKit, checkSnapshot, towerOfRow } from './view';
 
-const deck5: TowerId[] = TOWER_IDS.slice(-DECK_SIZE) as TowerId[];
+const deck5: TowerId[] = DECK_TOWER_IDS.slice(-DECK_SIZE) as TowerId[];
 
 function game(deck: readonly TowerId[] = deck5): State {
   const s = newGame(undefined, deck);
@@ -67,7 +69,7 @@ test('package.json 상태(kit): 서버가 보낸 모양을 확인하고 도구 i
     'kit',
     { ...k, deck: k.deck.slice(1) },
     { ...k, deck: [k.deck[0], ...k.deck.slice(0, -1)] }, // 겹침
-    { ...k, deck: [...k.deck.slice(0, -1), TOWER_IDS.length] },
+    { ...k, deck: [...k.deck.slice(0, -1), DECK_TOWER_IDS.length] },
     { ...k, ups: k.ups.slice(1) },
     { ...k, ups: [UPDATE.costs.length + 1, 0, 0, 0, 0] },
     { ...k, ups: [-1, 0, 0, 0, 0] },
@@ -79,8 +81,15 @@ test('package.json 상태(kit): 서버가 보낸 모양을 확인하고 도구 i
     { ...k, installs: -1 },
     { ...k, installs: 1.5 },
     { ...k, installs: undefined },
+    { ...k, audits: -1 },
+    { ...k, audits: 0.5 },
+    { ...k, audits: '1' },
   ];
   for (const b of bads) assert.equal(checkKit(b), null, JSON.stringify(b));
+  // 도박 수 (4.0.0): 받으면 쓰고, 없으면(4.0.0 전 서버) 0
+  assert.equal(checkKit({ ...k, audits: 3 })!.audits, 3);
+  const { audits: _a, ...old } = k;
+  assert.equal(checkKit(old)!.audits, 0);
   // 끝까지 강화한 것, 빈 주머니는 맞는 값
   assert.ok(checkKit({ ...k, ups: k.ups.map(() => UPDATE.costs.length), bag: [] }));
 });
@@ -130,7 +139,7 @@ test('도구: 틀린 줄과 같은 칸에 겹친 줄은 버린다', () => {
 });
 
 test('새 일(install · merge · wave_clear 의 payout)은 칸 · 종류 · ★ 를 확인하고 쓴다', () => {
-  const kind = TOWER_IDS[0]!;
+  const kind = DECK_TOWER_IDS[0]!;
   assert.deepEqual(checkEvent({ t: 'install', col: 1, row: 2, kind }), { t: 'install', col: 1, row: 2, kind });
   assert.equal(checkEvent({ t: 'install', col: COLS, row: 2, kind }), null);
   assert.equal(checkEvent({ t: 'install', col: 1, row: 2, kind: 'rm_rf' }), null);
@@ -148,10 +157,17 @@ test('새 일(install · merge · wave_clear 의 payout)은 칸 · 종류 · ★
   assert.deepEqual(checkEvent({ t: 'kill', x: 1, y: 2, kind: 'bug' }), { t: 'kill', x: 1, y: 2, kind: 'bug' });
 });
 
+test('git merge --octopus 의 일 (4.0.0): 세 칸과 전설 종류를 확인한다', () => {
+  const o = { t: 'octopus', col: 1, row: 2, col2: 3, row2: 4, col3: 5, row3: 6, kind: 'cicd' };
+  assert.deepEqual(checkEvent(o), o);
+  for (const bad of [{ ...o, kind: 'log' }, { ...o, kind: 'rm_rf' }, { ...o, col3: COLS }, { ...o, row2: -1 }, { ...o, col: '1' }, { t: 'octopus', col: 1, row: 2, kind: 'cicd' }])
+    assert.equal(checkEvent(bad), null, JSON.stringify(bad));
+});
+
 test('상태의 틀린 일은 버리고 맞는 일만 쌓는다', () => {
   const s = game();
   const v = new View();
-  v.push(snap(s, { events: [{ t: 'install', col: 1, row: 1, kind: TOWER_IDS[0]! }, { t: 'merge', col: 1, row: 1, col2: 2, row2: 2, kind: TOWER_IDS[0]!, level: 9 }] as Snapshot['events'] }), 0);
+  v.push(snap(s, { events: [{ t: 'install', col: 1, row: 1, kind: DECK_TOWER_IDS[0]! }, { t: 'merge', col: 1, row: 1, col2: 2, row2: 2, kind: DECK_TOWER_IDS[0]!, level: 9 }] as Snapshot['events'] }), 0);
   assert.deepEqual(
     v.events.map((e) => e.t),
     ['install'],
@@ -167,4 +183,44 @@ test('상태 모양 확인: 맞는 상태는 그대로, 틀리면 버린다', ()
   assert.equal(checkSnapshot({ ...ok, towers: 'x' as never }), null);
   assert.ok(checkSnapshot({ ...ok, towers: undefined }), '도구가 빠진 상태는 맞다');
   assert.deepEqual(deckIndexOf(deck5).length, DECK_SIZE);
+});
+
+test('4.0.0 의 일(다시 일어나기 · 떼어 내기 · 새해 배포 성공)도 모양을 보고 받는다', () => {
+  assert.deepEqual(checkEvent({ t: 'revive', x: 2.5, y: 3, id: 7, kind: 'zombie' }), { t: 'revive', x: 2.5, y: 3, id: 7, kind: 'zombie' });
+  assert.equal(checkEvent({ t: 'revive', x: 2.5, y: 3, id: 7, kind: 'toString' }), null);
+  assert.equal(checkEvent({ t: 'revive', x: 'a', y: 3, id: 7, kind: 'zombie' }), null);
+  assert.deepEqual(checkEvent({ t: 'shed', x: 4, y: 5, kind: 'service' }), { t: 'shed', x: 4, y: 5, kind: 'service' });
+  assert.equal(checkEvent({ t: 'shed', x: 1e9, y: 5, kind: 'service' }), null);
+  assert.deepEqual(checkEvent({ t: 'deploy_done', wave: 40 }), { t: 'deploy_done', wave: 40 });
+  assert.equal(checkEvent({ t: 'deploy_done', wave: -1 }), null);
+});
+
+test('4.0.0 도박(audit) 일: 칸 · 종류 · ★ · 붙었는지를 확인하고 쓴다', () => {
+  const ok = { t: 'audit', col: 2, row: 3, kind: 'log', level: 2, ok: true };
+  assert.deepEqual(checkEvent(ok), ok);
+  assert.deepEqual(checkEvent({ ...ok, ok: false, level: 0 }), { ...ok, ok: false, level: 0 });
+  for (const bad of [
+    { ...ok, col: COLS },
+    { ...ok, kind: 'toString' },
+    { ...ok, level: MAX_STAR },
+    { ...ok, level: -1 },
+    { ...ok, ok: 1 },
+    { ...ok, ok: undefined },
+  ])
+    assert.equal(checkEvent(bad), null, JSON.stringify(bad));
+});
+
+test('고리 맵 (4.0.0): OOM 일은 버그 수를 확인하고, 버그의 간 거리는 길 길이를 넘어도 받는다', () => {
+  assert.deepEqual(checkEvent({ t: 'oom', count: 81 }), { t: 'oom', count: 81 });
+  for (const bad of [{ t: 'oom' }, { t: 'oom', count: -1 }, { t: 'oom', count: '81' }, { t: 'oom', count: 1.5 }]) assert.equal(checkEvent(bad), null, JSON.stringify(bad));
+  const len = mapGeo('loop').length;
+  for (const map of ['loop', 'main'] as const) {
+    const s = newGame(map);
+    s.status = 'wave';
+    s.enemies.push({ id: 1, kind: 'bug', hp: 20, maxHp: 20, dist: len * 5, slow: 1, burnDps: 0, burnLeft: 0, flash: 0, stunLeft: 0, stunImmune: 0, age: 0, knockImmune: 0 });
+    const v = new View();
+    v.push(snap(s), 0);
+    const st = v.state(0);
+    assert.equal(st?.enemies.length, map === 'loop' ? 1 : 0, `${map}: 길 끝을 한참 넘은 거리`);
+  }
 });

@@ -4,9 +4,9 @@
  * 3.1.0: 도구마다 다른 공격 모양. 누가 쐈는지 짐작 · 시간 나누기는 attackfx.ts, 효과 그림은 fxdraw.ts 에 있고 여기서는 언제 무엇을 띄울지 정한다.
  * 그리는 순서: 바닥 → (바닥 층 효과) → 도구 → (도구 위 효과) → 버그와 버그 표시 → 탄 → (버그 위 효과) → 체력 막대 → 글자
  */
-import { COLS, ENEMIES, ENEMY_IDS, ROWS, TILE, TOWERS, type Cell, type Enemy, type EnemyId, type Shot, type Tower, type TowerId } from '@code-freeze/shared';
+import { COLS, ENEMIES, ENEMY_IDS, MAPS, ROWS, TILE, TOWERS, isLegend, type Cell, type Enemy, type EnemyId, type Shot, type Tower, type TowerId } from '@code-freeze/shared';
 import { DEFAULT_MAP, enemyPos, mapGeo, type GameEvent, type MapId, type State } from '@code-freeze/shared';
-import { ENEMY_ART, FIRE_TOP, PAL, tierColor } from './art';
+import { ENEMY_ART, FIRE_TOP, PAL, tierColor, towerColor } from './art';
 import {
   AIR,
   BURST_MS,
@@ -73,6 +73,8 @@ const C = {
   hpBack: '#11111b',
   hp: '#a6e3a1',
   hpLow: '#f38ba8',
+  /** 고리 맵 메모리 눈금이 반을 넘었을 때 (PAL.y). 4.0.0 */
+  memMid: '#f9e2af',
   text: '#cdd6f4',
 };
 
@@ -109,7 +111,7 @@ const MAX_BUMPS = 64;
 const NO_EVENTS: readonly GameEvent[] = [];
 
 /** 빔 색 (타워마다). 3.1.0 부터 도구마다 따로 그리고, 짐작하지 못한 빔에만 쓴다 */
-const BEAM: Partial<Record<TowerId, string>> = { regex: '#cba6f7', lb: '#94e2d5', revert: '#f9e2af' };
+const BEAM: Partial<Record<TowerId, string>> = { regex: '#cba6f7', lb: '#94e2d5', revert: '#f9e2af', cicd: '#fab387', observ: '#a6e3a1' };
 
 /** 3.0.0 까지의 효과가 그려지는 층 */
 const OLD_LAYER: Partial<Record<FxKind, number>> = { knock: GROUND, beam: MID, text: TEXT };
@@ -552,6 +554,29 @@ export class Renderer {
         this.addOld({ kind: 'ring', x, y, r: 0.9, color, born: now + STREAK_MS - 40, life: 360 });
         this.addOld({ kind: 'pop', x, y, color: '#eff1f5', born: now + STREAK_MS - 40, life: 220 });
         this.addOld({ kind: 'text', x, y: y - 0.45, text: `★${e.level + 1}`, color, born: now + STREAK_MS - 40, life: 1000 });
+      } else if (e.t === 'audit') {
+        // npm audit fix --force (4.0.0): 주사위가 굴러 번쩍. 붙으면 등급 색 고리와 새 ★, 아니면 바뀐 도구
+        const x = e.col + 0.5;
+        const y = e.row + 0.5;
+        const color = tierColor(e.level);
+        this.addOld({ kind: 'pop', x, y, color: '#f9e2af', born: now, life: 220 });
+        if (e.ok) {
+          this.addOld({ kind: 'ring', x, y, r: 0.9, color, born: now + 120, life: 360 });
+          this.addOld({ kind: 'text', x, y: y - 0.45, text: `★${e.level + 1}`, color, born: now + 120, life: 1000 });
+        } else {
+          this.addOld({ kind: 'text', x, y: y - 0.45, text: TOWERS[e.kind].icon, color: '#bac2de', born: now + 120, life: 900 });
+        }
+      } else if (e.t === 'octopus') {
+        // git merge --octopus (4.0.0): 다른 둘이 빛줄기로 빨려 와 크게 번쩍, 전설 도구가 선다
+        const color = towerColor(e.kind, 0);
+        const x = e.col + 0.5;
+        const y = e.row + 0.5;
+        this.addOld({ kind: 'streak', x: e.col2 + 0.5, y: e.row2 + 0.5, x2: x, y2: y, color, born: now, life: STREAK_MS });
+        this.addOld({ kind: 'streak', x: e.col3 + 0.5, y: e.row3 + 0.5, x2: x, y2: y, color, born: now, life: STREAK_MS });
+        this.addOld({ kind: 'ring', x, y, r: 1.4, color, born: now + STREAK_MS - 40, life: 520 });
+        this.addOld({ kind: 'ring', x, y, r: 0.9, color: '#eff1f5', born: now + STREAK_MS + 60, life: 360 });
+        this.addOld({ kind: 'pop', x, y, color: '#eff1f5', born: now + STREAK_MS - 40, life: 260 });
+        this.addOld({ kind: 'text', x, y: y - 0.45, text: '전설!', color, born: now + STREAK_MS - 40, life: 1200 });
       } else if (e.t === 'wave_clear' && e.payout > 0 && s) {
         // 버그 바운티: 선 자리마다 PAID 도장이 찍히고 금화가 튀고, 받은 SP
         let banks = 0;
@@ -578,6 +603,13 @@ export class Renderer {
         // 마지막으로 그린 맵의 prod 위에 (효과는 그 판의 상태와 함께 온다)
         const [px, py] = mapGeo(this.floorMap ?? DEFAULT_MAP).prod;
         this.addOld({ kind: 'text', x: px + 0.5, y: py, text: `-${e.amount}`, color: '#f38ba8', born: now, life: 800 });
+      } else if (e.t === 'revive') {
+        // 좀비 프로세스가 다시 일어났다 (4.0.0)
+        this.addOld({ kind: 'text', x: e.x, y: e.y - 0.6, text: 'respawn', color: '#a6e3a1', born: now, life: 900 });
+      } else if (e.t === 'shed') {
+        // 분산 모놀리스가 서비스를 떼어 냈다 (4.0.0)
+        this.shake = Math.max(this.shake, 4);
+        this.addOld({ kind: 'text', x: e.x, y: e.y - 1, text: '+service', color: '#94e2d5', born: now, life: 1000 });
       }
     }
     this.evNow = NO_EVENTS;
@@ -620,7 +652,7 @@ export class Renderer {
           const sx = Math.round(cx + (5 * (a.x2 - a.x1)) / len);
           const sy = Math.round(cy + (5 * (a.y2 - a.y1)) / len);
           this.addNew('scan', MID | AIR, born, 260, speed, sx, sy, { x2: tx, y2: ty, pts: [a.x1, a.y1, a.x2, a.y2] });
-        } else {
+        } else if (a.tower === 'revert') {
           // git revert: 화살표 끝 (↶) 에서 버그 머리 쪽으로
           const ul = lifeMs(90, speed);
           this.addNew('undo', AIR, born, 90, speed, cx - 6, cy - 2, { x2: tx, y2: ty - 2 });
@@ -636,6 +668,11 @@ export class Renderer {
             });
             this.addOld({ kind: 'knock', x: k.x1, y: k.y1, x2: k.x2, y2: k.y2, color: '', born: born + ul, life: 420 });
           }
+        } else {
+          // 전설 도구 (4.0.0: CI/CD · 옵저버빌리티): 빛줄기와 맞은 자리의 번쩍
+          const color = BEAM[a.tower] ?? '#89dceb';
+          this.addOld({ kind: 'beam', x: a.x1, y: a.y1, x2: a.x2, y2: a.y2, color, born, life: 220 });
+          this.addOld({ kind: 'pop', x: a.x2, y: a.y2, color, born, life: 160 });
         }
         return;
       }
@@ -801,9 +838,10 @@ export class Renderer {
     ctx.clip();
     this.fontSet = false;
 
-    // prod 서버
+    // prod 서버 (고리 맵에는 prod 가 없다: 그 칸에 메모리 눈금을 버그 위에 그린다. 4.0.0)
     const [pc, pr] = mapGeo(s.map).prod;
-    this.blit(this.spr.prod, pc + 0.5, pr + 0.5);
+    const oom = MAPS[s.map].oom;
+    if (oom === undefined) this.blit(this.spr.prod, pc + 0.5, pr + 0.5);
 
     // 고른 타워의 사거리
     const sel = opts.selected !== null ? s.towers.find((t) => t.id === opts.selected) : undefined;
@@ -905,7 +943,7 @@ export class Renderer {
           }
         }
       }
-      if (frame < 0 && wave && ((t.kind === 'firewall' && flickerOn(now, t.id)) || (t.kind === 'bounty' && glintOn(now, t.id)))) frame = 0;
+      if (frame < 0 && wave && (((t.kind === 'firewall' || t.kind === 'zerotrust') && flickerOn(now, t.id)) || (t.kind === 'bounty' && glintOn(now, t.id)))) frame = 0;
       let sip = false;
       const jt = this.jitter.get(t.id);
       if (jt !== undefined && now >= jt) {
@@ -919,8 +957,8 @@ export class Renderer {
       this.blit(img, cx, cy, dim);
       const over = frame >= 0 ? this.spr.fire[t.kind]?.[frame] : undefined;
       if (over) this.overlay(over, img, cx, cy, dim);
-      // ★ 표시: 오른쪽 아래 (작은 별 + 숫자, 등급 색)
-      const badge = this.spr.star[t.level];
+      // ★ 표시: 오른쪽 아래 (작은 별 + 숫자, 등급 색). 전설 도구는 왕관
+      const badge = isLegend(t.kind) ? this.spr.legend : this.spr.star[t.level];
       if (badge) this.blitTopLeft(badge, t.col + (TILE - badge.width + 1) / TILE, t.row + (TILE - badge.height + 1) / TILE, dim);
       if (opts.buffed?.has(t.id) || sip) this.steam(t.col, t.row, now);
       if (sel && sel.id === t.id) {
@@ -1039,6 +1077,9 @@ export class Renderer {
     // 체력 막대: 다른 버그에 덮이지 않는 것은 효과에 가리지 않게 맨 위에 (바탕 · 초록 · 빨강을 한 번씩 칠한다)
     this.topBars();
 
+    // 고리 맵 (4.0.0): 메모리 눈금. 맵 위 버그 수가 한도를 넘으면 OOM
+    if (oom !== undefined) this.memGauge(pc, pr, s.enemies.length, oom);
+
     // 글자 (+N, ★N, +N SP, -N)
     this.pass(TEXT, now);
     ctx.restore();
@@ -1061,6 +1102,37 @@ export class Renderer {
         else if ((k > 0.35) === (pass === 1)) ctx.fillRect(bx, by, Math.round(w * k) * sc, 2 * sc);
       }
     }
+  }
+
+  /**
+   * 고리 맵의 메모리 눈금 (4.0.0): 고리가 시작되는 칸에 작은 메모리 막대와 "버그 수/한도".
+   * 반을 넘으면 노랑, 3/4 를 넘으면 빨강. 글자 모양은 효과 글자와 같다 (fontSet 을 함께 쓴다)
+   */
+  private memGauge(col: number, row: number, n: number, max: number): void {
+    const ctx = this.ctx;
+    const sc = this.scale;
+    const x = this.px(col, 'x');
+    const y = this.px(row, 'y');
+    const k = Math.min(1, n / max);
+    const w = TILE - 2;
+    ctx.fillStyle = C.hpBack;
+    ctx.fillRect(x + sc, y + (TILE - 6) * sc, w * sc, 5 * sc);
+    ctx.fillStyle = C.pathEdge;
+    ctx.fillRect(x + 2 * sc, y + (TILE - 5) * sc, (w - 2) * sc, 3 * sc);
+    ctx.fillStyle = k > 0.75 ? C.hpLow : k > 0.5 ? C.memMid : C.hp;
+    ctx.fillRect(x + 2 * sc, y + (TILE - 5) * sc, Math.round((w - 2) * k) * sc, 3 * sc);
+    if (!this.fontSet) {
+      ctx.font = `${6 * sc}px Galmuri11, monospace`;
+      ctx.textAlign = 'center';
+      this.fontSet = true;
+    }
+    const label = `${n}/${max}`;
+    const cx = x + (TILE / 2) * sc;
+    const ty = y + (TILE - 8) * sc;
+    ctx.fillStyle = C.hpBack;
+    ctx.fillText(label, cx + sc, ty + sc);
+    ctx.fillStyle = k > 0.75 ? C.hpLow : C.text;
+    ctx.fillText(label, cx, ty);
   }
 
   /** 체력 막대 하나 (캔버스 픽셀 bx, by, 폭은 논리 픽셀, k 남은 몫) */

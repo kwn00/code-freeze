@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
-import { DECK_SIZE, DEFAULT_DECK, MAX_STAR, TOWER_IDS, deckIndexOf } from '@code-freeze/shared';
+import { DECK_SIZE, DEFAULT_DECK, MAX_STAR, DECK_TOWER_IDS, TOWER_IDS, deckIndexOf } from '@code-freeze/shared';
 import { createPostgresStore } from './store-postgres';
 import { Leaderboard, isValidEntry, type RunRecord } from './leaderboard';
 
@@ -155,7 +155,7 @@ test('2.1.0: 맵 열을 더하고(예전 기록은 그대로 두고 main 맵으�
 });
 
 /** 가장 큰 번호 DECK_SIZE 개 (새 도구 coffee·bounty 가 들어 있다), 고른 순서는 거꾸로 */
-const TOP_DECK = TOWER_IDS.map((_, i) => i).slice(-DECK_SIZE).reverse();
+const TOP_DECK = DECK_TOWER_IDS.map((_, i) => i).slice(-DECK_SIZE).reverse();
 
 test('3.0.0: package.json(deck) 열을 저장하고 고른 순서 그대로 읽는다 (없는 기록은 없이)', opts, async () => {
   const store = createPostgresStore(await freshSchema());

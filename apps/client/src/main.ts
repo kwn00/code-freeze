@@ -10,6 +10,7 @@ import {
   DECK_SIZE,
   GAME_TAGLINE,
   MAX_STAR,
+  OCTOPUS_MIN_LEVEL,
   NAME_MAX_LEN,
   RELEASES,
   START_LIVES,
@@ -18,7 +19,7 @@ import {
   TOWERS,
   ULIMIT,
   UPDATE,
-  WIN_WAVE,
+  DEPLOY_WAVE,
   ACTS,
   ENEMIES,
   waveAt,
@@ -26,6 +27,7 @@ import {
   newGame,
   isCleanName,
   isDeck,
+  isLegend,
   isMapId,
   isOver,
   mergePartners,
@@ -46,22 +48,22 @@ import {
   type Tower,
   type TowerId,
 } from '@code-freeze/shared';
-import { tierColor } from './art';
+import { towerColor } from './art';
 import { Audio } from './audio';
 import { DeckPicker } from './deckpick';
-import { DECK_KEY, buffedBy, deckHint, installInfo, slotInfos, sortDeck, storedDeck, type InstallBlock } from './kit';
+import { DECK_KEY, auditInfo, buffedBy, deckHint, installInfo, octopusInfo, slotInfos, sortDeck, storedDeck, type InstallBlock } from './kit';
 import { COACH_KEY, COACH_STEPS, COACH_TEXT, STAR_MS, coachStep, coachWanted, finishedSteps, type CoachStep } from './coach';
 import { Leaderboard } from './leaderboard';
 import { mapName, storedMap } from './maps';
 import { MapPicker } from './picker';
-import { rankText } from './result';
+import { celebrationOf, rankText, resultTexts, waveLabel } from './result';
 import { Net } from './net';
 import { connectingText } from './netmsg';
 import { Pending } from './pending';
 import { Renderer, type Preview } from './render';
 import { shoveSpotRows, shoveTargets, type ShoveHint } from './shove';
 import { makeSprites } from './sprites';
-import { mergeAction, moveAction, pairedIds, reasonText, tapAction, type Action, type Ui } from './tap';
+import { auditAction, mergeAction, moveAction, octopusAction, pairedIds, reasonText, tapAction, type Action, type Ui } from './tap';
 import { starText, towerStats } from './towers';
 import { View, checkSnapshot, type ViewState } from './view';
 
@@ -128,6 +130,25 @@ function setAttr(el: HTMLElement, name: string, value: string): void {
 function setText(el: HTMLElement, text: string): void {
   if (el.textContent !== text) el.textContent = text;
 }
+/**
+ * 도구 버튼의 명령 글: 아이콘, 좁은 폰에서 감추는 앞말(git · npm), 명령 (4.0.0: 좁은 폰에서도 버튼 넷이 한 줄에 들어가게).
+ * 글은 모두 textContent 로만 넣는다
+ */
+function setCmd(el: HTMLElement, icon: string, pre: string, word: string): void {
+  const key = `${icon}|${pre}|${word}`;
+  if (el.dataset.cmd === key) return;
+  el.dataset.cmd = key;
+  const parts: (string | Node)[] = [];
+  if (icon) parts.push(`${icon} `);
+  if (pre) {
+    const c = document.createElement('span');
+    c.className = 'cmd';
+    c.textContent = pre;
+    parts.push(c);
+  }
+  parts.push(word);
+  el.replaceChildren(...parts);
+}
 /** 누를 수는 있지만 지금은 할 수 없는 버튼 (누르면 까닭을 알려 준다: disabled 는 눌러도 아무 말이 없다) */
 function setOff(el: HTMLElement, off: boolean): void {
   el.classList.toggle('is-off', off);
@@ -177,7 +198,7 @@ $('btn-version').textContent = `v${APP_VERSION} · 새 소식`;
 const nameInput = $<HTMLInputElement>('name-input');
 nameInput.maxLength = NAME_MAX_LEN;
 nameInput.value = store('cf-name') ?? '';
-const titlePicker = new MapPicker($('map-pick'), $('map-info'), 5, EMPTY.map);
+const titlePicker = new MapPicker($('map-pick'), $('map-info'), 4, EMPTY.map);
 titlePicker.onChange = (map) => {
   rememberMap(map);
   // 잠든 서버에 연결하는 동안 바꿨으면, 다시 시도하는 연결은 바꾼 맵으로 새 판을 만든다
@@ -361,7 +382,7 @@ function refreshUi(): void {
   $('lives').parentElement!.classList.toggle('is-low', lives <= START_LIVES / 4);
   $('money').textContent = `${money}`;
   const w = s?.wave ?? 0;
-  $('wave').textContent = w > WIN_WAVE ? `야근 ${w - WIN_WAVE}` : `${w}/${WIN_WAVE}`;
+  $('wave').textContent = waveLabel(w);
 
   // 고른 도구가 사라졌으면(합쳐지거나 지워졌거나 새 판) 놓는다. 모드가 더는 맞지 않으면 끝낸다
   let t = selectedTower(s);
@@ -421,8 +442,8 @@ function refreshUi(): void {
     const up = i >= 0 ? (s.ups[i] ?? 0) : 0;
     const star = document.createElement('span');
     star.className = 'tp-star';
-    star.textContent = starText(t.level);
-    star.style.color = tierColor(t.level);
+    star.textContent = isLegend(t.kind) ? '전설' : starText(t.level);
+    star.style.color = towerColor(t.kind, t.level);
     const parts: (string | Node)[] = [`${def.icon} ${def.name} `, star];
     if (up > 0) {
       const u = document.createElement('span');
@@ -438,20 +459,57 @@ function refreshUi(): void {
     }
     setText($('tp-stats'), towerStats(t.kind, t.level, powerOf(s, t.kind)).join(' · '));
     const partners = mergePartners(s, t).length;
-    const maxed = t.level >= MAX_STAR - 1;
+    const legend = isLegend(t.kind);
+    const maxed = t.level >= MAX_STAR - 1 || legend;
     const mb = $('tp-merge');
-    setText($('tp-merge-main'), ui.mode === 'merge' ? '✕ 취소' : '⤵ git merge');
-    setText($('tp-merge-sub'), ui.mode === 'merge' ? '짝 고르는 중' : maxed ? `★${MAX_STAR} 끝` : partners > 1 ? `짝 ${partners}개` : partners === 1 ? '합치기' : '짝 없음');
+    if (ui.mode === 'merge') setCmd($('tp-merge-main'), '✕', '', '취소');
+    else setCmd($('tp-merge-main'), '⤵', 'git ', 'merge');
+    setText($('tp-merge-sub'), ui.mode === 'merge' ? '짝 고르는 중' : legend ? '전설' : maxed ? `★${MAX_STAR} 끝` : partners > 1 ? `짝 ${partners}개` : partners === 1 ? '합치기' : '짝 없음');
     setOff(mb, ui.mode !== 'merge' && (partners === 0 || maxed));
     setAttr(mb, 'aria-label', ui.mode === 'merge' ? '합치기 취소' : `git merge: 같은 도구 · 같은 ★ 짝 ${partners}개`);
+    const ab = $('tp-audit');
+    const au = auditInfo(s, t);
+    setCmd($('tp-audit-main'), '🎲', 'npm ', 'audit');
+    setText($('tp-audit-sub'), au.block === 'legend' ? '전설' : au.block === 'auditmax' ? `★${MAX_STAR} 끝` : `${au.cost} SP ${au.chance}%`);
+    setOff(ab, au.block !== null);
+    setAttr(
+      ab,
+      'aria-label',
+      au.block === 'legend'
+        ? 'npm audit fix --force: 전설 도구는 할 수 없어요'
+        : au.cost === null
+        ? `npm audit fix --force: ★${MAX_STAR} 은 할 수 없어요`
+        : `npm audit fix --force: ${au.cost} SP. ${au.chance}% 확률로 같은 도구 ★${t.level + 2}, 아니면 ★${t.level + 1} 그대로 다른 도구로 바뀌어요`,
+    );
+    // git merge --octopus (4.0.0): 이 판 package.json 의 조합법 재료일 때만 보인다
+    const ob = $('tp-octopus');
+    const oc = octopusInfo(s, t);
+    const lg = oc.legend ? TOWERS[oc.legend] : null;
+    if (ob.hidden !== !lg) ob.hidden = !lg;
+    if (lg) {
+      const need = oc.missing.map((k) => TOWERS[k].icon).join('');
+      setText($('tp-oc-sub'), oc.block === null ? `→ ${lg.icon} 전설` : oc.block === 'legendlimit' ? '전설은 하나만' : `★${OCTOPUS_MIN_LEVEL + 1} 필요 ${need}`);
+      setOff(ob, oc.block !== null);
+      setAttr(
+        ob,
+        'aria-label',
+        oc.block === null
+          ? `git merge --octopus: 재료 셋을 합쳐 전설 도구 ${lg.name} 하나를 만들어요`
+          : oc.block === 'legendlimit'
+          ? 'git merge --octopus: 전설 도구는 한 판에 하나만 둘 수 있어요'
+          : `git merge --octopus: ${lg.name} 을 만들려면 ${oc.missing.map((k) => TOWERS[k].name).join(', ')} 이 ★${OCTOPUS_MIN_LEVEL + 1} 이상이어야 해요`,
+      );
+    }
     const vb = $('tp-move');
-    setText($('tp-move-main'), ui.mode === 'move' ? '✕ 취소' : 'git mv');
+    if (ui.mode === 'move') setCmd($('tp-move-main'), '✕', '', '취소');
+    else setCmd($('tp-move-main'), '', 'git ', 'mv');
     setText($('tp-move-sub'), ui.mode === 'move' ? '빈칸 고르는 중' : s.status === 'build' ? '옮기기' : '웨이브 사이에');
     setOff(vb, ui.mode !== 'move' && s.status !== 'build');
     const ub = $('tp-uninstall');
     const value = uninstallValue(t.level);
     const isArmed = armed?.id === t.id;
-    setText($('tp-un-main'), isArmed ? '한 번 더!' : 'npm uninstall');
+    if (isArmed) setCmd($('tp-un-main'), '', '', '한 번 더!');
+    else setCmd($('tp-un-main'), '', 'npm ', 'uninstall');
     setText($('tp-un-sub'), `+${value} SP`);
     ub.classList.toggle('is-armed', isArmed);
     setAttr(ub, 'aria-label', isArmed ? `정말 지울까요? 한 번 더 누르면 지우고 ${value} SP 를 돌려받아요` : `npm uninstall: 지우고 ${value} SP 를 돌려받아요`);
@@ -474,6 +532,16 @@ function apply(a: Action): void {
     case 'merge':
       send({ t: 'merge', id: a.id, other: a.other });
       // 합친 결과는 먼저 고른 도구의 칸에 선다: 무엇이 됐는지 바로 보이게 계속 고른 채로
+      ui = { selected: a.id, mode: 'none' };
+      break;
+    case 'audit':
+      // 서버가 뽑는다. 붙었는지는 다음 상태(audit 일)에서 보이고 소리가 난다. 결과를 보게 계속 고른 채로
+      send({ t: 'audit', id: a.id });
+      ui = { selected: a.id, mode: 'none' };
+      break;
+    case 'octopus':
+      // 서버가 재료를 다시 확인하고 합친다. 전설은 고른 도구의 칸에 선다: 무엇이 됐는지 보이게 계속 고른 채로
+      send({ t: 'octopus', id: a.id, a: a.a, b: a.b });
       ui = { selected: a.id, mode: 'none' };
       break;
     case 'move':
@@ -557,6 +625,14 @@ $('tp-merge').addEventListener('click', () => {
   const s = current();
   if (s) apply(mergeAction(s, ui));
 });
+$('tp-audit').addEventListener('click', () => {
+  const s = current();
+  if (s) apply(auditAction(s, ui));
+});
+$('tp-octopus').addEventListener('click', () => {
+  const s = current();
+  if (s) apply(octopusAction(s, ui));
+});
 $('tp-move').addEventListener('click', () => {
   const s = current();
   if (s) apply(moveAction(s, ui));
@@ -575,8 +651,28 @@ $('btn-freeze-retire').addEventListener('click', () => {
 });
 $('btn-freeze-continue').addEventListener('click', () => {
   $('screen-freeze').classList.add('hidden');
-  showBanner('🌙 야근 시작! 버틸 만큼 버티고 Ⅱ 메뉴에서 퇴근하세요', 'good', 3000);
+  if (celebrated === 'freeze') showBanner(`🚀 4막 시작! ${DEPLOY_WAVE} 스프린트까지 막으면 새해 배포 성공이에요`, 'good', 3000);
+  else showBanner('🌙 야근 시작! 버틸 만큼 버티고 Ⅱ 메뉴에서 퇴근하세요', 'good', 3000);
 });
+
+/** 마지막으로 띄운 축하 화면 (4.0.0: 30 스프린트 프리즈 성공, 40 스프린트 새해 배포 성공) */
+let celebrated: 'freeze' | 'deploy' = 'freeze';
+/** 축하 화면을 채워서 띄운다. 짓는 중이라 고르는 동안 게임은 흐르지 않는다 */
+function showCelebration(kind: 'freeze' | 'deploy'): void {
+  celebrated = kind;
+  const c = celebrationOf(kind);
+  $('freeze-code').textContent = c.code;
+  $('freeze-title').textContent = c.title;
+  $('freeze-text').textContent = c.text;
+  const small = (text: string): HTMLElement => {
+    const el = document.createElement('small');
+    el.textContent = text;
+    return el;
+  };
+  $('btn-freeze-retire').replaceChildren(c.retire[0], small(c.retire[1]));
+  $('btn-freeze-continue').replaceChildren(c.next[0], small(c.next[1]));
+  $('screen-freeze').classList.remove('hidden');
+}
 $('btn-retire').addEventListener('click', () => {
   send({ t: 'retire' });
   $('screen-pause').classList.add('hidden');
@@ -710,6 +806,12 @@ window.addEventListener('keydown', (ev) => {
   else if (isKey('m')) {
     const s = current();
     if (s && ui.selected !== null) apply(mergeAction(s, ui));
+  } else if (isKey('a')) {
+    const s = current();
+    if (s && ui.selected !== null) apply(auditAction(s, ui));
+  } else if (isKey('o')) {
+    const s = current();
+    if (s && ui.selected !== null) apply(octopusAction(s, ui));
   } else if (isKey('v')) {
     const s = current();
     if (s && ui.selected !== null) apply(moveAction(s, ui));
@@ -794,20 +896,11 @@ refreshResultDeck();
 function showResult(r: RunResult): void {
   if (typeof r !== 'object' || r === null || typeof r.won !== 'boolean') return;
   const code = $('result-code');
-  const overtime = Math.max(0, r.cleared - WIN_WAVE);
-  if (r.reason === 'retired') {
-    code.className = `result-code ${r.won ? 'is-good' : ''}`;
-    code.textContent = `$ git commit -m "퇴근"\n✔ ${r.cleared} sprints merged${overtime ? ` (야근 ${overtime}일)` : ''}\n✔ prod uptime ${Math.round((r.lives / START_LIVES) * 100)}%`;
-    $('result-title').textContent = r.won ? '🎉 프리즈 성공, 퇴근!' : '🏠 퇴근했어요';
-    $('result-text').textContent = `스프린트 ${r.cleared}개를 막고 버그 ${r.kills}마리를 잡았어요.`;
-  } else {
-    code.className = 'result-code is-bad';
-    code.textContent = `HTTP/1.1 502 Bad Gateway\nprod is down. (sprint ${r.cleared + 1})`;
-    $('result-title').textContent = r.won ? '🎉 프리즈 성공 · 야근 끝에 장애' : '💥 장애 발생';
-    $('result-text').textContent = r.won
-      ? `프리즈를 지키고 야근 ${overtime}일을 더 버텼어요. 버그 ${r.kills}마리를 잡았어요.`
-      : `스프린트 ${r.cleared}개를 막고 버그 ${r.kills}마리를 잡았지만 prod 가 내려갔어요.`;
-  }
+  const t = resultTexts(r);
+  code.className = t.codeClass;
+  code.textContent = t.code;
+  $('result-title').textContent = t.title;
+  $('result-text').textContent = t.text;
   const best = typeof r.best === 'number' ? r.best : null;
   const rank = typeof r.rank === 'number' ? r.rank : null;
   // 순위는 그 판의 맵 순위표 기준 (서버가 알려 준 맵. 모양이 틀리면 화면이 그리던 맵)
@@ -953,6 +1046,20 @@ function handleEvents(now: number, s: ViewState | null): void {
       case 'merge':
         audio.play('merge');
         break;
+      case 'audit':
+        // npm audit fix --force (4.0.0): 붙으면 ★ 이 오르고, 아니면 같은 ★ 의 다른 도구
+        audio.play(e.ok ? 'audit' : 'audit_fail');
+        showBanner(
+          e.ok ? `🎲 붙었어요! ${TOWERS[e.kind].name} ★${e.level + 1}` : `🎲 안 붙었어요\n${TOWERS[e.kind].name} ★${e.level + 1} 로 바뀌었어요`,
+          e.ok ? 'good' : '',
+          1800,
+        );
+        break;
+      case 'octopus':
+        // git merge --octopus (4.0.0): 재료 셋이 전설 도구 하나가 됐다
+        audio.play('octopus');
+        showBanner(`🐙 git merge --octopus\n전설 ${TOWERS[e.kind].icon} ${TOWERS[e.kind].name}`, 'good', 2400);
+        break;
       case 'wave_start':
         audio.play('wave');
         {
@@ -969,9 +1076,21 @@ function handleEvents(now: number, s: ViewState | null): void {
         showBanner(`✔ PR Merged! 보너스 +${e.bonus} SP${e.payout > 0 ? `\n💰 버그 바운티 +${e.payout} SP` : ''}`, 'good', e.payout > 0 ? 2600 : 2200);
         break;
       case 'freeze_done':
-        // 깼다: 퇴근(기록 남기고 끝)할지 야근을 이어 갈지 고른다. 짓는 중이라 고르는 동안 게임은 흐르지 않는다
+        // 깼다: 퇴근(기록 남기고 끝)할지 4막을 이어 갈지 고른다
         audio.play('won');
-        $('screen-freeze').classList.remove('hidden');
+        showCelebration('freeze');
+        break;
+      case 'deploy_done':
+        // 4막까지 깼다 (4.0.0): 퇴근할지 야근을 이어 갈지 고른다
+        audio.play('won');
+        showCelebration('deploy');
+        break;
+      case 'shed':
+        audio.play('slam');
+        break;
+      case 'oom':
+        // 고리 맵에서 버그가 한도를 넘었다 (4.0.0). 바로 뒤에 lost 가 와서 소리는 그쪽에서
+        showBanner(`💥 OOM Killed\n버그가 ${e.count} 마리로 한도를 넘었어요`, 'bad', 2400);
         break;
       case 'lost':
         audio.play('lost');

@@ -24,6 +24,8 @@ import {
   deckOfIndex,
   install,
   merge,
+  audit,
+  octopus,
   move,
   newGame,
   uninstall,
@@ -117,6 +119,12 @@ export class Game {
         break;
       case 'merge':
         if (merge(s, this.rng, msg.id, msg.other)) this.dirty = true;
+        break;
+      case 'audit':
+        if (audit(s, this.rng, msg.id)) this.dirty = true;
+        break;
+      case 'octopus':
+        if (octopus(s, msg.id, msg.a, msg.b)) this.dirty = true;
         break;
       case 'move':
         if (move(s, msg.id, msg.col, msg.row)) this.dirty = true;
@@ -221,7 +229,7 @@ export class Game {
     const won = cleared >= WIN_WAVE;
     const kills = recordedKills(s);
     const report: RunReport = { name: this.name, map: s.map, won, cleared, lives: s.lives, kills, towers: boardTowersOf(s), deck: deckIndexOf(s.deck), time: Math.round(recordedTime(s)), simSeconds: s.time, wallSeconds: (now - this.startedAt) / 1000 };
-    const reason = s.status === 'lost' ? 'lost' : 'retired';
+    const reason = s.status === 'lost' ? (s.oom ? 'oom' : 'lost') : 'retired';
     const state = this.state;
     this.record(report)
       .catch(() => null)
