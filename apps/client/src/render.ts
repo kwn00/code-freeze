@@ -578,6 +578,13 @@ export class Renderer {
         // 마지막으로 그린 맵의 prod 위에 (효과는 그 판의 상태와 함께 온다)
         const [px, py] = mapGeo(this.floorMap ?? DEFAULT_MAP).prod;
         this.addOld({ kind: 'text', x: px + 0.5, y: py, text: `-${e.amount}`, color: '#f38ba8', born: now, life: 800 });
+      } else if (e.t === 'revive') {
+        // 좀비 프로세스가 다시 일어났다 (4.0.0)
+        this.addOld({ kind: 'text', x: e.x, y: e.y - 0.6, text: 'respawn', color: '#a6e3a1', born: now, life: 900 });
+      } else if (e.t === 'shed') {
+        // 분산 모놀리스가 서비스를 떼어 냈다 (4.0.0)
+        this.shake = Math.max(this.shake, 4);
+        this.addOld({ kind: 'text', x: e.x, y: e.y - 1, text: '+service', color: '#94e2d5', born: now, life: 1000 });
       }
     }
     this.evNow = NO_EVENTS;

@@ -464,7 +464,11 @@ export type EnemyId =
   | 'god_class'
   | 'legacy_code'
   | 'spaghetti'
-  | 'monolith';
+  | 'monolith'
+  | 'zombie'
+  | 'n_plus_one'
+  | 'dist_monolith'
+  | 'service';
 export const ENEMY_IDS: readonly EnemyId[] = [
   'bug',
   'off_by_one',
@@ -481,6 +485,11 @@ export const ENEMY_IDS: readonly EnemyId[] = [
   'legacy_code',
   'spaghetti',
   'monolith',
+  // 4.0.0 에 더한 것 (4막)
+  'zombie',
+  'n_plus_one',
+  'dist_monolith',
+  'service',
 ];
 
 export interface EnemyDef {
@@ -505,6 +514,10 @@ export interface EnemyDef {
   phase?: readonly [number, number];
   /** 체력이 절반 아래면 이만큼 빨라진다 (레이스 컨디션) */
   enrage?: number;
+  /** 쓰러지면 한 번, 최대 체력의 이만큼으로 다시 일어난다 (좀비 프로세스, 4.0.0). 낭떠러지로 떨어지면 일어나지 못한다 */
+  revive?: number;
+  /** 체력이 최대 체력의 이 비율 아래로 내려갈 때마다 kind 를 한 마리씩 떼어 내 한 칸 앞에 둔다 (분산 모놀리스, 4.0.0) */
+  sheds?: { kind: EnemyId; at: readonly number[] };
   boss?: boolean;
   /** 무겁다 (2.2.0): 낭떠러지로 떨어지지 않고, 뒤로 밀리는 거리가 절반. 보스는 늘 무겁다 */
   heavy?: boolean;
@@ -525,6 +538,22 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
   legacy_code: { id: 'legacy_code', name: '레거시 코드', hp: 3200, speed: 0.32, armor: 10, bounty: 220, leak: 10, boss: true, regen: 8, spawns: { kind: 'typo', every: 3 } },
   spaghetti: { id: 'spaghetti', name: '스파게티 코드', hp: 2400, speed: 0.42, armor: 4, bounty: 200, leak: 10, boss: true, splits: { kind: 'merge_conflict', count: 6 } },
   monolith: { id: 'monolith', name: '모놀리스', hp: 5500, speed: 0.28, armor: 12, bounty: 600, leak: 12, boss: true, spawns: { kind: 'null_ptr', every: 8 } },
+  // ── 4.0.0: 4막 ──
+  zombie: { id: 'zombie', name: '좀비 프로세스', hp: 70, speed: 0.9, armor: 1, bounty: 8, leak: 2, revive: 0.3 },
+  n_plus_one: { id: 'n_plus_one', name: 'N+1 쿼리', hp: 110, speed: 0.7, armor: 2, bounty: 12, leak: 3, spawns: { kind: 'typo', every: 2 } },
+  dist_monolith: {
+    id: 'dist_monolith',
+    name: '분산 모놀리스',
+    hp: 2800,
+    speed: 0.3,
+    armor: 10,
+    bounty: 700,
+    leak: 15,
+    boss: true,
+    sheds: { kind: 'service', at: [0.75, 0.5, 0.25] },
+  },
+  /** 분산 모놀리스가 떼어 내는 것. 보스가 아니라서 체력은 그 웨이브의 예산 배수를 따른다 */
+  service: { id: 'service', name: '서비스', hp: 90, speed: 0.5, armor: 6, bounty: 20, leak: 5, heavy: true, splits: { kind: 'bug', count: 2 } },
 };
 
 /** 웨이브 한 무리: kind 를 count 마리, gap 초 간격으로. delay 는 웨이브 시작부터 이 무리가 나오기까지 */
@@ -546,6 +575,7 @@ export const ACTS: readonly { from: number; name: string }[] = [
   { from: 1, name: '1막: 코드 프리즈 전야' },
   { from: 11, name: '2막: 핫픽스 주간' },
   { from: 21, name: '3막: 레거시 마이그레이션' },
+  { from: 31, name: '4막: 새해 첫 배포' },
 ];
 
 export const WAVES: readonly WaveDef[] = [
@@ -582,16 +612,52 @@ export const WAVES: readonly WaveDef[] = [
   { name: '전환 D-3: 레거시의 반격', groups: [{ kind: 'legacy_code', count: 1, gap: 1 }, { kind: 'flaky_test', count: 20, gap: 0.5, delay: 4 }] },
   { name: '전환 D-2: 전부 다', groups: [{ kind: 'merge_conflict', count: 20, gap: 0.5 }, { kind: 'race_condition', count: 20, gap: 0.5, delay: 4 }, { kind: 'boss_bug', count: 3, gap: 4, delay: 8 }] },
   { name: '전환 D-day: 모놀리스', groups: [{ kind: 'tech_debt', count: 5, gap: 2 }, { kind: 'null_ptr', count: 12, gap: 0.8, delay: 2 }, { kind: 'monolith', count: 1, gap: 1, delay: 16 }] },
+  // ── 4막: 프리즈가 풀리고 새해 첫 배포 (4.0.0). 난이도는 예전 야근 1~10일차와 같은 곡선 ──
+  { name: '배포 1일: 밀린 배포', groups: [{ kind: 'merge_conflict', count: 22, gap: 0.5 }, { kind: 'typo', count: 30, gap: 0.15, delay: 3 }, { kind: 'off_by_one', count: 12, gap: 0.4, delay: 6 }] },
+  { name: '배포 2일: 롤아웃 10%', groups: [{ kind: 'zombie', count: 18, gap: 0.6 }, { kind: 'race_condition', count: 14, gap: 0.6, delay: 3 }, { kind: 'bug', count: 12, gap: 0.4, delay: 6 }] },
+  { name: '배포 3일: 캐시 스탬피드', groups: [{ kind: 'typo', count: 60, gap: 0.1 }, { kind: 'off_by_one', count: 30, gap: 0.2, delay: 2 }, { kind: 'null_ptr', count: 10, gap: 0.8, delay: 5 }] },
+  { name: '배포 4일: N+1 쿼리', groups: [{ kind: 'n_plus_one', count: 10, gap: 1.2 }, { kind: 'null_ptr', count: 18, gap: 0.6, delay: 3 }, { kind: 'off_by_one', count: 14, gap: 0.4, delay: 6 }] },
+  { name: '배포 5일: 왕버그 둘', groups: [{ kind: 'mem_leak', count: 10, gap: 0.9 }, { kind: 'race_condition', count: 18, gap: 0.6, delay: 2 }, { kind: 'boss_bug', count: 2, gap: 6, delay: 8 }] },
+  { name: '배포 6일: 롤아웃 50%', groups: [{ kind: 'zombie', count: 24, gap: 0.5 }, { kind: 'flaky_test', count: 18, gap: 0.6, delay: 3 }, { kind: 'typo', count: 20, gap: 0.15, delay: 6 }] },
+  { name: '배포 7일: 장애 회고', groups: [{ kind: 'tech_debt', count: 10, gap: 1.3 }, { kind: 'mem_leak', count: 10, gap: 0.9, delay: 3 }, { kind: 'merge_conflict', count: 16, gap: 0.6, delay: 6 }] },
+  { name: '배포 8일: 핫픽스 롤백', groups: [{ kind: 'n_plus_one', count: 12, gap: 1.1 }, { kind: 'zombie', count: 20, gap: 0.6, delay: 3 }, { kind: 'race_condition', count: 16, gap: 0.6, delay: 7 }] },
+  {
+    name: '배포 9일: 롤아웃 100%',
+    groups: [
+      { kind: 'bug', count: 20, gap: 0.3 },
+      { kind: 'off_by_one', count: 16, gap: 0.3, delay: 2 },
+      { kind: 'null_ptr', count: 10, gap: 0.7, delay: 4 },
+      { kind: 'merge_conflict', count: 10, gap: 0.7, delay: 6 },
+      { kind: 'mem_leak', count: 8, gap: 0.9, delay: 8 },
+      { kind: 'tech_debt', count: 6, gap: 1.4, delay: 10 },
+      { kind: 'typo', count: 30, gap: 0.12, delay: 12 },
+      { kind: 'flaky_test', count: 10, gap: 0.7, delay: 14 },
+      { kind: 'race_condition', count: 10, gap: 0.7, delay: 16 },
+      { kind: 'zombie', count: 10, gap: 0.7, delay: 18 },
+      { kind: 'n_plus_one', count: 6, gap: 1.2, delay: 20 },
+    ],
+  },
+  {
+    name: '새해 첫 배포: 분산 모놀리스',
+    groups: [
+      { kind: 'zombie', count: 16, gap: 0.6 },
+      { kind: 'null_ptr', count: 16, gap: 0.6, delay: 3 },
+      { kind: 'flaky_test', count: 10, gap: 0.7, delay: 6 },
+      { kind: 'dist_monolith', count: 1, gap: 1, delay: 14 },
+    ],
+  },
 ];
 
-/** 이 스프린트를 막으면 "프리즈 성공" (순위표의 🎉). 그 뒤로는 끝없는 야근이 이어진다 */
+/** 이 스프린트를 막으면 "프리즈 성공" (순위표의 🎉). 그 뒤로는 4막, 그다음 끝없는 야근이 이어진다 */
 export const WIN_WAVE = 30;
+/** 이 스프린트를 막으면 "새해 배포 성공" (4.0.0, 4막의 끝). 그 뒤로 야근이 이어진다 */
+export const DEPLOY_WAVE = 40;
 /** 0.1.x 의 "프리즈 성공" 기준 (예전 기록을 읽을 때만 쓴다) */
 export const OLD_WIN_WAVE = 10;
 
-/** 야근(30 스프린트 뒤)에 섞여 나오는 것 */
-const ENDLESS_POOL: readonly EnemyId[] = ['bug', 'off_by_one', 'null_ptr', 'merge_conflict', 'mem_leak', 'tech_debt', 'typo', 'flaky_test', 'race_condition'];
-const ENDLESS_BOSSES: readonly EnemyId[] = ['boss_bug', 'spaghetti', 'god_class', 'legacy_code', 'monolith'];
+/** 야근(정해진 스프린트 뒤)에 섞여 나오는 것 */
+const ENDLESS_POOL: readonly EnemyId[] = ['bug', 'off_by_one', 'null_ptr', 'merge_conflict', 'mem_leak', 'tech_debt', 'typo', 'flaky_test', 'race_condition', 'zombie', 'n_plus_one'];
+const ENDLESS_BOSSES: readonly EnemyId[] = ['boss_bug', 'spaghetti', 'god_class', 'legacy_code', 'monolith', 'dist_monolith'];
 
 /**
  * n 번째 스프린트 (1 부터). WAVES 뒤로는 끝없이 만들어 낸다 (같은 번호면 언제나 같은 웨이브: 결정론).
@@ -612,6 +678,11 @@ export function waveAt(n: number): WaveDef {
   return { name: `야근 ${k}일차`, groups };
 }
 
+/** 야근 며칠째인지 (야근이 아니면 0). 시즌 4 부터 야근은 4막 뒤(DEPLOY_WAVE 다음)에 시작한다 */
+export function overtimeDay(cleared: number, season = 4): number {
+  return Math.max(0, cleared - (season >= 4 ? DEPLOY_WAVE : WIN_WAVE));
+}
+
 /** 몇 막인지 (야근은 null) */
 export function actOf(n: number): string | null {
   if (n > WAVES.length) return null;
@@ -629,7 +700,7 @@ export const DIFFICULTY = {
   act1: 0.08,
   /** 11~30 스프린트: 스프린트마다 */
   later: 0.55,
-  /** 야근 n 일차: × (1 + over1·n + over2·n²) */
+  /** 31 스프린트부터 (n = 스프린트 − 30, 4막과 야근): × (1 + over1·n + over2·n²) */
   over1: 0.12,
   over2: 0.03,
 };
@@ -638,8 +709,9 @@ export const HP_GROWTH = DIFFICULTY.act1;
 export function hpScaleAt(wave: number): number {
   const w = Math.max(1, wave);
   const d = DIFFICULTY;
-  const base = 1 + d.act1 * (Math.min(w, 10) - 1) + d.later * Math.max(0, Math.min(w, WAVES.length) - 10);
-  const over = Math.max(0, w - WAVES.length);
+  // 31 스프린트부터 곡선이 가팔라진다. 4막(31~40)은 3.x 의 야근 1~10일차와 같은 곡선이다 (4.0.0 에서 WAVES 가 늘어도 곡선은 30 에 묶어 둔다)
+  const base = 1 + d.act1 * (Math.min(w, 10) - 1) + d.later * Math.max(0, Math.min(w, WIN_WAVE) - 10);
+  const over = Math.max(0, w - WIN_WAVE);
   return base * (1 + d.over1 * over + d.over2 * over * over);
 }
 /**
@@ -654,19 +726,19 @@ export const BUDGET = {
   power: 1.02,
   /** 스프린트마다 곱해지는 배수 (꾸준히) */
   growth: 1.075,
-  /** 야근 n 일차: × (1 + over·n)² */
+  /** 31 스프린트부터 (n = 스프린트 − 30): × (1 + over·n)² */
   over: 0.03,
 };
 export function hpBudgetAt(wave: number): number {
   const w = Math.max(1, wave);
-  const over = Math.max(0, w - WAVES.length);
+  const over = Math.max(0, w - WIN_WAVE);
   return BUDGET.base * w ** BUDGET.power * BUDGET.growth ** w * (1 + BUDGET.over * over) ** 2;
 }
 
 /** 버그 한 마리가 쓰러질 때까지의 체력 (갈라져 나오는 것까지 합쳐서, 배수 1 기준) */
 export function baseHpWithSplits(kind: EnemyId): number {
   const d = ENEMIES[kind];
-  return d.hp + (d.splits && !d.boss ? d.splits.count * baseHpWithSplits(d.splits.kind) : 0);
+  return d.hp * (1 + (d.revive ?? 0)) + (d.splits && !d.boss ? d.splits.count * baseHpWithSplits(d.splits.kind) : 0);
 }
 
 /** n 스프린트에서 보스가 아닌 버그의 체력 배수: 예산 ÷ (마릿수 × 기본 체력) */

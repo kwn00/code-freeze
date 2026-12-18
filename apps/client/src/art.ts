@@ -320,6 +320,77 @@ const TOWER_LB = [
   '.kkkkkkkkkkkk.',
 ];
 
+// ── 4.0.0 (4막) 에 더한 그림 ──
+
+const ZOMBIE = [
+  '..kkkkkk..',
+  '.kggggggk.',
+  'kggGggggGk',
+  'kgkgkgwwgk',
+  'kggkggkwgk',
+  'kgkgkggggk',
+  'kggggggggk',
+  'kgeeeeeegk',
+  'kGgwgwgwGk',
+  '.kGggggGk.',
+  'kGk.kk.kGk',
+  'kk......kk',
+];
+const N_PLUS_ONE = [
+  '..kkkkkkkk..',
+  '.kuuuuuuuuk.',
+  'kbuuuuuuuubk',
+  'kBbbbbbbbbBk',
+  'kbkkbkbkkbbk',
+  'kbkbkbkbkbbk',
+  'kBbbbbbbbbBk',
+  'kbwwbbbbwwbk',
+  'kbkwbbbbkwbk',
+  'kBbbbbbbbbBk',
+  'kbbbbeebbbbk',
+  'kBbbbbbbbbBk',
+  '.kBBBBBBBBk.',
+  '..kkkkkkkk..',
+];
+const DIST_MONOLITH = [
+  '..kkkkkkkk..kkkkkkkk..',
+  '..knnnnnnk..knnnnnnk..',
+  '..kndddmmk..kndddmmk..',
+  '..kndeedmk..kndeedmk..',
+  '..kndEEdmk..kndEEdmk..',
+  '..kndddmmk..kndddmmk..',
+  '..kndudumk..kndudumk..',
+  '..kkkkkkkkcckkkkkkkk..',
+  '.....kcccccccccck.....',
+  '..kkkkkkkkcckkkkkkkk..',
+  '..knnnnnnk..knnnnnnk..',
+  '..kndddmmk..kndddmmk..',
+  '..kndgdumk..kndudgmk..',
+  '..kndmmmmk..kndmmmmk..',
+  '..kndddmmk..kndddmmk..',
+  '..kndudumk..kndgdumk..',
+  '..kndmmmmk..kndmmmmk..',
+  '..kndddmmk..kndddmmk..',
+  '..kndgdumk..kndudumk..',
+  '.kkndddmmkkkkndddmmkk.',
+  'knnnnnnnnnnnnnnnnnnnnk',
+  'kmmmmmmcmmmmmmcmmmmmmk',
+  'kmmmmmmmmmmmmmmmmmmmmk',
+  '.kkkkkkkkkkkkkkkkkkkk.',
+];
+const SERVICE = [
+  '.kkkkkkkkkk.',
+  'kllllllllllk',
+  'klkkkkkkkklk',
+  'klkugkkeeklk',
+  'kllllllllllk',
+  'klkkkkkkkklk',
+  'klkuukkeeklk',
+  'kllllllllllk',
+  'knnnnnnnnnnk',
+  '.kkkkkkkkkk.',
+];
+
 export const ENEMY_ART: Record<EnemyId, string[]> = {
   bug: BUG,
   off_by_one: OFF_BY_ONE,
@@ -335,6 +406,10 @@ export const ENEMY_ART: Record<EnemyId, string[]> = {
   legacy_code: LEGACY_CODE,
   spaghetti: SPAGHETTI,
   monolith: MONOLITH,
+  zombie: ZOMBIE,
+  n_plus_one: N_PLUS_ONE,
+  dist_monolith: DIST_MONOLITH,
+  service: SERVICE,
 };
 
 // ── 타워: 14×14 책상 위 물건. 아래 두 줄은 받침(책상) ──

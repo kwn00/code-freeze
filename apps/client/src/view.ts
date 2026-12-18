@@ -22,6 +22,7 @@ import {
   mapGeo,
   towerKindAt,
   type Enemy,
+  type EnemyId,
   type GameEvent,
   type Kit,
   type MapId,
@@ -79,6 +80,9 @@ export function checkKit(k: unknown): KitView | null {
 }
 
 const cellOk = (c: unknown, r: unknown): boolean => int(c, 0, COLS - 1) && int(r, 0, ROWS - 1);
+/** 맵 안(조금 바깥까지)의 좌표 (칸 단위, 소수) */
+const pos = (x: unknown, y: unknown): boolean => typeof x === 'number' && typeof y === 'number' && Math.abs(x) <= COLS + 2 && Math.abs(y) <= ROWS + 2;
+const isEnemyKind = (k: unknown): k is EnemyId => typeof k === 'string' && Object.hasOwn(ENEMIES, k);
 
 /**
  * 효과 · 소리 · 알림에 쓰기 전에 일 하나의 모양을 본다 (틀리면 버린다).
@@ -99,6 +103,13 @@ export function checkEvent(e: unknown): GameEvent | null {
       return int(o.wave, 0, 1e4) && int(o.bonus, 0, 1e9) && (o.payout === undefined || int(o.payout, 0, 1e9))
         ? { t: 'wave_clear', wave: o.wave, bonus: o.bonus, payout: (o.payout as number | undefined) ?? 0 }
         : null;
+    // 4.0.0 에 생긴 것: 좌표는 맵 안, 종류는 있는 버그
+    case 'revive':
+      return pos(o.x, o.y) && int(o.id, 0, 2 ** 31) && isEnemyKind(o.kind) ? { t: 'revive', x: o.x as number, y: o.y as number, id: o.id, kind: o.kind } : null;
+    case 'shed':
+      return pos(o.x, o.y) && isEnemyKind(o.kind) ? { t: 'shed', x: o.x as number, y: o.y as number, kind: o.kind } : null;
+    case 'deploy_done':
+      return int(o.wave, 0, 1e4) ? { t: 'deploy_done', wave: o.wave } : null;
     default:
       return o as unknown as GameEvent;
   }

@@ -18,7 +18,7 @@ import {
   TOWERS,
   ULIMIT,
   UPDATE,
-  WIN_WAVE,
+  DEPLOY_WAVE,
   ACTS,
   ENEMIES,
   waveAt,
@@ -54,7 +54,7 @@ import { COACH_KEY, COACH_STEPS, COACH_TEXT, STAR_MS, coachStep, coachWanted, fi
 import { Leaderboard } from './leaderboard';
 import { mapName, storedMap } from './maps';
 import { MapPicker } from './picker';
-import { rankText } from './result';
+import { celebrationOf, rankText, resultTexts, waveLabel } from './result';
 import { Net } from './net';
 import { connectingText } from './netmsg';
 import { Pending } from './pending';
@@ -361,7 +361,7 @@ function refreshUi(): void {
   $('lives').parentElement!.classList.toggle('is-low', lives <= START_LIVES / 4);
   $('money').textContent = `${money}`;
   const w = s?.wave ?? 0;
-  $('wave').textContent = w > WIN_WAVE ? `야근 ${w - WIN_WAVE}` : `${w}/${WIN_WAVE}`;
+  $('wave').textContent = waveLabel(w);
 
   // 고른 도구가 사라졌으면(합쳐지거나 지워졌거나 새 판) 놓는다. 모드가 더는 맞지 않으면 끝낸다
   let t = selectedTower(s);
@@ -575,8 +575,28 @@ $('btn-freeze-retire').addEventListener('click', () => {
 });
 $('btn-freeze-continue').addEventListener('click', () => {
   $('screen-freeze').classList.add('hidden');
-  showBanner('🌙 야근 시작! 버틸 만큼 버티고 Ⅱ 메뉴에서 퇴근하세요', 'good', 3000);
+  if (celebrated === 'freeze') showBanner(`🚀 4막 시작! ${DEPLOY_WAVE} 스프린트까지 막으면 새해 배포 성공이에요`, 'good', 3000);
+  else showBanner('🌙 야근 시작! 버틸 만큼 버티고 Ⅱ 메뉴에서 퇴근하세요', 'good', 3000);
 });
+
+/** 마지막으로 띄운 축하 화면 (4.0.0: 30 스프린트 프리즈 성공, 40 스프린트 새해 배포 성공) */
+let celebrated: 'freeze' | 'deploy' = 'freeze';
+/** 축하 화면을 채워서 띄운다. 짓는 중이라 고르는 동안 게임은 흐르지 않는다 */
+function showCelebration(kind: 'freeze' | 'deploy'): void {
+  celebrated = kind;
+  const c = celebrationOf(kind);
+  $('freeze-code').textContent = c.code;
+  $('freeze-title').textContent = c.title;
+  $('freeze-text').textContent = c.text;
+  const small = (text: string): HTMLElement => {
+    const el = document.createElement('small');
+    el.textContent = text;
+    return el;
+  };
+  $('btn-freeze-retire').replaceChildren(c.retire[0], small(c.retire[1]));
+  $('btn-freeze-continue').replaceChildren(c.next[0], small(c.next[1]));
+  $('screen-freeze').classList.remove('hidden');
+}
 $('btn-retire').addEventListener('click', () => {
   send({ t: 'retire' });
   $('screen-pause').classList.add('hidden');
@@ -794,20 +814,11 @@ refreshResultDeck();
 function showResult(r: RunResult): void {
   if (typeof r !== 'object' || r === null || typeof r.won !== 'boolean') return;
   const code = $('result-code');
-  const overtime = Math.max(0, r.cleared - WIN_WAVE);
-  if (r.reason === 'retired') {
-    code.className = `result-code ${r.won ? 'is-good' : ''}`;
-    code.textContent = `$ git commit -m "퇴근"\n✔ ${r.cleared} sprints merged${overtime ? ` (야근 ${overtime}일)` : ''}\n✔ prod uptime ${Math.round((r.lives / START_LIVES) * 100)}%`;
-    $('result-title').textContent = r.won ? '🎉 프리즈 성공, 퇴근!' : '🏠 퇴근했어요';
-    $('result-text').textContent = `스프린트 ${r.cleared}개를 막고 버그 ${r.kills}마리를 잡았어요.`;
-  } else {
-    code.className = 'result-code is-bad';
-    code.textContent = `HTTP/1.1 502 Bad Gateway\nprod is down. (sprint ${r.cleared + 1})`;
-    $('result-title').textContent = r.won ? '🎉 프리즈 성공 · 야근 끝에 장애' : '💥 장애 발생';
-    $('result-text').textContent = r.won
-      ? `프리즈를 지키고 야근 ${overtime}일을 더 버텼어요. 버그 ${r.kills}마리를 잡았어요.`
-      : `스프린트 ${r.cleared}개를 막고 버그 ${r.kills}마리를 잡았지만 prod 가 내려갔어요.`;
-  }
+  const t = resultTexts(r);
+  code.className = t.codeClass;
+  code.textContent = t.code;
+  $('result-title').textContent = t.title;
+  $('result-text').textContent = t.text;
   const best = typeof r.best === 'number' ? r.best : null;
   const rank = typeof r.rank === 'number' ? r.rank : null;
   // 순위는 그 판의 맵 순위표 기준 (서버가 알려 준 맵. 모양이 틀리면 화면이 그리던 맵)
@@ -969,9 +980,17 @@ function handleEvents(now: number, s: ViewState | null): void {
         showBanner(`✔ PR Merged! 보너스 +${e.bonus} SP${e.payout > 0 ? `\n💰 버그 바운티 +${e.payout} SP` : ''}`, 'good', e.payout > 0 ? 2600 : 2200);
         break;
       case 'freeze_done':
-        // 깼다: 퇴근(기록 남기고 끝)할지 야근을 이어 갈지 고른다. 짓는 중이라 고르는 동안 게임은 흐르지 않는다
+        // 깼다: 퇴근(기록 남기고 끝)할지 4막을 이어 갈지 고른다
         audio.play('won');
-        $('screen-freeze').classList.remove('hidden');
+        showCelebration('freeze');
+        break;
+      case 'deploy_done':
+        // 4막까지 깼다 (4.0.0): 퇴근할지 야근을 이어 갈지 고른다
+        audio.play('won');
+        showCelebration('deploy');
+        break;
+      case 'shed':
+        audio.play('slam');
         break;
       case 'lost':
         audio.play('lost');
