@@ -25,6 +25,7 @@ import {
   install,
   merge,
   audit,
+  octopus,
   move,
   newGame,
   uninstall,
@@ -121,6 +122,9 @@ export class Game {
         break;
       case 'audit':
         if (audit(s, this.rng, msg.id)) this.dirty = true;
+        break;
+      case 'octopus':
+        if (octopus(s, msg.id, msg.a, msg.b)) this.dirty = true;
         break;
       case 'move':
         if (move(s, msg.id, msg.col, msg.row)) this.dirty = true;

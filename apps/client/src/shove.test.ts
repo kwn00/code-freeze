@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { COLS, MAP_IDS, ROWS, TOWER_IDS, TOWERS, canBuildAt, mapGeo, newGame } from '@code-freeze/shared';
+import { COLS, MAP_IDS, ROWS, DECK_TOWER_IDS, TOWERS, canBuildAt, mapGeo, newGame } from '@code-freeze/shared';
 import { shoveSpotRows, shoveSpots, shoveTargets } from './shove';
 
-const SHOVE = TOWER_IDS.find((id) => TOWERS[id].attack === 'shove');
+const SHOVE = DECK_TOWER_IDS.find((id) => TOWERS[id].attack === 'shove');
 
 test('밀치는 타워 미리보기: 위험한 칸만 가리키고, 모든 위험한 칸은 어딘가의 지을 자리에서 쓸 수 있다', () => {
   assert.ok(SHOVE, '밀치는 타워가 있다');
@@ -38,7 +38,7 @@ test('밀치는 타워 미리보기: 위험한 칸만 가리키고, 모든 위�
 
 test('밀치는 타워가 아니면 미리보기가 없다', () => {
   for (const map of MAP_IDS)
-    for (const id of TOWER_IDS) if (TOWERS[id].attack !== 'shove') for (let c = 0; c < COLS; c++) assert.equal(shoveTargets(map, id, 0, c, 0).size, 0);
+    for (const id of DECK_TOWER_IDS) if (TOWERS[id].attack !== 'shove') for (let c = 0; c < COLS; c++) assert.equal(shoveTargets(map, id, 0, c, 0).size, 0);
 });
 
 test('좋은 자리를 한 줄씩 나눠 세도 한 번에 센 것과 같다 (화면은 쉬는 틈에 나눠 센다)', () => {

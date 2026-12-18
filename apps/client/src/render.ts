@@ -4,9 +4,9 @@
  * 3.1.0: 도구마다 다른 공격 모양. 누가 쐈는지 짐작 · 시간 나누기는 attackfx.ts, 효과 그림은 fxdraw.ts 에 있고 여기서는 언제 무엇을 띄울지 정한다.
  * 그리는 순서: 바닥 → (바닥 층 효과) → 도구 → (도구 위 효과) → 버그와 버그 표시 → 탄 → (버그 위 효과) → 체력 막대 → 글자
  */
-import { COLS, ENEMIES, ENEMY_IDS, ROWS, TILE, TOWERS, type Cell, type Enemy, type EnemyId, type Shot, type Tower, type TowerId } from '@code-freeze/shared';
+import { COLS, ENEMIES, ENEMY_IDS, ROWS, TILE, TOWERS, isLegend, type Cell, type Enemy, type EnemyId, type Shot, type Tower, type TowerId } from '@code-freeze/shared';
 import { DEFAULT_MAP, enemyPos, mapGeo, type GameEvent, type MapId, type State } from '@code-freeze/shared';
-import { ENEMY_ART, FIRE_TOP, PAL, tierColor } from './art';
+import { ENEMY_ART, FIRE_TOP, PAL, tierColor, towerColor } from './art';
 import {
   AIR,
   BURST_MS,
@@ -109,7 +109,7 @@ const MAX_BUMPS = 64;
 const NO_EVENTS: readonly GameEvent[] = [];
 
 /** 빔 색 (타워마다). 3.1.0 부터 도구마다 따로 그리고, 짐작하지 못한 빔에만 쓴다 */
-const BEAM: Partial<Record<TowerId, string>> = { regex: '#cba6f7', lb: '#94e2d5', revert: '#f9e2af' };
+const BEAM: Partial<Record<TowerId, string>> = { regex: '#cba6f7', lb: '#94e2d5', revert: '#f9e2af', cicd: '#fab387', observ: '#a6e3a1' };
 
 /** 3.0.0 까지의 효과가 그려지는 층 */
 const OLD_LAYER: Partial<Record<FxKind, number>> = { knock: GROUND, beam: MID, text: TEXT };
@@ -564,6 +564,17 @@ export class Renderer {
         } else {
           this.addOld({ kind: 'text', x, y: y - 0.45, text: TOWERS[e.kind].icon, color: '#bac2de', born: now + 120, life: 900 });
         }
+      } else if (e.t === 'octopus') {
+        // git merge --octopus (4.0.0): 다른 둘이 빛줄기로 빨려 와 크게 번쩍, 전설 도구가 선다
+        const color = towerColor(e.kind, 0);
+        const x = e.col + 0.5;
+        const y = e.row + 0.5;
+        this.addOld({ kind: 'streak', x: e.col2 + 0.5, y: e.row2 + 0.5, x2: x, y2: y, color, born: now, life: STREAK_MS });
+        this.addOld({ kind: 'streak', x: e.col3 + 0.5, y: e.row3 + 0.5, x2: x, y2: y, color, born: now, life: STREAK_MS });
+        this.addOld({ kind: 'ring', x, y, r: 1.4, color, born: now + STREAK_MS - 40, life: 520 });
+        this.addOld({ kind: 'ring', x, y, r: 0.9, color: '#eff1f5', born: now + STREAK_MS + 60, life: 360 });
+        this.addOld({ kind: 'pop', x, y, color: '#eff1f5', born: now + STREAK_MS - 40, life: 260 });
+        this.addOld({ kind: 'text', x, y: y - 0.45, text: '전설!', color, born: now + STREAK_MS - 40, life: 1200 });
       } else if (e.t === 'wave_clear' && e.payout > 0 && s) {
         // 버그 바운티: 선 자리마다 PAID 도장이 찍히고 금화가 튀고, 받은 SP
         let banks = 0;
@@ -639,7 +650,7 @@ export class Renderer {
           const sx = Math.round(cx + (5 * (a.x2 - a.x1)) / len);
           const sy = Math.round(cy + (5 * (a.y2 - a.y1)) / len);
           this.addNew('scan', MID | AIR, born, 260, speed, sx, sy, { x2: tx, y2: ty, pts: [a.x1, a.y1, a.x2, a.y2] });
-        } else {
+        } else if (a.tower === 'revert') {
           // git revert: 화살표 끝 (↶) 에서 버그 머리 쪽으로
           const ul = lifeMs(90, speed);
           this.addNew('undo', AIR, born, 90, speed, cx - 6, cy - 2, { x2: tx, y2: ty - 2 });
@@ -655,6 +666,11 @@ export class Renderer {
             });
             this.addOld({ kind: 'knock', x: k.x1, y: k.y1, x2: k.x2, y2: k.y2, color: '', born: born + ul, life: 420 });
           }
+        } else {
+          // 전설 도구 (4.0.0: CI/CD · 옵저버빌리티): 빛줄기와 맞은 자리의 번쩍
+          const color = BEAM[a.tower] ?? '#89dceb';
+          this.addOld({ kind: 'beam', x: a.x1, y: a.y1, x2: a.x2, y2: a.y2, color, born, life: 220 });
+          this.addOld({ kind: 'pop', x: a.x2, y: a.y2, color, born, life: 160 });
         }
         return;
       }
@@ -924,7 +940,7 @@ export class Renderer {
           }
         }
       }
-      if (frame < 0 && wave && ((t.kind === 'firewall' && flickerOn(now, t.id)) || (t.kind === 'bounty' && glintOn(now, t.id)))) frame = 0;
+      if (frame < 0 && wave && (((t.kind === 'firewall' || t.kind === 'zerotrust') && flickerOn(now, t.id)) || (t.kind === 'bounty' && glintOn(now, t.id)))) frame = 0;
       let sip = false;
       const jt = this.jitter.get(t.id);
       if (jt !== undefined && now >= jt) {
@@ -938,8 +954,8 @@ export class Renderer {
       this.blit(img, cx, cy, dim);
       const over = frame >= 0 ? this.spr.fire[t.kind]?.[frame] : undefined;
       if (over) this.overlay(over, img, cx, cy, dim);
-      // ★ 표시: 오른쪽 아래 (작은 별 + 숫자, 등급 색)
-      const badge = this.spr.star[t.level];
+      // ★ 표시: 오른쪽 아래 (작은 별 + 숫자, 등급 색). 전설 도구는 왕관
+      const badge = isLegend(t.kind) ? this.spr.legend : this.spr.star[t.level];
       if (badge) this.blitTopLeft(badge, t.col + (TILE - badge.width + 1) / TILE, t.row + (TILE - badge.height + 1) / TILE, dim);
       if (opts.buffed?.has(t.id) || sip) this.steam(t.col, t.row, now);
       if (sel && sel.id === t.id) {

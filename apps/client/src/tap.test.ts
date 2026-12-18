@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { COLS, MAP_IDS, MAX_STAR, ROWS, ULIMIT, auditCost, installCost, mapGeo, newGame, retire, spotOrder, type MapId, type State, type TowerId } from '@code-freeze/shared';
-import { auditAction, cellReason, mergeAction, moveAction, pairedIds, reasonText, tapAction, type Reason, type Ui } from './tap';
+import { auditAction, cellReason, mergeAction, moveAction, octopusAction, pairedIds, reasonText, tapAction, type Reason, type Ui } from './tap';
 
 const NONE: Ui = { selected: null, mode: 'none' };
 
@@ -136,7 +136,7 @@ test('짝이 있는 도구 표시: 같은 종류 · 같은 ★ 이 둘 이상인
 });
 
 test('안내 글: 까닭마다 있고, 한도 · ★ 끝 숫자는 데이터에서', () => {
-  const all: Reason[] = ['over', 'ulimit', 'money', 'nospot', 'path', 'pit', 'spike', 'wave', 'nopair', 'maxstar', 'maxup', 'auditmax'];
+  const all: Reason[] = ['over', 'ulimit', 'money', 'nospot', 'path', 'pit', 'spike', 'wave', 'nopair', 'maxstar', 'maxup', 'auditmax', 'legend', 'legendlimit', 'materials', 'norecipe'];
   for (const r of all) assert.ok(reasonText(r).length > 0, r);
   assert.equal(new Set(all.map(reasonText)).size, all.length, '까닭마다 다른 글');
   assert.ok(reasonText('ulimit').includes(String(ULIMIT)));
@@ -159,4 +159,26 @@ test('npm audit fix --force (4.0.0): 할 수 있으면 바로 부탁, 아니면 
   assert.deepEqual(auditAction(s, { selected: top, mode: 'none' }), { t: 'deny', reason: 'auditmax' });
   retire(s);
   assert.deepEqual(auditAction(s, { selected: id, mode: 'none' }), { t: 'deny', reason: 'over' });
+});
+
+test('git merge --octopus (4.0.0): 재료가 모이면 셋을 부탁, 아니면 까닭. 전설은 합치기 · 도박을 거절한다', () => {
+  const s = newGame('main', ['test', 'ai', 'revert', 'log', 'duck']);
+  const a = place(s, 'test', 3);
+  const b = place(s, 'ai', 3);
+  const c = place(s, 'revert', 2);
+  const other = place(s, 'log', 5);
+  const ui = (id: number): Ui => ({ selected: id, mode: 'none' });
+  assert.deepEqual(octopusAction(s, ui(a)), { t: 'deny', reason: 'materials' });
+  assert.deepEqual(octopusAction(s, ui(other)), { t: 'deny', reason: 'norecipe' });
+  assert.deepEqual(octopusAction(s, NONE), { t: 'deselect' });
+  s.towers.find((t) => t.id === c)!.level = 3;
+  assert.deepEqual(octopusAction(s, ui(b)), { t: 'octopus', id: b, a, b: c });
+  // 전설이 서면: 둘째는 한도, 전설 자신은 합치기 · 도박 거절
+  const l = place(s, 'cicd', 0);
+  assert.deepEqual(octopusAction(s, ui(a)), { t: 'deny', reason: 'legendlimit' });
+  assert.deepEqual(mergeAction(s, ui(l)), { t: 'deny', reason: 'legend' });
+  s.money = 1e9;
+  assert.deepEqual(auditAction(s, ui(l)), { t: 'deny', reason: 'legend' });
+  retire(s);
+  assert.deepEqual(octopusAction(s, ui(a)), { t: 'deny', reason: 'over' });
 });

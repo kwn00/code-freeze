@@ -21,6 +21,7 @@ export type SfxId =
   | 'merge'
   | 'audit'
   | 'audit_fail'
+  | 'octopus'
   | 'move'
   | 'update'
   | 'uninstall'
@@ -83,6 +84,15 @@ export const SFX: Record<SfxId, { tones: Tone[]; gap: number }> = {
       { wave: 'triangle', f: 330, to: 247, at: 0.24, dur: 0.16, vol: 0.12 },
     ],
     gap: 80,
+  },
+  /** git merge --octopus (4.0.0): 셋이 빨려 들어가는 긴 휘익 뒤에 크게 오르는 다섯 음 */
+  octopus: {
+    tones: [
+      { wave: 'triangle', f: 147, to: 880, dur: 0.24, vol: 0.12 },
+      { wave: 'noise', f: 5000, at: 0.02, dur: 0.18, vol: 0.03 },
+      ...[523, 659, 784, 1047, 1319].map((f, i) => ({ wave: 'square' as const, f, at: 0.26 + i * 0.06, dur: i === 4 ? 0.2 : 0.06, vol: 0.08 })),
+    ],
+    gap: 200,
   },
   /** git mv: 짧은 두 음 (2.x 의 짓기 소리) */
   move: { tones: [{ wave: 'square', f: 392, dur: 0.06, vol: 0.1 }, { wave: 'square', f: 587, at: 0.06, dur: 0.08, vol: 0.1 }], gap: 0 },

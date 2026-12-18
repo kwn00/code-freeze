@@ -9,6 +9,7 @@ import {
   MAPS,
   TOWERS,
   TOWER_IDS,
+  isLegend,
   MAX_CLEARED,
   DEPLOY_WAVE,
   WIN_WAVE,
@@ -25,7 +26,7 @@ import {
   type MapId,
   type TowerId,
 } from '@code-freeze/shared';
-import { tierColor } from './art';
+import { towerColor } from './art';
 import { mapThumb } from './maps';
 import { bake } from './sprites';
 
@@ -119,8 +120,10 @@ export function towerGroups(towers: readonly BoardTower[], stars: boolean): Towe
     else groups.set(key, { kind, level, n: 1, mark: '', title: '' });
   }
   for (const g of groups.values()) {
-    g.mark = stars ? `★${g.level + 1}` : String(g.level + 1);
-    g.title = `${TOWERS[g.kind].name} ${stars ? `★${g.level + 1}` : `Lv.${g.level + 1}`}${g.n > 1 ? ` ×${g.n}` : ''}`;
+    // 전설 도구 (4.0.0) 는 ★ 이 없다: 전설
+    const legend = isLegend(g.kind);
+    g.mark = legend ? '전설' : stars ? `★${g.level + 1}` : String(g.level + 1);
+    g.title = `${TOWERS[g.kind].name} ${legend ? '전설' : stars ? `★${g.level + 1}` : `Lv.${g.level + 1}`}${g.n > 1 ? ` ×${g.n}` : ''}`;
   }
   return [...groups.values()];
 }
@@ -249,7 +252,7 @@ function towerLine(towers: readonly BoardTower[], stars: boolean, icon: TowerIco
     item.setAttribute('aria-hidden', 'true');
     item.append(toolIcon(g.kind, icon));
     const mark = node('b', stars ? 'row__star' : '', g.mark);
-    if (stars) mark.style.color = tierColor(g.level);
+    if (stars) mark.style.color = towerColor(g.kind, g.level);
     item.append(mark);
     if (g.n > 1) item.append(node('small', '', `×${g.n}`));
     line.append(item);

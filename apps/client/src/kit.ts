@@ -8,16 +8,26 @@ import {
   auditChance,
   auditCostOf,
   DEFAULT_DECK,
+  LEGEND_LIMIT,
+  OCTOPUS_MIN_LEVEL,
+  RECIPES,
   TOWERS,
   TOWER_IDS,
   ULIMIT,
   UPDATE,
   installCost,
   isDeck,
+  isLegend,
   isOver,
+  legendCount,
   nextSpot,
+  octopusSet,
+  recipeOf,
+  recipeWith,
   powerOf,
   updateCost,
+  type DeckTowerId,
+  type LegendId,
   type State,
   type Tower,
   type TowerId,
@@ -62,6 +72,22 @@ export function deckHint(deck: readonly TowerId[]): string {
   return '';
 }
 
+/** 다 고른 package.json 의 조합법 (4.0.0): 재료 셋을 모으면 무엇이 되는지. 조합법이 없거나 덜 골랐으면 '' */
+export function recipeLine(deck: readonly TowerId[]): string {
+  if (!isDeck(deck)) return '';
+  const legend = recipeOf(deck);
+  if (!legend) return '';
+  const parts = RECIPES[legend].map((k) => `${TOWERS[k].icon}${TOWERS[k].short}`).join(' · ');
+  return `🐙 조합법: ${parts} 를 모두 ★${OCTOPUS_MIN_LEVEL + 1} 이상으로 모아 git merge --octopus → 전설 ${TOWERS[legend].icon} ${TOWERS[legend].name}`;
+}
+
+/** 도구 하나가 드는 조합법 (4.0.0): 덱 고르기에서 도구를 가리켰을 때 */
+export function recipeNote(kind: TowerId): string {
+  const legend = recipeWith(kind);
+  if (!legend) return '';
+  return `조합법 재료: ${RECIPES[legend].map((k) => TOWERS[k].icon).join('+')} → 전설 ${TOWERS[legend].icon} ${TOWERS[legend].name}`;
+}
+
 /** npm install 을 못 하는 까닭 (할 수 있으면 null) */
 export type InstallBlock = 'over' | 'ulimit' | 'money' | 'nospot';
 
@@ -86,7 +112,7 @@ export function installInfo(s: Pick<State, 'status' | 'towers' | 'money' | 'inst
 }
 
 /** npm audit fix --force 를 못 하는 까닭 (할 수 있으면 null). 4.0.0 */
-export type AuditBlock = 'over' | 'auditmax' | 'money';
+export type AuditBlock = 'over' | 'auditmax' | 'money' | 'legend';
 
 export interface AuditInfo {
   /** 이 도구에 한 번 도박하는 값 (도박할 수 없는 ★ 이면 null) */
@@ -97,7 +123,8 @@ export interface AuditInfo {
 }
 
 /** 고른 도구의 npm audit fix --force 버튼 (sim.ts canAudit 과 같은 조건에서 까닭을 나눈다) */
-export function auditInfo(s: Pick<State, 'status' | 'money' | 'installs' | 'audits'>, t: Pick<Tower, 'level'>): AuditInfo {
+export function auditInfo(s: Pick<State, 'status' | 'money' | 'installs' | 'audits'>, t: Pick<Tower, 'level'> & { kind?: TowerId }): AuditInfo {
+  if (t.kind && isLegend(t.kind)) return { cost: null, chance: null, block: 'legend' };
   const chance = auditChance(t.level);
   const cost = chance === null ? null : auditCostOf(s, t);
   let block: AuditBlock | null = null;
@@ -105,6 +132,33 @@ export function auditInfo(s: Pick<State, 'status' | 'money' | 'installs' | 'audi
   else if (cost === null) block = 'auditmax';
   else if (s.money < cost) block = 'money';
   return { cost, chance, block };
+}
+
+/** git merge --octopus 를 못 하는 까닭 (할 수 있으면 null). 4.0.0 */
+export type OctopusBlock = 'over' | 'legendlimit' | 'materials';
+
+export interface OctopusInfo {
+  /** 이 도구로 만들 수 있는 전설 (고른 도구가 이 판 package.json 의 조합법 재료가 아니면 null: 버튼을 숨긴다) */
+  legend: LegendId | null;
+  /** 함께 들어갈 재료 둘의 id (셋이 다 모였을 때만) */
+  with: [number, number] | null;
+  /** ★${OCTOPUS_MIN_LEVEL + 1} 이상으로 아직 없는 재료 (고른 도구 포함) */
+  missing: DeckTowerId[];
+  block: OctopusBlock | null;
+}
+
+/** 고른 도구의 git merge --octopus 버튼 (sim.ts octopusSet · canOctopus 와 같은 조건에서 까닭을 나눈다) */
+export function octopusInfo(s: Pick<State, 'status' | 'towers' | 'deck' | 'lives' | 'wave'>, t: Tower): OctopusInfo {
+  const legend = recipeOf(s.deck);
+  const none: OctopusInfo = { legend: null, with: null, missing: [], block: null };
+  if (!legend || !(RECIPES[legend] as readonly TowerId[]).includes(t.kind)) return none;
+  const missing = RECIPES[legend].filter((k) => !s.towers.some((x) => x.kind === k && x.level >= OCTOPUS_MIN_LEVEL));
+  const set = octopusSet(s, t);
+  let block: OctopusBlock | null = null;
+  if (isOver(s as State)) block = 'over';
+  else if (legendCount(s) >= LEGEND_LIMIT) block = 'legendlimit';
+  else if (!set) block = 'materials';
+  return { legend, with: set ? [set[1].id, set[2].id] : null, missing, block };
 }
 
 /** 이번 바퀴에 아직 나오지 않은 도구 (주머니가 비었으면 다음 설치 때 다시 채우므로 덱 전체) */

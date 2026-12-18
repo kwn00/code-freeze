@@ -1,10 +1,10 @@
 /**
  * package.json 고르기 (3.0.0, 타이틀): 도구마다 작은 픽셀 그림과 짧은 이름을 단 칸. 누르면 넣고 빼고, DECK_SIZE 개를 골라야 시작한다.
- * 도구 목록 · 이름 · 설명은 shared 의 TOWER_IDS / TOWERS 에서 읽는다. 글자는 textContent 로만 넣는다.
+ * 도구 목록 · 이름 · 설명은 shared 의 DECK_TOWER_IDS / TOWERS 에서 읽는다 (전설 도구는 고를 수 없다). 글자는 textContent 로만 넣는다.
  * 고르는 규칙(넣기 · 빼기 · 다 찼을 때)은 kit.ts 의 toggleDeck 이 정한다 (단위 테스트).
  */
-import { DECK_SIZE, TOWERS, TOWER_IDS, isDeck, type TowerId } from '@code-freeze/shared';
-import { deckHint, sortDeck, toggleDeck } from './kit';
+import { DECK_SIZE, DECK_TOWER_IDS, TOWERS, isDeck, type TowerId } from '@code-freeze/shared';
+import { deckHint, recipeLine, recipeNote, sortDeck, toggleDeck } from './kit';
 
 export class DeckPicker {
   private readonly btns = new Map<TowerId, HTMLButtonElement>();
@@ -29,7 +29,7 @@ export class DeckPicker {
   ) {
     this.cur = sortDeck(deck);
     root.setAttribute('role', 'group');
-    for (const id of TOWER_IDS) {
+    for (const id of DECK_TOWER_IDS) {
       const def = TOWERS[id];
       const b = document.createElement('button');
       b.type = 'button';
@@ -124,10 +124,27 @@ export class DeckPicker {
       name.textContent = `${def.icon} ${def.name}`;
       const desc = document.createElement('span');
       desc.textContent = def.desc;
-      box.replaceChildren(name, ' ', desc);
+      const note = recipeNote(this.shown);
+      if (note) {
+        const r = document.createElement('small');
+        r.className = 'deck-info__recipe';
+        r.textContent = note;
+        box.replaceChildren(name, ' ', desc, r);
+      } else box.replaceChildren(name, ' ', desc);
       return;
     }
-    // 아무것도 가리키지 않을 때: 덜 골랐으면 안내, 다 골랐으면 뽑기가 어떻게 되는지 (확률을 숨기지 않는다)
-    box.replaceChildren(hint || `npm install 을 하면 고른 ${DECK_SIZE}개가 한 바퀴에 한 번씩, 순서만 무작위로 깔려요`);
+    // 아무것도 가리키지 않을 때: 덜 골랐으면 안내, 다 골랐으면 뽑기가 어떻게 되는지 (확률을 숨기지 않는다)와 조합법 (4.0.0)
+    if (hint) {
+      box.replaceChildren(hint);
+      return;
+    }
+    const recipe = recipeLine(this.cur);
+    const draw = `npm install 을 하면 고른 ${DECK_SIZE}개가 한 바퀴에 한 번씩, 순서만 무작위로 깔려요`;
+    if (recipe) {
+      const r = document.createElement('small');
+      r.className = 'deck-info__recipe';
+      r.textContent = recipe;
+      box.replaceChildren(draw, r);
+    } else box.replaceChildren(draw);
   }
 }

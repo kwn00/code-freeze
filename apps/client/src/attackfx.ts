@@ -199,6 +199,10 @@ export const TELLS: Partial<Record<TowerId, { len: number; guard: number }>> = {
   lb: { len: 120, guard: 200 },
   revert: { len: 160, guard: 240 },
   force: { len: 160, guard: 200 },
+  // 전설 도구 (4.0.0)
+  cicd: { len: 160, guard: 240 },
+  k8s: { len: 120, guard: 200 },
+  observ: { len: 120, guard: 200 },
   // 아래 셋은 서버가 알려 주는 일이 없어 화면이 스스로 박자를 탄다 (박자가 이미 띄엄띄엄하다)
   duck: { len: 160, guard: 0 },
   firewall: { len: 150, guard: 0 },
@@ -230,6 +234,11 @@ export function tellFrame(kind: TowerId, t: number): number {
       return t < 150 ? 1 : -1;
     case 'coffee':
       return t < 100 ? 0 : t < 200 ? 1 : -1;
+    case 'cicd':
+      return t < 160 ? 0 : -1;
+    case 'k8s':
+    case 'observ':
+      return t < 120 ? 0 : -1;
     default:
       return -1;
   }
@@ -579,7 +588,7 @@ export type Attack =
   | { k: 'hit'; tower: TowerId; x: number; y: number; splash: number; src: Tower | null }
   | {
       k: 'ray';
-      tower: 'ai' | 'regex' | 'revert';
+      tower: 'ai' | 'regex' | 'revert' | 'cicd' | 'observ';
       x1: number;
       y1: number;
       x2: number;
@@ -856,7 +865,7 @@ export function planAttacks(events: readonly GameEvent[], towers: readonly Tower
           used[i] = 1;
           break;
         }
-        if (e.tower !== 'ai' && e.tower !== 'regex' && e.tower !== 'revert') break;
+        if (e.tower !== 'ai' && e.tower !== 'regex' && e.tower !== 'revert' && e.tower !== 'cicd' && e.tower !== 'observ') break;
         const a: Extract<Attack, { k: 'ray' }> = { k: 'ray', tower: e.tower, x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, src: towerAtCenter(e.x1, e.y1, byCell, e.tower) };
         if (e.tower === 'revert') {
           // 밀었으면 바로 뒤에 맞은 자리에서 시작하는 knock 이 온다 (면역이거나 다 밀렸으면 없다)
