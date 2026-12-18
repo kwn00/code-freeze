@@ -4,7 +4,7 @@
  * 규칙(놓을 수 있는 칸 · 합칠 수 있는 짝 · 한도)은 shared 의 canBuildAt / canMerge / mergePartners / installInfo 를 쓴다.
  */
 import { MAX_STAR, ULIMIT, canBuildAt, canMerge, mapGeo, mergePartners, towerAt, type State, type Tower } from '@code-freeze/shared';
-import { installInfo, type InstallBlock } from './kit';
+import { auditInfo, installInfo, type AuditBlock, type InstallBlock } from './kit';
 
 /** none: 보통 / merge: 합칠 짝을 고르는 중 / move: 옮길 빈칸을 고르는 중 */
 export type Mode = 'none' | 'merge' | 'move';
@@ -16,11 +16,13 @@ export interface Ui {
 }
 
 /** 못 하는 까닭 (안내 글은 reasonText) */
-export type Reason = InstallBlock | 'path' | 'pit' | 'spike' | 'wave' | 'nopair' | 'maxstar' | 'maxup';
+export type Reason = InstallBlock | AuditBlock | 'path' | 'pit' | 'spike' | 'wave' | 'nopair' | 'maxstar' | 'maxup';
 
 export type Action =
   | { t: 'install'; col: number; row: number }
   | { t: 'merge'; id: number; other: number }
+  /** npm audit fix --force (4.0.0) */
+  | { t: 'audit'; id: number }
   | { t: 'move'; id: number; col: number; row: number }
   | { t: 'select'; id: number }
   /** 고른 것을 놓는다 (모드도 끝) */
@@ -84,6 +86,14 @@ export function mergeAction(s: State, ui: Ui): Action {
   return { t: 'mode', mode: 'merge' };
 }
 
+/** 고른 도구의 npm audit fix --force 버튼 (또는 A. 4.0.0): 할 수 있으면 바로, 아니면 까닭. 고르는 중이던 짝 · 칸은 그만둔다 */
+export function auditAction(s: State, ui: Ui): Action {
+  const sel = selectedTower(s, ui);
+  if (!sel) return { t: 'deselect' };
+  const { block } = auditInfo(s, sel);
+  return block ? { t: 'deny', reason: block } : { t: 'audit', id: sel.id };
+}
+
 /** 고른 도구의 git mv 버튼 (또는 V): 웨이브 사이에만 */
 export function moveAction(s: State, ui: Ui): Action {
   const sel = selectedTower(s, ui);
@@ -129,6 +139,8 @@ export function reasonText(r: Reason): string {
       return '같은 도구 · 같은 ★ 이 하나 더 있어야 합칠 수 있어요';
     case 'maxstar':
       return `★${MAX_STAR} 은 더 합칠 수 없어요`;
+    case 'auditmax':
+      return `★${MAX_STAR} 은 npm audit fix 를 할 수 없어요`;
     case 'maxup':
       return '이 도구는 npm update 를 끝까지 했어요';
   }

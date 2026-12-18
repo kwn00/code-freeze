@@ -16,6 +16,7 @@ import {
   ULIMIT,
   UPDATE,
   canBuildAt,
+  auditCost,
   canMerge,
   deckIndexOf,
   deckOfIndex,
@@ -132,6 +133,41 @@ test('3.0.0: ulimit 만큼만 서 있을 수 있고, 지우면 다시 깔 수 �
   g.handle({ t: 'install' });
   assert.equal(g.state.towers.length, ULIMIT);
   assert.equal(g.state.installs, ULIMIT + 1);
+});
+
+test('4.0.0: npm audit fix --force 는 서버가 뽑고 판정한다 (값 · ★6 · 없는 도구)', () => {
+  // 깔기 0, 그다음 0 → 붙는다 (40% 아래), 그다음 99 → 안 붙고 다른 종류의 첫 번째(0)
+  const rolls = [0, 0, 99, 0];
+  const { g, last, events } = setup(undefined, { rng: (n) => Math.min(rolls.length ? rolls.shift()! : 0, n - 1) });
+  const s = g.state;
+  g.handle({ t: 'install' });
+  const t = s.towers[0]!;
+  const kind = t.kind;
+  const m0 = s.money;
+  const c0 = auditCost(s.installs, 0, 0);
+  g.handle({ t: 'audit', id: t.id });
+  g.tick(0);
+  assert.deepEqual([t.kind, t.level, s.audits], [kind, 1, 1]);
+  assert.equal(s.money, m0 - c0);
+  assert.deepEqual(events().find((e) => e.t === 'audit'), { t: 'audit', col: t.col, row: t.row, kind, level: 1, ok: true });
+  assert.equal(last().kit?.audits, 1);
+  assert.deepEqual(last().towers.find((r) => r[0] === t.id), [t.id, TOWER_IDS.indexOf(kind), t.col, t.row, 1]);
+  // 안 붙으면 ★ 은 그대로, 다른 종류
+  const c1 = auditCost(s.installs, 1, 1);
+  const m1 = s.money;
+  g.handle({ t: 'audit', id: t.id });
+  g.tick(0);
+  assert.equal(t.level, 1);
+  assert.equal(t.kind, s.deck.filter((k) => k !== kind)[0]);
+  assert.equal(s.money, m1 - c1);
+  // 없는 도구, ★6, SP 가 모자라면 무시한다
+  g.handle({ t: 'audit', id: 99999 });
+  t.level = MAX_STAR - 1;
+  g.handle({ t: 'audit', id: t.id });
+  t.level = 1;
+  s.money = auditCost(s.installs, 1, s.audits) - 1;
+  g.handle({ t: 'audit', id: t.id });
+  assert.deepEqual([t.level, s.audits], [1, 2]);
 });
 
 test('3.0.0: git merge · git mv · npm update · npm uninstall 을 서버가 판정한다', () => {
@@ -351,7 +387,7 @@ test('3.0.0: package.json·뽑기 상태(kit)는 바뀔 때만 보내고, 다시
   const deck = deckOfIndex(TOP_IX);
   const { g, snaps } = setup(undefined, { deck });
   g.tick(0);
-  assert.deepEqual(snaps()[0]!.kit, { deck: TOP_IX, ups: TOP_IX.map(() => 0), bag: [], installs: 0 }, '첫 상태에는 들어 있다');
+  assert.deepEqual(snaps()[0]!.kit, { deck: TOP_IX, ups: TOP_IX.map(() => 0), bag: [], installs: 0, audits: 0 }, '첫 상태에는 들어 있다');
   g.handle({ t: 'speed', s: 2 });
   g.tick(0);
   assert.equal(snaps().length, 2);

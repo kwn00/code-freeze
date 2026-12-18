@@ -24,6 +24,7 @@ import {
   deckOfIndex,
   install,
   merge,
+  audit,
   move,
   newGame,
   uninstall,
@@ -117,6 +118,9 @@ export class Game {
         break;
       case 'merge':
         if (merge(s, this.rng, msg.id, msg.other)) this.dirty = true;
+        break;
+      case 'audit':
+        if (audit(s, this.rng, msg.id)) this.dirty = true;
         break;
       case 'move':
         if (move(s, msg.id, msg.col, msg.row)) this.dirty = true;

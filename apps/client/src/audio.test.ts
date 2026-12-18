@@ -31,3 +31,10 @@ test('3.0.0 의 동작마다 소리가 있다 (깔기 · 합치기 · 옮기기 
   const end = (id: SfxId): number => Math.max(...SFX[id].tones.map((t) => (t.at ?? 0) + t.dur));
   assert.ok(end('merge') > end('install'));
 });
+
+test('4.0.0 도박: 붙었을 때와 안 붙었을 때 소리가 다르고, 합치기 소리를 빌려 쓰지 않는다', () => {
+  const key = (id: SfxId): string => JSON.stringify(SFX[id].tones);
+  assert.ok(SFX.audit.tones.length && SFX.audit_fail.tones.length);
+  assert.notEqual(key('audit'), key('audit_fail'));
+  assert.notEqual(key('audit'), key('merge'));
+});

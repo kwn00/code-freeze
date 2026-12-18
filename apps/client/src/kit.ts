@@ -5,6 +5,8 @@
  */
 import {
   DECK_SIZE,
+  auditChance,
+  auditCostOf,
   DEFAULT_DECK,
   TOWERS,
   TOWER_IDS,
@@ -81,6 +83,28 @@ export function installInfo(s: Pick<State, 'status' | 'towers' | 'money' | 'inst
   else if (s.money < cost) block = 'money';
   else if (!nextSpot(s as State)) block = 'nospot';
   return { cost, count, block };
+}
+
+/** npm audit fix --force 를 못 하는 까닭 (할 수 있으면 null). 4.0.0 */
+export type AuditBlock = 'over' | 'auditmax' | 'money';
+
+export interface AuditInfo {
+  /** 이 도구에 한 번 도박하는 값 (도박할 수 없는 ★ 이면 null) */
+  cost: number | null;
+  /** 붙을 확률 % (도박할 수 없는 ★ 이면 null) */
+  chance: number | null;
+  block: AuditBlock | null;
+}
+
+/** 고른 도구의 npm audit fix --force 버튼 (sim.ts canAudit 과 같은 조건에서 까닭을 나눈다) */
+export function auditInfo(s: Pick<State, 'status' | 'money' | 'installs' | 'audits'>, t: Pick<Tower, 'level'>): AuditInfo {
+  const chance = auditChance(t.level);
+  const cost = chance === null ? null : auditCostOf(s, t);
+  let block: AuditBlock | null = null;
+  if (isOver(s as State)) block = 'over';
+  else if (cost === null) block = 'auditmax';
+  else if (s.money < cost) block = 'money';
+  return { cost, chance, block };
 }
 
 /** 이번 바퀴에 아직 나오지 않은 도구 (주머니가 비었으면 다음 설치 때 다시 채우므로 덱 전체) */

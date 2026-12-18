@@ -150,6 +150,13 @@ test('3.0.0 npm uninstall: 도구 id (정수) 만 받는다', () => {
   assert.equal(parse({ t: 'uninstall' }), null);
 });
 
+test('4.0.0 npm audit fix --force: 도구 id (정수) 만 받는다. 결과 · 확률 · 종류를 보내는 통로가 없다', () => {
+  assert.deepEqual(parse({ t: 'audit', id: 1 }), { t: 'audit', id: 1 });
+  for (const id of [0, -1, 1.5, '1', null, [1], {}, 2 ** 32]) assert.equal(parse({ t: 'audit', id }), null, JSON.stringify(id));
+  assert.equal(parse({ t: 'audit' }), null);
+  assert.deepEqual(parse({ t: 'audit', id: 3, ok: true, kind: 'force', level: 5, chance: 100, cost: 0, roll: 0 }), { t: 'audit', id: 3 });
+});
+
 test('3.0.0: 모르는 키는 버린다 (무엇이 나올지·★·값·돈을 클라이언트가 정하는 통로가 없다)', () => {
   assert.deepEqual(parse({ t: 'install', kind: 'force', level: MAX_STAR - 1, star: MAX_STAR, cost: 0 }), { t: 'install' });
   assert.deepEqual(parse({ t: 'install', col: 0, row: 0, kind: 'force', level: 5, money: 9999 }), { t: 'install', col: 0, row: 0 });
@@ -263,7 +270,7 @@ test('3.0.0 상태: 도구 한 줄은 [id, 종류, x, y, ★-1] 다섯 칸, kit 
   const rng = seededRng(7);
   let snap = snapshotOf(s, 1, false, []);
   assert.deepEqual(snap.towers, []);
-  assert.deepEqual(snap.kit, { deck: TOP_DECK, ups: DECK.map(() => 0), bag: [], installs: 0 });
+  assert.deepEqual(snap.kit, { deck: TOP_DECK, ups: DECK.map(() => 0), bag: [], installs: 0, audits: 0 });
   const a = install(s, rng)!;
   snap = snapshotOf(s, 1, false, []);
   assert.deepEqual(snap.towers, [[a.id, TOWER_IDS.indexOf(a.kind), a.col, a.row, 0]]);
@@ -288,6 +295,10 @@ test('3.0.0 상태: 도구 한 줄은 [id, 종류, x, y, ★-1] 다섯 칸, kit 
   const b = install(s, rng)!;
   assert.equal(kitOf(s).bag.length, DECK_SIZE - 1);
   assert.equal(kitOf(s).installs, DECK_SIZE + 1);
+  assert.equal(kitOf(s).audits, 0);
+  s.audits = 4;
+  assert.equal(kitOf(s).audits, 4, '도박 수 (4.0.0): 화면이 다음 도박 값을 셀 수 있게');
+  s.audits = 0;
   // 합친 도구는 ★-1 이 1
   const pair = s.towers.find((t) => t !== b && canMerge(t, b))!;
   const m = merge(s, rng, pair.id, b.id)!;
@@ -342,6 +353,7 @@ test('parseClientMsg: 아무렇게나 만든 메시지에도 던지지 않고, �
     move: ['t', 'id', 'col', 'row'],
     update: ['t', 'kind'],
     uninstall: ['t', 'id'],
+    audit: ['t', 'id'],
     wave: ['t'],
     speed: ['t', 's'],
     pause: ['t', 'on'],

@@ -7,11 +7,16 @@
  *   웨이브 중에도 2초마다 손을 쓰고, 판이 꽉 차면 짝 없는 낮은 ★ 을 지우고 다시 뽑는다
  * - NORMAL: 합치기, 판이 꽉 차면 강화를 고르게. 옮기지 않고 웨이브 사이에만 손을 쓴다
  * - CASUAL: 뽑기만 한다 (합치지도 강화하지도 않는다)
+ *
+ * 4.0.0 의 도박(npm audit fix --force): 잘하는 봇은 판이 꽉 찼고 더 할 것이 없을 때 짝 없는 도구에 건다 ('smart').
+ * 도박이 너무 세지 않은지 보려고 합치기보다 도박을 먼저 하는 도박꾼(GAMBLER, 'first')을 둔다. 견줄 때 쓰는 도박 안 하는 잘하는 봇(EXPERT_NO_AUDIT)
  */
-import { COLS, MAPS, MAX_STAR, ROWS, TOWERS, ULIMIT, UPDATE, installCost, updateCost, type MapId, type TowerId } from './content';
+import { COLS, MAPS, MAX_STAR, ROWS, TOWERS, ULIMIT, UPDATE, auditChance, installCost, updateCost, type MapId, type TowerId } from './content';
 import { seededRng, type Rng } from './rng';
 import {
   ENTER_DIST,
+  audit,
+  auditCostOf,
   canBuildAt,
   canInstall,
   clearedOf,
@@ -41,9 +46,15 @@ export interface Policy {
   midWave: number;
   /** 판이 꽉 찼고 짝이 없으면 낮은 ★ 하나를 지우고 다시 뽑는다 */
   recycle: boolean;
+  /** npm audit fix --force (4.0.0): none 안 함 / smart 판이 꽉 차서 할 것이 없을 때 짝 없는 도구에 / first 합치기보다 먼저, SP 가 되는 대로 */
+  audit?: 'none' | 'smart' | 'first';
 }
 
-export const EXPERT: Policy = { name: '잘하는 봇', merge: true, move: true, update: 'smart', midWave: 2, recycle: true };
+export const EXPERT: Policy = { name: '잘하는 봇', merge: true, move: true, update: 'smart', midWave: 2, recycle: true, audit: 'smart' };
+/** 도박하지 않는 잘하는 봇 (도박이 얼마나 도움이 되는지 견주려고. 4.0.0) */
+export const EXPERT_NO_AUDIT: Policy = { ...EXPERT, name: '도박 안 하는 잘하는 봇', audit: 'none' };
+/** 도박꾼: 합치기보다 도박을 먼저 한다 (도박이 너무 세지 않은지 보려고. 4.0.0) */
+export const GAMBLER: Policy = { ...EXPERT, name: '도박꾼', audit: 'first' };
 export const NORMAL: Policy = { name: '보통 봇', merge: true, move: false, update: 'even', midWave: 0, recycle: false };
 export const CASUAL: Policy = { name: '대충 하는 봇', merge: false, move: false, update: 'none', midWave: 0, recycle: false };
 
@@ -78,6 +89,18 @@ function tryMerge(s: State, rng: Rng, smart: boolean): boolean {
   return false;
 }
 
+/**
+ * 도박 하나 (4.0.0). lone: 짝 없는 도구만. 도박할 수 있는 도구 가운데 ★ 이 가장 높고(같으면 좋은 자리) SP 가 되는 것.
+ * 공격하는 도구를 먼저 (커피 · 바운티는 바뀌어도 판의 힘이 덜 오른다)
+ */
+function tryAudit(s: State, rng: Rng, lone: boolean): boolean {
+  const pick = s.towers
+    .filter((t) => auditChance(t.level) !== null && s.money >= auditCostOf(s, t))
+    .filter((t) => !lone || !s.towers.some((x) => x.id !== t.id && x.kind === t.kind && x.level === t.level))
+    .sort((a, b) => Number(isFighter(b)) - Number(isFighter(a)) || b.level - a.level || rank(s, a) - rank(s, b))[0];
+  return pick ? audit(s, rng, pick.id) !== null : false;
+}
+
 function tryUpdate(s: State, mode: Policy['update']): boolean {
   if (mode === 'none') return false;
   const total = s.towers.reduce((a, t) => a + (TOWERS[t.kind].attack === 'bank' ? 0 : mass(t)), 0) || 1;
@@ -109,8 +132,10 @@ function tryUpdate(s: State, mode: Policy['update']): boolean {
 
 function act(s: State, rng: Rng, p: Policy): void {
   for (let guard = 0; guard < 300; guard++) {
+    if (p.audit === 'first' && tryAudit(s, rng, false)) continue;
     if (p.merge && tryMerge(s, rng, p.move)) continue;
     if (p.update === 'smart' && tryUpdate(s, 'smart')) continue;
+    if (p.audit === 'smart' && tryAudit(s, rng, true)) continue;
     if (canInstall(s) && install(s, rng)) continue;
     if (p.update === 'even' && s.towers.length >= ULIMIT && tryUpdate(s, 'even')) continue;
     if (p.recycle && s.towers.length >= ULIMIT && s.money >= installCost(s.installs) * 1.5) {
