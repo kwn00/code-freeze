@@ -7,7 +7,7 @@
  */
 import { SPEEDS, type Speed } from './constants';
 import { sanitizeName } from './names';
-import { COLS, ENEMY_IDS, ROWS, TOWERS, TOWER_IDS, isDeckIndex, isMapId, isTowerId, type EnemyId, type MapId, type TowerId } from './content';
+import { COLS, ENEMY_IDS, ROWS, TOWERS, TOWER_IDS, isDeckIndex, isDeckTowerId, isMapId, type EnemyId, type MapId, type TowerId } from './content';
 import { isPhased, type GameEvent, type State, type Status } from './sim';
 
 // ── 클라이언트 → 서버 ──
@@ -24,6 +24,8 @@ export type ClientMsg =
   | { t: 'merge'; id: number; other: number }
   /** npm audit fix --force (4.0.0): id 의 ★ 을 걸고 뽑는다. 붙을지 · 무엇이 될지는 서버가 정한다 */
   | { t: 'audit'; id: number }
+  /** git merge --octopus (4.0.0): id · a · b 셋으로 이 덱의 전설 도구를 만든다 (결과는 id 의 칸). 조건은 서버가 다시 확인한다 */
+  | { t: 'octopus'; id: number; a: number; b: number }
   /** git mv (3.0.0): 웨이브 사이에만 */
   | { t: 'move'; id: number; col: number; row: number }
   /** npm update (3.0.0): package.json 의 한 종류 전체를 강화 */
@@ -76,11 +78,15 @@ export function parseClientMsg(raw: string): ClientMsg | null {
     case 'move':
       return isInt(m.id, 1, 2 ** 31) && isInt(m.col, 0, COLS - 1) && isInt(m.row, 0, ROWS - 1) ? { t: 'move', id: m.id, col: m.col, row: m.row } : null;
     case 'update':
-      return isTowerId(m.kind) ? { t: 'update', kind: m.kind } : null;
+      return isDeckTowerId(m.kind) ? { t: 'update', kind: m.kind } : null;
     case 'uninstall':
       return isInt(m.id, 1, 2 ** 31) ? { t: 'uninstall', id: m.id } : null;
     case 'audit':
       return isInt(m.id, 1, 2 ** 31) ? { t: 'audit', id: m.id } : null;
+    case 'octopus':
+      return isInt(m.id, 1, 2 ** 31) && isInt(m.a, 1, 2 ** 31) && isInt(m.b, 1, 2 ** 31) && new Set([m.id, m.a, m.b]).size === 3
+        ? { t: 'octopus', id: m.id, a: m.a, b: m.b }
+        : null;
     case 'speed':
       return (SPEEDS as readonly unknown[]).includes(m.s) ? { t: 'speed', s: m.s as Speed } : null;
     case 'pause':

@@ -10,13 +10,16 @@
  *
  * 4.0.0 의 도박(npm audit fix --force): 잘하는 봇은 판이 꽉 찼고 더 할 것이 없을 때 짝 없는 도구에 건다 ('smart').
  * 도박이 너무 세지 않은지 보려고 합치기보다 도박을 먼저 하는 도박꾼(GAMBLER, 'first')을 둔다. 견줄 때 쓰는 도박 안 하는 잘하는 봇(EXPERT_NO_AUDIT)
+ *
+ * 4.0.0 의 조합법(git merge --octopus): 잘하는 봇과 보통 봇은 재료가 다 모이면 합치기보다 먼저 전설 도구를 만든다.
+ * 전설 도구는 ★6 처럼 센 도구로 친다 (자리 고르기 · 강화 셈). 견줄 때 쓰는 조합법 안 하는 잘하는 봇(EXPERT_NO_OCTOPUS)
  */
-import { COLS, MAPS, MAX_STAR, ROWS, TOWERS, ULIMIT, UPDATE, auditChance, installCost, updateCost, type MapId, type TowerId } from './content';
+import { COLS, MAPS, MAX_STAR, ROWS, TOWERS, ULIMIT, UPDATE, installCost, isLegend, updateCost, type MapId, type TowerId } from './content';
 import { seededRng, type Rng } from './rng';
 import {
   ENTER_DIST,
   audit,
-  auditCostOf,
+  canAudit,
   canBuildAt,
   canInstall,
   clearedOf,
@@ -25,6 +28,8 @@ import {
   merge,
   move,
   newGame,
+  octopus,
+  octopusSet,
   pathPoint,
   powerOf,
   spotOrder,
@@ -48,14 +53,18 @@ export interface Policy {
   recycle: boolean;
   /** npm audit fix --force (4.0.0): none 안 함 / smart 판이 꽉 차서 할 것이 없을 때 짝 없는 도구에 / first 합치기보다 먼저, SP 가 되는 대로 */
   audit?: 'none' | 'smart' | 'first';
+  /** git merge --octopus (4.0.0): 재료가 다 모이면 합치기보다 먼저 전설 도구를 만든다 */
+  octopus?: boolean;
 }
 
-export const EXPERT: Policy = { name: '잘하는 봇', merge: true, move: true, update: 'smart', midWave: 2, recycle: true, audit: 'smart' };
+export const EXPERT: Policy = { name: '잘하는 봇', merge: true, move: true, update: 'smart', midWave: 2, recycle: true, audit: 'smart', octopus: true };
+/** 조합법을 쓰지 않는 잘하는 봇 (전설 도구가 얼마나 도움이 되는지 견주려고. 4.0.0) */
+export const EXPERT_NO_OCTOPUS: Policy = { ...EXPERT, name: '조합법 안 쓰는 잘하는 봇', octopus: false };
 /** 도박하지 않는 잘하는 봇 (도박이 얼마나 도움이 되는지 견주려고. 4.0.0) */
 export const EXPERT_NO_AUDIT: Policy = { ...EXPERT, name: '도박 안 하는 잘하는 봇', audit: 'none' };
 /** 도박꾼: 합치기보다 도박을 먼저 한다 (도박이 너무 세지 않은지 보려고. 4.0.0) */
 export const GAMBLER: Policy = { ...EXPERT, name: '도박꾼', audit: 'first' };
-export const NORMAL: Policy = { name: '보통 봇', merge: true, move: false, update: 'even', midWave: 0, recycle: false };
+export const NORMAL: Policy = { name: '보통 봇', merge: true, move: false, update: 'even', midWave: 0, recycle: false, octopus: true };
 export const CASUAL: Policy = { name: '대충 하는 봇', merge: false, move: false, update: 'none', midWave: 0, recycle: false };
 
 type Cell = readonly [number, number];
@@ -69,8 +78,10 @@ function rankOf(map: MapId): Map<string, number> {
 }
 const rank = (s: State, t: { col: number; row: number }): number => rankOf(s.map).get(key(t.col, t.row)) ?? 999;
 
+/** ★ 처럼 센 정도 (level: ★-1). 전설 도구는 ★6 으로 친다 */
+const tier = (t: Tower): number => (isLegend(t.kind) ? MAX_STAR - 1 : t.level);
 /** 힘의 대략 (★ 하나에 약 2.35 배) */
-const mass = (t: Tower): number => 2.35 ** t.level;
+const mass = (t: Tower): number => 2.35 ** tier(t);
 const isFighter = (t: Tower): boolean => TOWERS[t.kind].attack !== 'buff' && TOWERS[t.kind].attack !== 'bank';
 
 function tryMerge(s: State, rng: Rng, smart: boolean): boolean {
@@ -95,10 +106,31 @@ function tryMerge(s: State, rng: Rng, smart: boolean): boolean {
  */
 function tryAudit(s: State, rng: Rng, lone: boolean): boolean {
   const pick = s.towers
-    .filter((t) => auditChance(t.level) !== null && s.money >= auditCostOf(s, t))
+    .filter((t) => canAudit(s, t))
     .filter((t) => !lone || !s.towers.some((x) => x.id !== t.id && x.kind === t.kind && x.level === t.level))
     .sort((a, b) => Number(isFighter(b)) - Number(isFighter(a)) || b.level - a.level || rank(s, a) - rank(s, b))[0];
   return pick ? audit(s, rng, pick.id) !== null : false;
+}
+
+/**
+ * 전설 도구 하나 (4.0.0): 재료가 다 모였으면, ★ 합이 가장 작은 재료 셋으로 (높은 ★ 은 남긴다).
+ * 전설은 셋 가운데 가장 좋은 자리에 선다
+ */
+function tryOctopus(s: State): boolean {
+  let best: Tower[] | null = null;
+  let bestSum = Infinity;
+  for (const t of s.towers) {
+    const set = octopusSet(s, t);
+    if (!set) continue;
+    const sum = set.reduce((a, x) => a + x.level, 0);
+    if (sum < bestSum) {
+      bestSum = sum;
+      best = set;
+    }
+  }
+  if (!best) return false;
+  const [at, a, b] = [...best].sort((x, y) => rank(s, x) - rank(s, y)) as [Tower, Tower, Tower];
+  return octopus(s, at.id, a.id, b.id) !== null;
 }
 
 function tryUpdate(s: State, mode: Policy['update']): boolean {
@@ -133,6 +165,7 @@ function tryUpdate(s: State, mode: Policy['update']): boolean {
 function act(s: State, rng: Rng, p: Policy): void {
   for (let guard = 0; guard < 300; guard++) {
     if (p.audit === 'first' && tryAudit(s, rng, false)) continue;
+    if (p.octopus && tryOctopus(s)) continue;
     if (p.merge && tryMerge(s, rng, p.move)) continue;
     if (p.update === 'smart' && tryUpdate(s, 'smart')) continue;
     if (p.audit === 'smart' && tryAudit(s, rng, true)) continue;
@@ -140,7 +173,7 @@ function act(s: State, rng: Rng, p: Policy): void {
     if (p.update === 'even' && s.towers.length >= ULIMIT && tryUpdate(s, 'even')) continue;
     if (p.recycle && s.towers.length >= ULIMIT && s.money >= installCost(s.installs) * 1.5) {
       // 짝이 없는 가장 낮은 ★ 하나를 지운다
-      const lone = [...s.towers].filter((t) => t.level <= 1).sort((a, b) => a.level - b.level || rank(s, b) - rank(s, a))[0];
+      const lone = [...s.towers].filter((t) => t.level <= 1 && !isLegend(t.kind)).sort((a, b) => a.level - b.level || rank(s, b) - rank(s, a))[0];
       if (lone && uninstall(s, lone.id) && install(s, rng)) continue;
     }
     break;
@@ -164,7 +197,7 @@ function reposition(s: State, pits: readonly Cell[]): void {
   const reserved = new Set(pits.map((c) => key(c[0], c[1])));
   for (let guard = 0; guard < 60; guard++) {
     let moved = false;
-    for (const t of [...s.towers].filter((t) => TOWERS[t.kind].attack !== 'bank' && !(t.kind === 'force' && onPit(t))).sort((a, b) => b.level - a.level)) {
+    for (const t of [...s.towers].filter((t) => TOWERS[t.kind].attack !== 'bank' && !(t.kind === 'force' && onPit(t))).sort((a, b) => tier(b) - tier(a))) {
       const r = rank(s, t);
       for (const c of order) {
         if (rankOf(s.map).get(key(c[0], c[1]))! >= r) break;
@@ -234,6 +267,8 @@ export interface RunOut {
   upsAt30: number;
   /** 30 스프린트를 시작할 때 도구 수 */
   towersAt30: number;
+  /** 전설 도구를 처음 만든 스프린트 (막은 스프린트 수. -1: 만들지 못했다. 4.0.0) */
+  legendAt: number;
 }
 
 export interface PlayOptions {
@@ -251,8 +286,13 @@ export function play(map: MapId, deck: readonly TowerId[], seed: number, p: Poli
   const maxWave = opts.maxWave ?? 60;
   let upsAt30 = -1;
   let towersAt30 = 0;
+  let legendAt = -1;
+  const seeLegend = (): void => {
+    if (legendAt < 0 && s.towers.some((t) => isLegend(t.kind))) legendAt = s.wave;
+  };
   while (s.status === 'build' && s.wave < maxWave) {
     act(s, rng, p);
+    seeLegend();
     if (p.move) reposition(s, opts.pits ?? []);
     if (s.wave + 1 === 30) {
       upsAt30 = s.ups.reduce((a, b) => a + b, 0);
@@ -262,10 +302,13 @@ export function play(map: MapId, deck: readonly TowerId[], seed: number, p: Poli
     for (let k = 0; k < 30 * 3000 && (s.status as string) === 'wave'; k++) {
       step(s);
       s.events.length = 0;
-      if (every > 0 && k % every === every - 1) act(s, rng, p);
+      if (every > 0 && k % every === every - 1) {
+        act(s, rng, p);
+        seeLegend();
+      }
     }
   }
-  return { cleared: clearedOf(s), upsAt30, towersAt30 };
+  return { cleared: clearedOf(s), upsAt30, towersAt30, legendAt };
 }
 
 /** 시드 여러 개 (테스트마다 같은 시드) */

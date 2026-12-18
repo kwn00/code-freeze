@@ -160,26 +160,74 @@ export const UNINSTALL = { base: 15 };
  * 값 = installCost × 2^(★-1) × costScale × (1 + perUse × 이 판에서 한 도박 수). costScale 은 기획안의 0.5 에서 봇으로 재어 0.6 (늘 도박하는 것이 안 하는 것보다 이득이 되지 않게). chance: ★1~★5 의 붙을 확률(%). ★6 은 도박할 수 없다
  */
 export const AUDIT = { costScale: 0.6, perUse: 0.1, chance: [40, 40, 40, 30, 20] as readonly number[] };
-/** 처음 하는 사람의 package.json (고르지 않으면 이것) */
-export const DEFAULT_DECK: readonly TowerId[] = ['log', 'test', 'duck', 'ai', 'firewall'];
+/**
+ * 처음 하는 사람의 package.json (고르지 않으면 이것). 4.0.0 부터 조합법 하나(CI/CD 파이프라인: 테스트 · AI · revert)가 든다.
+ * 3.x 의 기본 덱은 ['log', 'test', 'duck', 'ai', 'firewall'] (조합법이 없다)
+ */
+export const DEFAULT_DECK: readonly TowerId[] = ['log', 'test', 'duck', 'ai', 'revert'];
 
-export type TowerId = 'log' | 'duck' | 'test' | 'ai' | 'firewall' | 'regex' | 'freeze' | 'lb' | 'revert' | 'force' | 'coffee' | 'bounty';
-/** 순서는 바꾸지 않는다: 순위표에 남는 타워 그림과 덱이 이 번호로 저장된다. 새 도구는 뒤에 붙인다 (coffee·bounty 는 3.0.0) */
-export const TOWER_IDS: readonly TowerId[] = ['log', 'duck', 'test', 'ai', 'firewall', 'regex', 'freeze', 'lb', 'revert', 'force', 'coffee', 'bounty'];
+/** package.json 에 넣을 수 있는 도구 (전설 도구는 넣지 못한다) */
+export type DeckTowerId = 'log' | 'duck' | 'test' | 'ai' | 'firewall' | 'regex' | 'freeze' | 'lb' | 'revert' | 'force' | 'coffee' | 'bounty';
+/** 전설 도구 (4.0.0): 조합법(git merge --octopus)으로만 생긴다 */
+export type LegendId = 'cicd' | 'k8s' | 'observ' | 'zerotrust';
+export type TowerId = DeckTowerId | LegendId;
+/** 순서는 바꾸지 않는다: 순위표에 남는 타워 그림과 덱이 이 번호로 저장된다. 새 도구는 뒤에 붙인다 (coffee·bounty 는 3.0.0, 전설 넷은 4.0.0) */
+export const TOWER_IDS: readonly TowerId[] = ['log', 'duck', 'test', 'ai', 'firewall', 'regex', 'freeze', 'lb', 'revert', 'force', 'coffee', 'bounty', 'cicd', 'k8s', 'observ', 'zerotrust'];
+/** package.json 에 넣을 수 있는 도구: TOWER_IDS 의 앞 12 종 (번호가 TOWER_IDS 와 같다) */
+export const DECK_TOWER_IDS: readonly DeckTowerId[] = ['log', 'duck', 'test', 'ai', 'firewall', 'regex', 'freeze', 'lb', 'revert', 'force', 'coffee', 'bounty'];
+/** 전설 도구 (4.0.0) */
+export const LEGEND_IDS: readonly LegendId[] = ['cicd', 'k8s', 'observ', 'zerotrust'];
 
-/** 이름이 도구 id 인지 */
+/** 이름이 도구 id 인지 (전설 도구 포함: 판 위에 설 수 있는 모든 도구) */
 export function isTowerId(v: unknown): v is TowerId {
   return typeof v === 'string' && (TOWER_IDS as readonly string[]).includes(v);
 }
 
-/** package.json 모양인지: 서로 다른 도구 DECK_SIZE 종 (클라이언트·저장소에서 온 값을 확인할 때) */
-export function isDeck(v: unknown): v is TowerId[] {
-  return Array.isArray(v) && v.length === DECK_SIZE && v.every(isTowerId) && new Set(v).size === DECK_SIZE;
+/** package.json 에 넣을 수 있는 도구인지 (전설 도구는 아니다) */
+export function isDeckTowerId(v: unknown): v is DeckTowerId {
+  return typeof v === 'string' && (DECK_TOWER_IDS as readonly string[]).includes(v);
 }
 
-/** 도구 번호(TOWER_IDS) 로 적은 package.json 모양인지 (통신·순위표 저장에 쓰는 모양) */
+/** 전설 도구인지 (4.0.0) */
+export function isLegend(kind: TowerId): kind is LegendId {
+  return (LEGEND_IDS as readonly string[]).includes(kind);
+}
+
+/** package.json 모양인지: 서로 다른 도구 DECK_SIZE 종, 전설 도구는 안 된다 (클라이언트·저장소에서 온 값을 확인할 때) */
+export function isDeck(v: unknown): v is TowerId[] {
+  return Array.isArray(v) && v.length === DECK_SIZE && v.every(isDeckTowerId) && new Set(v).size === DECK_SIZE;
+}
+
+/** 도구 번호(TOWER_IDS) 로 적은 package.json 모양인지 (통신·순위표 저장에 쓰는 모양). 전설 도구의 번호(12~)는 안 된다 */
 export function isDeckIndex(v: unknown): v is number[] {
-  return Array.isArray(v) && v.length === DECK_SIZE && v.every((i) => Number.isInteger(i) && i >= 0 && i < TOWER_IDS.length) && new Set(v).size === DECK_SIZE;
+  return Array.isArray(v) && v.length === DECK_SIZE && v.every((i) => Number.isInteger(i) && i >= 0 && i < DECK_TOWER_IDS.length) && new Set(v).size === DECK_SIZE;
+}
+
+/**
+ * 조합법 (4.0.0): 서로 다른 세 도구를 모두 ★4 이상으로 판 위에 두고 git merge --octopus 하면 그 전설 도구 하나가 된다.
+ * 도구 12 종은 꼭 하나의 조합법에만 든다. package.json 은 5 종이라 한 덱에는 조합법이 많아야 하나 든다
+ */
+export const RECIPES: Readonly<Record<LegendId, readonly [DeckTowerId, DeckTowerId, DeckTowerId]>> = {
+  cicd: ['test', 'ai', 'revert'],
+  k8s: ['lb', 'coffee', 'force'],
+  observ: ['log', 'regex', 'duck'],
+  zerotrust: ['firewall', 'freeze', 'bounty'],
+};
+/** 조합법 재료가 되는 가장 낮은 단계 (level: ★-1. 3 = ★4) */
+export const OCTOPUS_MIN_LEVEL = 3;
+/** 판 위에 동시에 설 수 있는 전설 도구 수 */
+export const LEGEND_LIMIT = 1;
+
+/** 이 package.json 에 든 조합법 (없으면 null) */
+export function recipeOf(deck: readonly TowerId[]): LegendId | null {
+  for (const id of LEGEND_IDS) if (RECIPES[id].every((k) => deck.includes(k))) return id;
+  return null;
+}
+
+/** 이 도구가 재료로 드는 조합법 (전설 도구는 null) */
+export function recipeWith(kind: TowerId): LegendId | null {
+  for (const id of LEGEND_IDS) if ((RECIPES[id] as readonly TowerId[]).includes(kind)) return id;
+  return null;
 }
 
 /**
@@ -211,6 +259,16 @@ export interface TowerLevel {
   haste?: number;
   /** 버그 바운티 (3.0.0): 웨이브를 막을 때마다 받는 SP */
   payout?: number;
+  /** 한 번에 맞히는 버그 수: 사거리 안에서 가장 앞선 것부터 (CI/CD 파이프라인, 4.0.0) */
+  targets?: number;
+  /** 사거리 안 다른 도구의 피해 +amp (쿠버네티스, 4.0.0). 여러 대는 겹치지 않고 가장 센 것 하나. 커피와는 겹친다 */
+  amp?: number;
+  /** 맵 위 모든 버그가 받는 피해 +vuln (옵저버빌리티, 4.0.0). 여러 대는 겹치지 않는다 */
+  vuln?: number;
+  /** 사라진 깨지는 테스트도 겨냥된다 (옵저버빌리티, 4.0.0) */
+  reveal?: boolean;
+  /** 보스에게는 피해·화상이 이 배 (제로 트러스트, 4.0.0) */
+  bossCut?: number;
 }
 
 export interface TowerDef {
@@ -227,7 +285,7 @@ export interface TowerDef {
    * 'buff' = 공격하지 않고 둘레 도구를 빠르게 (커피 머신), 'bank' = 공격하지 않고 웨이브마다 SP (버그 바운티)
    */
   attack: 'shot' | 'beam' | 'aura' | 'line' | 'chain' | 'knock' | 'shove' | 'buff' | 'bank';
-  /** ★1~★6 (MAX_STAR 개) */
+  /** ★1~★6 (MAX_STAR 개). 전설 도구는 하나뿐 (★ 이 없다) */
   levels: readonly TowerLevel[];
 }
 
@@ -437,6 +495,44 @@ export const TOWERS: Record<TowerId, TowerDef> = {
       { damage: 0, range: 0, cooldown: 1, payout: 260 },
       { damage: 0, range: 0, cooldown: 1, payout: 470 },
     ],
+  },
+  // 4.0.0 전설 도구 넷 (조합법으로만 생긴다). 힘은 ★6 하나 언저리 (셋을 하나로 줄여 자리가 남는 것이 덤).
+  // 합치기 · 도박 · npm update 를 받지 않고, 지우면 SP 를 돌려받지 못한다. 수치는 봇으로 맞췄다 (bots.ts, PR 본문)
+  cicd: {
+    id: 'cicd',
+    name: 'CI/CD 파이프라인',
+    short: 'CI/CD',
+    icon: '🚀',
+    desc: '맵 어디든, 가장 앞선 버그 셋에게 갑옷 무시 큰 한 방',
+    attack: 'beam',
+    levels: [{ damage: 1500, range: 99, cooldown: 2.5, pierce: true, targets: 6 }],
+  },
+  k8s: {
+    id: 'k8s',
+    name: '쿠버네티스',
+    short: 'k8s',
+    icon: '☸️',
+    desc: '쏘면서, 둘레 도구의 피해를 +30% (커피와 겹친다)',
+    attack: 'shot',
+    levels: [{ damage: 320, range: 3.2, cooldown: 0.3, splash: 0.8, amp: 0.3 }],
+  },
+  observ: {
+    id: 'observ',
+    name: '옵저버빌리티',
+    short: '관측',
+    icon: '📊',
+    desc: '맵 위 모든 버그가 받는 피해 +20%. 사라진 깨지는 테스트도 보인다',
+    attack: 'beam',
+    levels: [{ damage: 2200, range: 5.5, cooldown: 1, vuln: 0.2, reveal: true }],
+  },
+  zerotrust: {
+    id: 'zerotrust',
+    name: '제로 트러스트',
+    short: '제로트러스트',
+    icon: '🛡️',
+    desc: '넓게 태운다 (보스는 절반). 웨이브를 막으면 SP',
+    attack: 'aura',
+    levels: [{ damage: 160, range: 3, cooldown: 0.5, burn: 800, bossCut: 0.5, payout: 60 }],
   },
 };
 
