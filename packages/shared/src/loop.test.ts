@@ -142,17 +142,20 @@ test('잘하는 봇: OOM 으로 지는 판이 있되 대부분은 아니다', ()
 });
 
 /**
- * 다른 네 맵의 판은 한 틱도 바뀌지 않는다 (기획안 6.3). 고리 맵을 넣기 전(release/4.0.0, 조합법까지)의 판을 틱마다 적은 지문이다.
- * 같은 시드로 뽑고 합치며 40 스프린트까지 돌린다. 규칙이나 수치를 일부러 바꾸는 PR (예: 4.0.0 밸런스) 은 이 값을 새로 적는다
+ * 판 지문: 같은 시드로 뽑고 합치며 40 스프린트까지 돌린 판을 틱마다 적었다.
+ * 고리 맵(PR 4)을 넣을 때는 다른 네 맵의 지문이 한 틱도 바뀌지 않는 것을 이것으로 확인했다 (기획안 6.3).
+ * 지금 값은 4.0.0 밸런스(기본 덱 log · 테스트 · 러버덕 · AI · revert)의 판이다. 규칙이나 수치를 일부러 바꾸면 새로 적는다.
+ * 메이저가 아닌 버전에서 이 값이 바뀌면 시즌 안의 기록을 공정하게 견줄 수 없으므로, 바뀐 까닭을 먼저 본다
  */
-const BEFORE_LOOP: Record<Exclude<MapId, 'loop'>, string> = {
-  main: 'b9354706bcaa404c',
-  circular: 'df905a540526717d',
-  hotfix: '45877ec9fd954788',
-  devnull: '0e32efd42768867f',
+const SEASON4: Record<MapId, string> = {
+  main: '49a14c14cbc3e40d',
+  circular: '09bb7a5868f3ad3a',
+  hotfix: '610a9ec0eb0d7872',
+  devnull: 'aad1e199d929df39',
+  loop: 'eb343162349e3f12',
 };
-for (const map of Object.keys(BEFORE_LOOP) as (keyof typeof BEFORE_LOOP)[]) {
-  test(`${map}: 고리 맵을 넣어도 판이 틱마다 그대로다`, () => {
+for (const map of Object.keys(SEASON4) as MapId[]) {
+  test(`${map}: 판이 틱마다 4.0.0 과 같다`, () => {
     const h = createHash('sha256');
     const rng = seededRng(7);
     const s = newGame(map);
@@ -169,6 +172,6 @@ for (const map of Object.keys(BEFORE_LOOP) as (keyof typeof BEFORE_LOOP)[]) {
         s.events.length = 0;
       }
     }
-    assert.equal(h.digest('hex').slice(0, 16), BEFORE_LOOP[map]);
+    assert.equal(h.digest('hex').slice(0, 16), SEASON4[map]);
   });
 }
