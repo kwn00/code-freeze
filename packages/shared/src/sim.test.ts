@@ -53,6 +53,8 @@ test('모든 맵: 길은 겹쳐 달리지 않는다 (한 칸에서 수직으로 
       while (x !== bx || y !== by) {
         x += Math.sign(bx - x);
         y += Math.sign(by - y);
+        // 고리 맵 (4.0.0): 마지막 점은 고리가 시작되는 점으로 돌아온 것이라 따로 세지 않는다
+        if (MAPS[id].loop !== undefined && i === path.length - 1 && x === bx && y === by) continue;
         mark(`${x},${y}`, x === bx && y === by && i < path.length - 1 ? 'c' : how);
       }
     }

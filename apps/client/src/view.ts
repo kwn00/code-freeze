@@ -124,6 +124,8 @@ export function checkEvent(e: unknown): GameEvent | null {
       return pos(o.x, o.y) && isEnemyKind(o.kind) ? { t: 'shed', x: o.x as number, y: o.y as number, kind: o.kind } : null;
     case 'deploy_done':
       return int(o.wave, 0, 1e4) ? { t: 'deploy_done', wave: o.wave } : null;
+    case 'oom':
+      return int(o.count, 0, 1e4) ? { t: 'oom', count: o.count } : null;
     default:
       return o as unknown as GameEvent;
   }
@@ -200,7 +202,9 @@ export class View {
       if (!Array.isArray(row)) continue;
       const [id, kindIdx, dist100, hpPct, bits] = row;
       const kind = enemyKindAt(kindIdx);
-      const d = num(dist100, 0, mapGeo(this.map).length * 100 + 100);
+      // 고리 맵 (4.0.0): 버그는 끝없이 돌아서 간 거리에 끝이 없다 (서버는 걸은 거리를 모두 보낸다)
+      const g = mapGeo(this.map);
+      const d = num(dist100, 0, g.loop ? 2 ** 31 : g.length * 100 + 100);
       if (!kind || d === null || num(id, 0, 2 ** 31) === null) continue;
       const to = d / 100;
       const from = this.prev.get(id) ?? to;

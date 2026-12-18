@@ -106,6 +106,8 @@ export interface Enemy {
   revived?: boolean;
   /** 지금까지 떼어 낸 수 (분산 모놀리스). 4.0.0 */
   shed?: number;
+  /** 고리 맵에서 가용성을 깎은 바퀴 수 (뒤로 밀렸다가 다시 지나가도 한 바퀴는 한 번만). 4.0.0 */
+  laps?: number;
 }
 
 export interface Tower {
@@ -171,6 +173,8 @@ export type GameEvent =
   /** DEPLOY_WAVE 스프린트를 막았다: 4막 끝, 새해 배포 성공 (판은 야근으로 이어진다). 4.0.0 */
   | { t: 'deploy_done'; wave: number }
   | { t: 'lost' }
+  /** 고리 맵에서 버그가 한도를 넘어 끝났다 (바로 뒤에 lost 가 온다). count: 그때 맵 위 버그 수. 4.0.0 */
+  | { t: 'oom'; count: number }
   | { t: 'retired' };
 
 /**
@@ -218,6 +222,8 @@ export interface State {
   /** 이번 웨이브의 보스가 아닌 버그 체력 배수 (content.ts normalHpScaleAt) */
   waveHpScale: number;
   nextId: number;
+  /** 고리 맵에서 버그가 너무 많아져(OOM) 끝났다. 4.0.0 */
+  oom?: boolean;
 }
 
 // ── 길 ─────────────────────────────────────────
@@ -237,11 +243,13 @@ export interface MapGeo {
   pits: ReadonlySet<string>;
   /** 가시 칸 ("col,row"). 지을 수 없다 (2.2.0) */
   spikes: ReadonlySet<string>;
+  /** 고리 (4.0.0 while(true)): 고리가 시작되는 거리 start 와 한 바퀴 길이 len. 없으면 보통 맵 (prod 에서 끝난다) */
+  loop: { start: number; len: number } | null;
 }
 
 const cellKeys = (cells: readonly Cell[] | undefined): ReadonlySet<string> => new Set((cells ?? []).map(([c, r]) => `${c},${r}`));
 
-function makeGeo(def: { path: readonly Cell[]; pits?: readonly Cell[]; spikes?: readonly Cell[] }): MapGeo {
+function makeGeo(def: { path: readonly Cell[]; pits?: readonly Cell[]; spikes?: readonly Cell[]; loop?: number }): MapGeo {
   const { path } = def;
   const seg: number[] = [0];
   const tiles = new Set<string>();
@@ -258,7 +266,15 @@ function makeGeo(def: { path: readonly Cell[]; pits?: readonly Cell[]; spikes?: 
       tiles.add(`${x},${y}`);
     }
   }
-  return { path, seg, length: seg[seg.length - 1]!, tiles, prod: path[path.length - 1]!, pits: cellKeys(def.pits), spikes: cellKeys(def.spikes) };
+  const length = seg[seg.length - 1]!;
+  let loop: MapGeo['loop'] = null;
+  if (def.loop !== undefined) {
+    const a = path[def.loop];
+    const b = path[path.length - 1]!;
+    if (!a || a[0] !== b[0] || a[1] !== b[1] || def.loop === 0) throw new Error('bad loop');
+    loop = { start: seg[def.loop]!, len: length - seg[def.loop]! };
+  }
+  return { path, seg, length, tiles, prod: path[path.length - 1]!, pits: cellKeys(def.pits), spikes: cellKeys(def.spikes), loop };
 }
 
 const GEO = new Map<MapId, MapGeo>();
@@ -274,10 +290,25 @@ export function mapGeo(map: MapId): MapGeo {
   return g;
 }
 
+/**
+ * 고리 맵 (4.0.0): 버그의 거리는 걸어 온 거리 그대로 계속 늘어난다 (가장 많이 돈 버그가 '가장 앞선' 버그).
+ * 자리를 셀 때만 고리 위로 감는다. 보통 맵은 그대로 돌려준다
+ */
+function wrapDist(g: MapGeo, dist: number): number {
+  if (!g.loop || dist <= g.loop.start) return dist;
+  return g.loop.start + ((dist - g.loop.start) % g.loop.len);
+}
+
+/** 고리 맵에서 이 거리까지 돈 바퀴 수 (보통 맵은 0) */
+export function lapsAt(g: MapGeo, dist: number): number {
+  if (!g.loop || dist <= g.loop.start) return 0;
+  return Math.floor((dist - g.loop.start) / g.loop.len);
+}
+
 /** 길 위 거리 → 칸 좌표 (칸의 가운데가 정수 + 0.5). 꺾임점이 몇 개뿐이라 앞에서부터 찾는다 (2.0.0 과 같은 계산) */
 function pointOn(g: MapGeo, dist: number): [number, number] {
   const { path, seg, length } = g;
-  const d = Math.max(0, Math.min(length, dist));
+  const d = Math.max(0, Math.min(length, wrapDist(g, dist)));
   let i = 1;
   while (i < seg.length - 1 && seg[i]! < d) i++;
   const [ax, ay] = path[i - 1]!;
@@ -290,7 +321,7 @@ function pointOn(g: MapGeo, dist: number): [number, number] {
 /** 길 위 거리에서 걷는 방향 (가로나 세로의 단위 벡터). pointOn 과 같은 구간을 고른다 */
 function dirOn(g: MapGeo, dist: number): [number, number] {
   const { path, seg, length } = g;
-  const d = Math.max(0, Math.min(length, dist));
+  const d = Math.max(0, Math.min(length, wrapDist(g, dist)));
   let i = 1;
   while (i < seg.length - 1 && seg[i]! < d) i++;
   const [ax, ay] = path[i - 1]!;
@@ -643,6 +674,9 @@ function spawn(s: State, kind: EnemyId, dist = 0): Enemy | null {
   const scale = hpScale(s.wave);
   const hp = Math.max(1, Math.round(ENEMIES[kind].hp * (ENEMIES[kind].boss ? 1 + (scale - 1) * BOSS_HP_SHARE : s.waveHpScale || scale)));
   const e: Enemy = { id: s.nextId++, kind, hp, maxHp: hp, dist, slow: 1, burnDps: 0, burnLeft: 0, flash: 0, stunLeft: 0, stunImmune: 0, age: 0, knockImmune: 0 };
+  // 고리 맵 (4.0.0): 돌던 버그에게서 나온 버그는 이미 지난 바퀴를 다시 깎지 않는다
+  const g = mapGeo(s.map);
+  if (g.loop) e.laps = lapsAt(g, dist);
   s.enemies.push(e);
   if (ENEMIES[kind].boss) s.events.push({ t: 'boss', kind });
   return e;
@@ -755,7 +789,8 @@ function shoveOne(s: State, g: MapGeo, e: Enemy, ex: number, ey: number, x: numb
 export function step(s: State): void {
   // 버그 위치는 틱마다 여러 번 묻는다: 맵의 길 모양은 한 번만 찾아 둔다
   const geo = mapGeo(s.map);
-  const pathLen = geo.length;
+  /** 버그가 prod 에 닿는 거리. 고리 맵은 끝이 없다 (4.0.0) */
+  const pathLen = geo.loop ? Infinity : geo.length;
   if (s.status !== 'wave') return;
   const dt = STEP;
   s.time += dt;
@@ -1038,6 +1073,16 @@ export function step(s: State): void {
       s.events.push({ t: 'leak', kind: e.kind, amount: def.leak });
       return false;
     }
+    // 고리 맵 (4.0.0): 한 바퀴를 돌 때마다 그 버그의 피해만큼. 버그는 사라지지 않고 계속 돈다
+    if (geo.loop) {
+      const laps = lapsAt(geo, e.dist);
+      if (laps > (e.laps ?? 0)) {
+        const amount = def.leak * (laps - (e.laps ?? 0));
+        e.laps = laps;
+        s.lives = Math.max(0, s.lives - amount);
+        s.events.push({ t: 'leak', kind: e.kind, amount });
+      }
+    }
     return true;
   });
   for (const [kind, dist] of born) spawn(s, kind, dist);
@@ -1045,6 +1090,16 @@ export function step(s: State): void {
   if (s.lives <= 0) {
     s.status = 'lost';
     s.queue = [];
+    s.events.push({ t: 'lost' });
+    return;
+  }
+  // 고리 맵 (4.0.0): 버그가 한도(ulimit -u)를 넘으면 OOM 으로 끝난다
+  const oom = MAPS[s.map].oom;
+  if (oom !== undefined && s.enemies.length > oom) {
+    s.status = 'lost';
+    s.oom = true;
+    s.queue = [];
+    s.events.push({ t: 'oom', count: s.enemies.length });
     s.events.push({ t: 'lost' });
     return;
   }

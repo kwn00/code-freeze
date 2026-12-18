@@ -987,3 +987,28 @@ test('2.2.0: /dev/null 맵의 판과 새 타워(revert·force)가 순위표에 �
   assert.equal(e?.name, '널');
   assert.deepEqual(e?.towers, towers);
 });
+
+test('4.0.0 고리 맵: 버그가 한도를 넘어 지면 결과의 까닭은 oom, 기록은 진 판과 같게 남는다', async () => {
+  const reports: RunReport[] = [];
+  const { g, out, events } = setup(
+    async (r) => {
+      reports.push(r);
+      return null;
+    },
+    { map: 'loop' },
+  );
+  const s = g.state;
+  s.wave = 12;
+  s.status = 'wave';
+  s.queue = [{ at: 9999, kind: 'bug' }];
+  for (let i = 0; i < 81; i++) s.enemies.push({ id: s.nextId++, kind: 'bug', hp: 1e9, maxHp: 1e9, dist: 1, slow: 1, burnDps: 0, burnLeft: 0, flash: 0, stunLeft: 0, stunImmune: 0, age: 0, knockImmune: 0, laps: 0 });
+  g.tick(1e6);
+  await settle();
+  assert.equal(s.status, 'lost');
+  assert.ok(events().some((e) => e.t === 'oom'));
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0]!.map, 'loop');
+  assert.equal(reports[0]!.cleared, 11);
+  const res = out.find((m) => m.t === 'result');
+  assert.ok(res && res.t === 'result' && res.result.reason === 'oom' && res.result.map === 'loop');
+});

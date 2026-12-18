@@ -269,6 +269,10 @@ export interface RunOut {
   towersAt30: number;
   /** 전설 도구를 처음 만든 스프린트 (막은 스프린트 수. -1: 만들지 못했다. 4.0.0) */
   legendAt: number;
+  /** 고리 맵에서 버그가 한도를 넘어(OOM) 졌다. 4.0.0 */
+  oom: boolean;
+  /** 판 내내 맵 위에 한꺼번에 있던 버그 수의 최댓값 (전송량을 재려고). 4.0.0 */
+  peak: number;
 }
 
 export interface PlayOptions {
@@ -287,6 +291,7 @@ export function play(map: MapId, deck: readonly TowerId[], seed: number, p: Poli
   let upsAt30 = -1;
   let towersAt30 = 0;
   let legendAt = -1;
+  let peak = 0;
   const seeLegend = (): void => {
     if (legendAt < 0 && s.towers.some((t) => isLegend(t.kind))) legendAt = s.wave;
   };
@@ -302,13 +307,14 @@ export function play(map: MapId, deck: readonly TowerId[], seed: number, p: Poli
     for (let k = 0; k < 30 * 3000 && (s.status as string) === 'wave'; k++) {
       step(s);
       s.events.length = 0;
+      if (s.enemies.length > peak) peak = s.enemies.length;
       if (every > 0 && k % every === every - 1) {
         act(s, rng, p);
         seeLegend();
       }
     }
   }
-  return { cleared: clearedOf(s), upsAt30, towersAt30, legendAt };
+  return { cleared: clearedOf(s), upsAt30, towersAt30, legendAt, oom: s.oom === true, peak };
 }
 
 /** 시드 여러 개 (테스트마다 같은 시드) */
