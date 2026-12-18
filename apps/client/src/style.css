@@ -302,6 +302,32 @@ body {
   background: var(--panel);
   box-shadow: 0 0 0 var(--px) var(--line);
 }
+/* 이름 줄 오른쪽에 git merge --octopus (4.0.0, 조합법 재료일 때만). 이름 두 줄 높이 안에 들어가게 (독 높이가 바뀌면 맵 크기가 흔들린다) */
+.panel-tower__top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.panel-tower__top .panel-tower__info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.btn--octopus {
+  flex: none;
+  padding: 1px 6px 2px;
+  gap: 0;
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--line);
+  background: var(--orange);
+}
+.btn--octopus small {
+  color: #5c3a1e;
+}
+.btn--octopus[hidden] {
+  display: none;
+}
 .panel-tower__info {
   display: flex;
   flex-direction: column;
@@ -354,7 +380,8 @@ body {
   .panel-tower__btns {
     gap: 4px;
   }
-  .panel-tower__btns .cmd {
+  .panel-tower__btns .cmd,
+  .btn--octopus .cmd {
     display: none;
   }
   .panel-tower__btns .btn--icon {
@@ -1433,6 +1460,13 @@ body {
   color: var(--muted);
 }
 .deck-info.is-warn {
+  color: var(--orange);
+}
+/* 조합법 (4.0.0): 설명 아래 한 줄, 전설 색 */
+.deck-info__recipe {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
   color: var(--orange);
 }
 /* 보통 폰 폭: 여섯 칸에 가장 긴 짧은 이름(강제 푸시)이 들어가게 타이틀 좌우 여백을 줄인다 */

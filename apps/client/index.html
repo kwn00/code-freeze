@@ -47,9 +47,12 @@
         <div class="dock__slot">
           <div id="deck-bar" class="dock__deck" role="group" aria-label="package.json 도구 (누르면 npm update)"></div>
           <div id="tower-panel" class="panel-tower is-away">
-            <div class="panel-tower__info">
-              <b id="tp-name">·</b>
-              <span id="tp-stats" class="muted">·</span>
+            <div class="panel-tower__top">
+              <div class="panel-tower__info">
+                <b id="tp-name">·</b>
+                <span id="tp-stats" class="muted">·</span>
+              </div>
+              <button id="tp-octopus" class="btn btn--two btn--octopus" type="button" hidden><span id="tp-oc-main">🐙 <span class="cmd">git merge </span>--octopus</span><small id="tp-oc-sub">전설</small></button>
             </div>
             <div class="panel-tower__btns">
               <button id="tp-merge" class="btn btn--primary btn--two" type="button"><span id="tp-merge-main">⤵ <span class="cmd">git </span>merge</span><small id="tp-merge-sub">합치기</small></button>

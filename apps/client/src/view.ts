@@ -18,6 +18,7 @@ import {
   enemyKindAt,
   isDeckIndex,
   isMapId,
+  isLegend,
   isTowerId,
   mapGeo,
   towerKindAt,
@@ -31,6 +32,7 @@ import {
   type State,
   type Status,
   type Tower,
+  type LegendId,
   type TowerId,
 } from '@code-freeze/shared';
 
@@ -106,6 +108,10 @@ export function checkEvent(e: unknown): GameEvent | null {
     case 'audit':
       return cellOk(o.col, o.row) && isTowerId(o.kind) && int(o.level, 0, MAX_STAR - 1) && typeof o.ok === 'boolean'
         ? { t: 'audit', col: o.col as number, row: o.row as number, kind: o.kind, level: o.level, ok: o.ok }
+        : null;
+    case 'octopus':
+      return cellOk(o.col, o.row) && cellOk(o.col2, o.row2) && cellOk(o.col3, o.row3) && isTowerId(o.kind) && isLegend(o.kind as TowerId)
+        ? { t: 'octopus', col: o.col as number, row: o.row as number, col2: o.col2 as number, row2: o.row2 as number, col3: o.col3 as number, row3: o.row3 as number, kind: o.kind as LegendId }
         : null;
     case 'wave_clear':
       return int(o.wave, 0, 1e4) && int(o.bonus, 0, 1e9) && (o.payout === undefined || int(o.payout, 0, 1e9))

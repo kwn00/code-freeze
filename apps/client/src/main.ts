@@ -10,6 +10,7 @@ import {
   DECK_SIZE,
   GAME_TAGLINE,
   MAX_STAR,
+  OCTOPUS_MIN_LEVEL,
   NAME_MAX_LEN,
   RELEASES,
   START_LIVES,
@@ -50,7 +51,7 @@ import {
 import { towerColor } from './art';
 import { Audio } from './audio';
 import { DeckPicker } from './deckpick';
-import { DECK_KEY, auditInfo, buffedBy, deckHint, installInfo, slotInfos, sortDeck, storedDeck, type InstallBlock } from './kit';
+import { DECK_KEY, auditInfo, buffedBy, deckHint, installInfo, octopusInfo, slotInfos, sortDeck, storedDeck, type InstallBlock } from './kit';
 import { COACH_KEY, COACH_STEPS, COACH_TEXT, STAR_MS, coachStep, coachWanted, finishedSteps, type CoachStep } from './coach';
 import { Leaderboard } from './leaderboard';
 import { mapName, storedMap } from './maps';
@@ -62,7 +63,7 @@ import { Pending } from './pending';
 import { Renderer, type Preview } from './render';
 import { shoveSpotRows, shoveTargets, type ShoveHint } from './shove';
 import { makeSprites } from './sprites';
-import { auditAction, mergeAction, moveAction, pairedIds, reasonText, tapAction, type Action, type Ui } from './tap';
+import { auditAction, mergeAction, moveAction, octopusAction, pairedIds, reasonText, tapAction, type Action, type Ui } from './tap';
 import { starText, towerStats } from './towers';
 import { View, checkSnapshot, type ViewState } from './view';
 
@@ -458,25 +459,47 @@ function refreshUi(): void {
     }
     setText($('tp-stats'), towerStats(t.kind, t.level, powerOf(s, t.kind)).join(' · '));
     const partners = mergePartners(s, t).length;
-    const maxed = t.level >= MAX_STAR - 1;
+    const legend = isLegend(t.kind);
+    const maxed = t.level >= MAX_STAR - 1 || legend;
     const mb = $('tp-merge');
     if (ui.mode === 'merge') setCmd($('tp-merge-main'), '✕', '', '취소');
     else setCmd($('tp-merge-main'), '⤵', 'git ', 'merge');
-    setText($('tp-merge-sub'), ui.mode === 'merge' ? '짝 고르는 중' : maxed ? `★${MAX_STAR} 끝` : partners > 1 ? `짝 ${partners}개` : partners === 1 ? '합치기' : '짝 없음');
+    setText($('tp-merge-sub'), ui.mode === 'merge' ? '짝 고르는 중' : legend ? '전설' : maxed ? `★${MAX_STAR} 끝` : partners > 1 ? `짝 ${partners}개` : partners === 1 ? '합치기' : '짝 없음');
     setOff(mb, ui.mode !== 'merge' && (partners === 0 || maxed));
     setAttr(mb, 'aria-label', ui.mode === 'merge' ? '합치기 취소' : `git merge: 같은 도구 · 같은 ★ 짝 ${partners}개`);
     const ab = $('tp-audit');
     const au = auditInfo(s, t);
     setCmd($('tp-audit-main'), '🎲', 'npm ', 'audit');
-    setText($('tp-audit-sub'), au.block === 'auditmax' ? `★${MAX_STAR} 끝` : `${au.cost} SP ${au.chance}%`);
+    setText($('tp-audit-sub'), au.block === 'legend' ? '전설' : au.block === 'auditmax' ? `★${MAX_STAR} 끝` : `${au.cost} SP ${au.chance}%`);
     setOff(ab, au.block !== null);
     setAttr(
       ab,
       'aria-label',
-      au.cost === null
+      au.block === 'legend'
+        ? 'npm audit fix --force: 전설 도구는 할 수 없어요'
+        : au.cost === null
         ? `npm audit fix --force: ★${MAX_STAR} 은 할 수 없어요`
         : `npm audit fix --force: ${au.cost} SP. ${au.chance}% 확률로 같은 도구 ★${t.level + 2}, 아니면 ★${t.level + 1} 그대로 다른 도구로 바뀌어요`,
     );
+    // git merge --octopus (4.0.0): 이 판 package.json 의 조합법 재료일 때만 보인다
+    const ob = $('tp-octopus');
+    const oc = octopusInfo(s, t);
+    const lg = oc.legend ? TOWERS[oc.legend] : null;
+    if (ob.hidden !== !lg) ob.hidden = !lg;
+    if (lg) {
+      const need = oc.missing.map((k) => TOWERS[k].icon).join('');
+      setText($('tp-oc-sub'), oc.block === null ? `→ ${lg.icon} 전설` : oc.block === 'legendlimit' ? '전설은 하나만' : `★${OCTOPUS_MIN_LEVEL + 1} 필요 ${need}`);
+      setOff(ob, oc.block !== null);
+      setAttr(
+        ob,
+        'aria-label',
+        oc.block === null
+          ? `git merge --octopus: 재료 셋을 합쳐 전설 도구 ${lg.name} 하나를 만들어요`
+          : oc.block === 'legendlimit'
+          ? 'git merge --octopus: 전설 도구는 한 판에 하나만 둘 수 있어요'
+          : `git merge --octopus: ${lg.name} 을 만들려면 ${oc.missing.map((k) => TOWERS[k].name).join(', ')} 이 ★${OCTOPUS_MIN_LEVEL + 1} 이상이어야 해요`,
+      );
+    }
     const vb = $('tp-move');
     if (ui.mode === 'move') setCmd($('tp-move-main'), '✕', '', '취소');
     else setCmd($('tp-move-main'), '', 'git ', 'mv');
@@ -514,6 +537,11 @@ function apply(a: Action): void {
     case 'audit':
       // 서버가 뽑는다. 붙었는지는 다음 상태(audit 일)에서 보이고 소리가 난다. 결과를 보게 계속 고른 채로
       send({ t: 'audit', id: a.id });
+      ui = { selected: a.id, mode: 'none' };
+      break;
+    case 'octopus':
+      // 서버가 재료를 다시 확인하고 합친다. 전설은 고른 도구의 칸에 선다: 무엇이 됐는지 보이게 계속 고른 채로
+      send({ t: 'octopus', id: a.id, a: a.a, b: a.b });
       ui = { selected: a.id, mode: 'none' };
       break;
     case 'move':
@@ -600,6 +628,10 @@ $('tp-merge').addEventListener('click', () => {
 $('tp-audit').addEventListener('click', () => {
   const s = current();
   if (s) apply(auditAction(s, ui));
+});
+$('tp-octopus').addEventListener('click', () => {
+  const s = current();
+  if (s) apply(octopusAction(s, ui));
 });
 $('tp-move').addEventListener('click', () => {
   const s = current();
@@ -777,6 +809,9 @@ window.addEventListener('keydown', (ev) => {
   } else if (isKey('a')) {
     const s = current();
     if (s && ui.selected !== null) apply(auditAction(s, ui));
+  } else if (isKey('o')) {
+    const s = current();
+    if (s && ui.selected !== null) apply(octopusAction(s, ui));
   } else if (isKey('v')) {
     const s = current();
     if (s && ui.selected !== null) apply(moveAction(s, ui));
@@ -1019,6 +1054,11 @@ function handleEvents(now: number, s: ViewState | null): void {
           e.ok ? 'good' : '',
           1800,
         );
+        break;
+      case 'octopus':
+        // git merge --octopus (4.0.0): 재료 셋이 전설 도구 하나가 됐다
+        audio.play('octopus');
+        showBanner(`🐙 git merge --octopus\n전설 ${TOWERS[e.kind].icon} ${TOWERS[e.kind].name}`, 'good', 2400);
         break;
       case 'wave_start':
         audio.play('wave');
