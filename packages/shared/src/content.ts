@@ -155,6 +155,11 @@ export const ULIMIT = 20;
 export const UPDATE = { bonus: 0.15, costs: [100, 200, 300, 400, 500] as readonly number[] };
 /** npm uninstall 로 돌려받는 값: base × 2^(★-1). 늘 만드는 데 든 값보다 훨씬 적다 (지우고 다시 뽑기로 이득을 보지 못하게) */
 export const UNINSTALL = { base: 15 };
+/**
+ * npm audit fix --force (4.0.0): 도구 하나의 ★ 을 걸고 뽑는다. 붙으면 같은 종류 ★+1, 아니면 같은 ★ 그대로 package.json 의 다른 종류로 바뀐다.
+ * 값 = installCost × 2^(★-1) × costScale × (1 + perUse × 이 판에서 한 도박 수). costScale 은 기획안의 0.5 에서 봇으로 재어 0.6 (늘 도박하는 것이 안 하는 것보다 이득이 되지 않게). chance: ★1~★5 의 붙을 확률(%). ★6 은 도박할 수 없다
+ */
+export const AUDIT = { costScale: 0.6, perUse: 0.1, chance: [40, 40, 40, 30, 20] as readonly number[] };
 /** 처음 하는 사람의 package.json (고르지 않으면 이것) */
 export const DEFAULT_DECK: readonly TowerId[] = ['log', 'test', 'duck', 'ai', 'firewall'];
 
@@ -438,6 +443,16 @@ export const TOWERS: Record<TowerId, TowerDef> = {
 /** npm install 값 (이 판에서 지금까지 깐 횟수 → 다음 한 번의 값) */
 export function installCost(installs: number): number {
   return INSTALL.base + INSTALL.step * Math.max(0, installs);
+}
+
+/** npm audit fix --force 의 붙을 확률(%). level: ★-1. 도박할 수 없는 ★ 이면 null (4.0.0) */
+export function auditChance(level: number): number | null {
+  return AUDIT.chance[level] ?? null;
+}
+
+/** npm audit fix --force 값 (4.0.0). installs: 이 판에서 깐 횟수, level: ★-1, audits: 이 판에서 한 도박 수 */
+export function auditCost(installs: number, level: number, audits: number): number {
+  return Math.round(installCost(installs) * 2 ** level * AUDIT.costScale * (1 + AUDIT.perUse * Math.max(0, audits)));
 }
 
 /** npm update 값 (지금 단계 → 다음 단계로 올리는 값). 이미 끝이면 null */

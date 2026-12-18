@@ -62,11 +62,14 @@ export interface KitView {
   ups: number[];
   bag: TowerId[];
   installs: number;
+  /** 이 판에서 npm audit fix --force 한 횟수 (4.0.0) */
+  audits: number;
 }
 
 /**
  * 서버가 보낸 package.json · 뽑기 · 강화 상태를 확인한다. 틀리면 null (화면은 마지막으로 받은 것을 그대로 쓴다).
  * deck: 서로 다른 도구 DECK_SIZE 개 / ups: deck 과 같은 길이, 0 ~ UPDATE.costs.length 의 정수 / bag: deck 에 든 서로 다른 도구 / installs: 0 이상의 정수
+ * audits: 0 이상의 정수 (4.0.0. 없으면 0)
  */
 export function checkKit(k: unknown): KitView | null {
   if (typeof k !== 'object' || k === null || Array.isArray(k)) return null;
@@ -76,7 +79,8 @@ export function checkKit(k: unknown): KitView | null {
   if (!Array.isArray(o.ups) || o.ups.length !== deck.length || !o.ups.every((u) => int(u, 0, UPDATE.costs.length))) return null;
   if (!Array.isArray(o.bag) || o.bag.length > deck.length || !o.bag.every((b) => int(b, 0, 1e3) && deck.includes(b)) || new Set(o.bag).size !== o.bag.length) return null;
   if (!int(o.installs, 0, 1e6)) return null;
-  return { deck: deckOfIndex(deck), ups: [...(o.ups as number[])], bag: deckOfIndex(o.bag as number[]), installs: o.installs };
+  if (o.audits !== undefined && !int(o.audits, 0, 1e6)) return null;
+  return { deck: deckOfIndex(deck), ups: [...(o.ups as number[])], bag: deckOfIndex(o.bag as number[]), installs: o.installs, audits: (o.audits as number | undefined) ?? 0 };
 }
 
 const cellOk = (c: unknown, r: unknown): boolean => int(c, 0, COLS - 1) && int(r, 0, ROWS - 1);
@@ -86,7 +90,7 @@ const isEnemyKind = (k: unknown): k is EnemyId => typeof k === 'string' && Objec
 
 /**
  * 효과 · 소리 · 알림에 쓰기 전에 일 하나의 모양을 본다 (틀리면 버린다).
- * 3.0.0 에 생긴 것(install · merge · wave_clear 의 payout)은 칸 · 종류 · ★ 범위까지 확인한다
+ * 3.0.0 에 생긴 것(install · merge · wave_clear 의 payout)과 4.0.0 의 audit 은 칸 · 종류 · ★ 범위까지 확인한다
  */
 export function checkEvent(e: unknown): GameEvent | null {
   if (typeof e !== 'object' || e === null || Array.isArray(e)) return null;
@@ -98,6 +102,10 @@ export function checkEvent(e: unknown): GameEvent | null {
     case 'merge':
       return cellOk(o.col, o.row) && cellOk(o.col2, o.row2) && isTowerId(o.kind) && int(o.level, 1, MAX_STAR - 1)
         ? { t: 'merge', col: o.col as number, row: o.row as number, col2: o.col2 as number, row2: o.row2 as number, kind: o.kind, level: o.level }
+        : null;
+    case 'audit':
+      return cellOk(o.col, o.row) && isTowerId(o.kind) && int(o.level, 0, MAX_STAR - 1) && typeof o.ok === 'boolean'
+        ? { t: 'audit', col: o.col as number, row: o.row as number, kind: o.kind, level: o.level, ok: o.ok }
         : null;
     case 'wave_clear':
       return int(o.wave, 0, 1e4) && int(o.bonus, 0, 1e9) && (o.payout === undefined || int(o.payout, 0, 1e9))
@@ -117,7 +125,7 @@ export function checkEvent(e: unknown): GameEvent | null {
 
 /** 처음 상태가 오기 전 (또는 package.json 을 아직 못 받았을 때) 쓰는 값 */
 function defaultKit(): KitView {
-  return { deck: [...DEFAULT_DECK], ups: DEFAULT_DECK.map(() => 0), bag: [], installs: 0 };
+  return { deck: [...DEFAULT_DECK], ups: DEFAULT_DECK.map(() => 0), bag: [], installs: 0, audits: 0 };
 }
 
 /** 서버가 보낸 타워 한 줄: [id, 종류 번호, 칸 x, 칸 y, ★-1]. 틀리면 null */
@@ -237,6 +245,7 @@ export class View {
       deck: [...kit.deck],
       bag: [...kit.bag],
       installs: kit.installs,
+      audits: kit.audits,
       ups: [...kit.ups],
       time: 0,
       money: m.money,

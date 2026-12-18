@@ -49,7 +49,7 @@ import {
 import { tierColor } from './art';
 import { Audio } from './audio';
 import { DeckPicker } from './deckpick';
-import { DECK_KEY, buffedBy, deckHint, installInfo, slotInfos, sortDeck, storedDeck, type InstallBlock } from './kit';
+import { DECK_KEY, auditInfo, buffedBy, deckHint, installInfo, slotInfos, sortDeck, storedDeck, type InstallBlock } from './kit';
 import { COACH_KEY, COACH_STEPS, COACH_TEXT, STAR_MS, coachStep, coachWanted, finishedSteps, type CoachStep } from './coach';
 import { Leaderboard } from './leaderboard';
 import { mapName, storedMap } from './maps';
@@ -61,7 +61,7 @@ import { Pending } from './pending';
 import { Renderer, type Preview } from './render';
 import { shoveSpotRows, shoveTargets, type ShoveHint } from './shove';
 import { makeSprites } from './sprites';
-import { mergeAction, moveAction, pairedIds, reasonText, tapAction, type Action, type Ui } from './tap';
+import { auditAction, mergeAction, moveAction, pairedIds, reasonText, tapAction, type Action, type Ui } from './tap';
 import { starText, towerStats } from './towers';
 import { View, checkSnapshot, type ViewState } from './view';
 
@@ -127,6 +127,25 @@ function setAttr(el: HTMLElement, name: string, value: string): void {
 }
 function setText(el: HTMLElement, text: string): void {
   if (el.textContent !== text) el.textContent = text;
+}
+/**
+ * 도구 버튼의 명령 글: 아이콘, 좁은 폰에서 감추는 앞말(git · npm), 명령 (4.0.0: 좁은 폰에서도 버튼 넷이 한 줄에 들어가게).
+ * 글은 모두 textContent 로만 넣는다
+ */
+function setCmd(el: HTMLElement, icon: string, pre: string, word: string): void {
+  const key = `${icon}|${pre}|${word}`;
+  if (el.dataset.cmd === key) return;
+  el.dataset.cmd = key;
+  const parts: (string | Node)[] = [];
+  if (icon) parts.push(`${icon} `);
+  if (pre) {
+    const c = document.createElement('span');
+    c.className = 'cmd';
+    c.textContent = pre;
+    parts.push(c);
+  }
+  parts.push(word);
+  el.replaceChildren(...parts);
 }
 /** 누를 수는 있지만 지금은 할 수 없는 버튼 (누르면 까닭을 알려 준다: disabled 는 눌러도 아무 말이 없다) */
 function setOff(el: HTMLElement, off: boolean): void {
@@ -440,18 +459,33 @@ function refreshUi(): void {
     const partners = mergePartners(s, t).length;
     const maxed = t.level >= MAX_STAR - 1;
     const mb = $('tp-merge');
-    setText($('tp-merge-main'), ui.mode === 'merge' ? '✕ 취소' : '⤵ git merge');
+    if (ui.mode === 'merge') setCmd($('tp-merge-main'), '✕', '', '취소');
+    else setCmd($('tp-merge-main'), '⤵', 'git ', 'merge');
     setText($('tp-merge-sub'), ui.mode === 'merge' ? '짝 고르는 중' : maxed ? `★${MAX_STAR} 끝` : partners > 1 ? `짝 ${partners}개` : partners === 1 ? '합치기' : '짝 없음');
     setOff(mb, ui.mode !== 'merge' && (partners === 0 || maxed));
     setAttr(mb, 'aria-label', ui.mode === 'merge' ? '합치기 취소' : `git merge: 같은 도구 · 같은 ★ 짝 ${partners}개`);
+    const ab = $('tp-audit');
+    const au = auditInfo(s, t);
+    setCmd($('tp-audit-main'), '🎲', 'npm ', 'audit');
+    setText($('tp-audit-sub'), au.block === 'auditmax' ? `★${MAX_STAR} 끝` : `${au.cost} SP ${au.chance}%`);
+    setOff(ab, au.block !== null);
+    setAttr(
+      ab,
+      'aria-label',
+      au.cost === null
+        ? `npm audit fix --force: ★${MAX_STAR} 은 할 수 없어요`
+        : `npm audit fix --force: ${au.cost} SP. ${au.chance}% 확률로 같은 도구 ★${t.level + 2}, 아니면 ★${t.level + 1} 그대로 다른 도구로 바뀌어요`,
+    );
     const vb = $('tp-move');
-    setText($('tp-move-main'), ui.mode === 'move' ? '✕ 취소' : 'git mv');
+    if (ui.mode === 'move') setCmd($('tp-move-main'), '✕', '', '취소');
+    else setCmd($('tp-move-main'), '', 'git ', 'mv');
     setText($('tp-move-sub'), ui.mode === 'move' ? '빈칸 고르는 중' : s.status === 'build' ? '옮기기' : '웨이브 사이에');
     setOff(vb, ui.mode !== 'move' && s.status !== 'build');
     const ub = $('tp-uninstall');
     const value = uninstallValue(t.level);
     const isArmed = armed?.id === t.id;
-    setText($('tp-un-main'), isArmed ? '한 번 더!' : 'npm uninstall');
+    if (isArmed) setCmd($('tp-un-main'), '', '', '한 번 더!');
+    else setCmd($('tp-un-main'), '', 'npm ', 'uninstall');
     setText($('tp-un-sub'), `+${value} SP`);
     ub.classList.toggle('is-armed', isArmed);
     setAttr(ub, 'aria-label', isArmed ? `정말 지울까요? 한 번 더 누르면 지우고 ${value} SP 를 돌려받아요` : `npm uninstall: 지우고 ${value} SP 를 돌려받아요`);
@@ -474,6 +508,11 @@ function apply(a: Action): void {
     case 'merge':
       send({ t: 'merge', id: a.id, other: a.other });
       // 합친 결과는 먼저 고른 도구의 칸에 선다: 무엇이 됐는지 바로 보이게 계속 고른 채로
+      ui = { selected: a.id, mode: 'none' };
+      break;
+    case 'audit':
+      // 서버가 뽑는다. 붙었는지는 다음 상태(audit 일)에서 보이고 소리가 난다. 결과를 보게 계속 고른 채로
+      send({ t: 'audit', id: a.id });
       ui = { selected: a.id, mode: 'none' };
       break;
     case 'move':
@@ -556,6 +595,10 @@ $('btn-install').addEventListener('click', () => tryInstall());
 $('tp-merge').addEventListener('click', () => {
   const s = current();
   if (s) apply(mergeAction(s, ui));
+});
+$('tp-audit').addEventListener('click', () => {
+  const s = current();
+  if (s) apply(auditAction(s, ui));
 });
 $('tp-move').addEventListener('click', () => {
   const s = current();
@@ -730,6 +773,9 @@ window.addEventListener('keydown', (ev) => {
   else if (isKey('m')) {
     const s = current();
     if (s && ui.selected !== null) apply(mergeAction(s, ui));
+  } else if (isKey('a')) {
+    const s = current();
+    if (s && ui.selected !== null) apply(auditAction(s, ui));
   } else if (isKey('v')) {
     const s = current();
     if (s && ui.selected !== null) apply(moveAction(s, ui));
@@ -963,6 +1009,15 @@ function handleEvents(now: number, s: ViewState | null): void {
         break;
       case 'merge':
         audio.play('merge');
+        break;
+      case 'audit':
+        // npm audit fix --force (4.0.0): 붙으면 ★ 이 오르고, 아니면 같은 ★ 의 다른 도구
+        audio.play(e.ok ? 'audit' : 'audit_fail');
+        showBanner(
+          e.ok ? `🎲 붙었어요! ${TOWERS[e.kind].name} ★${e.level + 1}` : `🎲 안 붙었어요\n${TOWERS[e.kind].name} ★${e.level + 1} 로 바뀌었어요`,
+          e.ok ? 'good' : '',
+          1800,
+        );
         break;
       case 'wave_start':
         audio.play('wave');

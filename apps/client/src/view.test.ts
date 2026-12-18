@@ -79,8 +79,15 @@ test('package.json 상태(kit): 서버가 보낸 모양을 확인하고 도구 i
     { ...k, installs: -1 },
     { ...k, installs: 1.5 },
     { ...k, installs: undefined },
+    { ...k, audits: -1 },
+    { ...k, audits: 0.5 },
+    { ...k, audits: '1' },
   ];
   for (const b of bads) assert.equal(checkKit(b), null, JSON.stringify(b));
+  // 도박 수 (4.0.0): 받으면 쓰고, 없으면(4.0.0 전 서버) 0
+  assert.equal(checkKit({ ...k, audits: 3 })!.audits, 3);
+  const { audits: _a, ...old } = k;
+  assert.equal(checkKit(old)!.audits, 0);
   // 끝까지 강화한 것, 빈 주머니는 맞는 값
   assert.ok(checkKit({ ...k, ups: k.ups.map(() => UPDATE.costs.length), bag: [] }));
 });
@@ -177,4 +184,19 @@ test('4.0.0 의 일(다시 일어나기 · 떼어 내기 · 새해 배포 성공
   assert.equal(checkEvent({ t: 'shed', x: 1e9, y: 5, kind: 'service' }), null);
   assert.deepEqual(checkEvent({ t: 'deploy_done', wave: 40 }), { t: 'deploy_done', wave: 40 });
   assert.equal(checkEvent({ t: 'deploy_done', wave: -1 }), null);
+});
+
+test('4.0.0 도박(audit) 일: 칸 · 종류 · ★ · 붙었는지를 확인하고 쓴다', () => {
+  const ok = { t: 'audit', col: 2, row: 3, kind: 'log', level: 2, ok: true };
+  assert.deepEqual(checkEvent(ok), ok);
+  assert.deepEqual(checkEvent({ ...ok, ok: false, level: 0 }), { ...ok, ok: false, level: 0 });
+  for (const bad of [
+    { ...ok, col: COLS },
+    { ...ok, kind: 'toString' },
+    { ...ok, level: MAX_STAR },
+    { ...ok, level: -1 },
+    { ...ok, ok: 1 },
+    { ...ok, ok: undefined },
+  ])
+    assert.equal(checkEvent(bad), null, JSON.stringify(bad));
 });

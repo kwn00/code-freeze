@@ -552,6 +552,18 @@ export class Renderer {
         this.addOld({ kind: 'ring', x, y, r: 0.9, color, born: now + STREAK_MS - 40, life: 360 });
         this.addOld({ kind: 'pop', x, y, color: '#eff1f5', born: now + STREAK_MS - 40, life: 220 });
         this.addOld({ kind: 'text', x, y: y - 0.45, text: `★${e.level + 1}`, color, born: now + STREAK_MS - 40, life: 1000 });
+      } else if (e.t === 'audit') {
+        // npm audit fix --force (4.0.0): 주사위가 굴러 번쩍. 붙으면 등급 색 고리와 새 ★, 아니면 바뀐 도구
+        const x = e.col + 0.5;
+        const y = e.row + 0.5;
+        const color = tierColor(e.level);
+        this.addOld({ kind: 'pop', x, y, color: '#f9e2af', born: now, life: 220 });
+        if (e.ok) {
+          this.addOld({ kind: 'ring', x, y, r: 0.9, color, born: now + 120, life: 360 });
+          this.addOld({ kind: 'text', x, y: y - 0.45, text: `★${e.level + 1}`, color, born: now + 120, life: 1000 });
+        } else {
+          this.addOld({ kind: 'text', x, y: y - 0.45, text: TOWERS[e.kind].icon, color: '#bac2de', born: now + 120, life: 900 });
+        }
       } else if (e.t === 'wave_clear' && e.payout > 0 && s) {
         // 버그 바운티: 선 자리마다 PAID 도장이 찍히고 금화가 튀고, 받은 SP
         let banks = 0;

@@ -22,6 +22,8 @@ export type ClientMsg =
   | { t: 'install'; col?: number; row?: number }
   /** git merge (3.0.0): id 에 other 를 합친다 (결과는 id 의 칸). 무엇이 나올지는 서버가 정한다 */
   | { t: 'merge'; id: number; other: number }
+  /** npm audit fix --force (4.0.0): id 의 ★ 을 걸고 뽑는다. 붙을지 · 무엇이 될지는 서버가 정한다 */
+  | { t: 'audit'; id: number }
   /** git mv (3.0.0): 웨이브 사이에만 */
   | { t: 'move'; id: number; col: number; row: number }
   /** npm update (3.0.0): package.json 의 한 종류 전체를 강화 */
@@ -77,6 +79,8 @@ export function parseClientMsg(raw: string): ClientMsg | null {
       return isTowerId(m.kind) ? { t: 'update', kind: m.kind } : null;
     case 'uninstall':
       return isInt(m.id, 1, 2 ** 31) ? { t: 'uninstall', id: m.id } : null;
+    case 'audit':
+      return isInt(m.id, 1, 2 ** 31) ? { t: 'audit', id: m.id } : null;
     case 'speed':
       return (SPEEDS as readonly unknown[]).includes(m.s) ? { t: 'speed', s: m.s as Speed } : null;
     case 'pause':
@@ -114,6 +118,8 @@ export interface Kit {
   bag: number[];
   /** 지금까지 npm install 한 횟수 (다음 값은 installCost(installs)) */
   installs: number;
+  /** 지금까지 npm audit fix --force 한 횟수 (값은 auditCost(installs, ★-1, audits). 4.0.0) */
+  audits: number;
 }
 /** 탄 하나: [쏜 타워 종류 번호, x×100, y×100] */
 export type ShotRow = [number, number, number];
@@ -260,7 +266,7 @@ export function deckOfIndex(ix: readonly number[]): TowerId[] {
 }
 
 export function kitOf(s: State): Kit {
-  return { deck: deckIndexOf(s.deck), ups: [...s.ups], bag: deckIndexOf(s.bag).sort((a, b) => a - b), installs: s.installs };
+  return { deck: deckIndexOf(s.deck), ups: [...s.ups], bag: deckIndexOf(s.bag).sort((a, b) => a - b), installs: s.installs, audits: s.audits };
 }
 
 export function snapshotOf(s: State, speed: Speed, paused: boolean, events: GameEvent[]): Snapshot {

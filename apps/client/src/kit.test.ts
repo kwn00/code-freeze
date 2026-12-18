@@ -7,16 +7,18 @@ import {
   TOWERS,
   ULIMIT,
   UPDATE,
+  auditCost,
   installCost,
   isDeck,
   newGame,
   powerOf,
+  retire,
   spotOrder,
   updateCost,
   type State,
   type TowerId,
 } from '@code-freeze/shared';
-import { buffedBy, deckHint, installInfo, nextKinds, payoutOf, slotInfos, sortDeck, storedDeck, toggleDeck } from './kit';
+import { auditInfo, buffedBy, deckHint, installInfo, nextKinds, payoutOf, slotInfos, sortDeck, storedDeck, toggleDeck } from './kit';
 
 /** 놓을 수 있는 칸에 도구를 세운다 (서버의 install 처럼 돈은 쓰지 않는다: 화면 판단만 본다) */
 function place(s: State, kind: TowerId, level = 0, at?: [number, number]): number {
@@ -177,4 +179,20 @@ test('고른 커피 머신이 빠르게 해 주는 도구: 사거리 안의 공�
   assert.deepEqual([...buffedBy(s, c)].sort(), [1, 2], '★ 와 상관없이 닿는 공격 도구만');
   // 커피가 아니면 아무것도
   assert.equal(buffedBy(s, { id: 1, kind: atk, level: 0, col: 4, row: 6 }).size, 0);
+});
+
+test('npm audit fix --force 버튼 (4.0.0): 값 · 확률 · 못 하는 까닭 (판 끝 → ★6 → SP)', () => {
+  const s = newGame('main');
+  s.installs = 7;
+  s.audits = 2;
+  s.money = 1e6;
+  assert.deepEqual(auditInfo(s, { level: 0 }), { cost: auditCost(7, 0, 2), chance: 40, block: null });
+  assert.deepEqual(auditInfo(s, { level: 4 }), { cost: auditCost(7, 4, 2), chance: 20, block: null });
+  assert.deepEqual(auditInfo(s, { level: 5 }), { cost: null, chance: null, block: 'auditmax' });
+  s.money = auditCost(7, 3, 2) - 1;
+  assert.equal(auditInfo(s, { level: 3 }).block, 'money');
+  s.money++;
+  assert.equal(auditInfo(s, { level: 3 }).block, null);
+  retire(s);
+  assert.equal(auditInfo(s, { level: 0 }).block, 'over');
 });

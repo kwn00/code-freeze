@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { COLS, MAP_IDS, MAX_STAR, ROWS, ULIMIT, installCost, mapGeo, newGame, spotOrder, type MapId, type State, type TowerId } from '@code-freeze/shared';
-import { cellReason, mergeAction, moveAction, pairedIds, reasonText, tapAction, type Reason, type Ui } from './tap';
+import { COLS, MAP_IDS, MAX_STAR, ROWS, ULIMIT, auditCost, installCost, mapGeo, newGame, retire, spotOrder, type MapId, type State, type TowerId } from '@code-freeze/shared';
+import { auditAction, cellReason, mergeAction, moveAction, pairedIds, reasonText, tapAction, type Reason, type Ui } from './tap';
 
 const NONE: Ui = { selected: null, mode: 'none' };
 
@@ -136,9 +136,27 @@ test('짝이 있는 도구 표시: 같은 종류 · 같은 ★ 이 둘 이상인
 });
 
 test('안내 글: 까닭마다 있고, 한도 · ★ 끝 숫자는 데이터에서', () => {
-  const all: Reason[] = ['over', 'ulimit', 'money', 'nospot', 'path', 'pit', 'spike', 'wave', 'nopair', 'maxstar', 'maxup'];
+  const all: Reason[] = ['over', 'ulimit', 'money', 'nospot', 'path', 'pit', 'spike', 'wave', 'nopair', 'maxstar', 'maxup', 'auditmax'];
   for (const r of all) assert.ok(reasonText(r).length > 0, r);
   assert.equal(new Set(all.map(reasonText)).size, all.length, '까닭마다 다른 글');
   assert.ok(reasonText('ulimit').includes(String(ULIMIT)));
   assert.ok(reasonText('maxstar').includes(`★${MAX_STAR}`));
+  assert.ok(reasonText('auditmax').includes(`★${MAX_STAR}`));
+});
+
+test('npm audit fix --force (4.0.0): 할 수 있으면 바로 부탁, 아니면 까닭 (★6 → SP → 판 끝). 고르는 중이던 짝 고르기도 그만둔다', () => {
+  const s = newGame('main');
+  const id = place(s, s.deck[0]!, 1);
+  const cost = auditCost(s.installs, 1, s.audits);
+  s.money = cost;
+  assert.deepEqual(auditAction(s, { selected: id, mode: 'none' }), { t: 'audit', id });
+  assert.deepEqual(auditAction(s, { selected: id, mode: 'merge' }), { t: 'audit', id });
+  assert.deepEqual(auditAction(s, NONE), { t: 'deselect' });
+  s.money = cost - 1;
+  assert.deepEqual(auditAction(s, { selected: id, mode: 'none' }), { t: 'deny', reason: 'money' });
+  const top = place(s, s.deck[1]!, MAX_STAR - 1);
+  s.money = 1e9;
+  assert.deepEqual(auditAction(s, { selected: top, mode: 'none' }), { t: 'deny', reason: 'auditmax' });
+  retire(s);
+  assert.deepEqual(auditAction(s, { selected: id, mode: 'none' }), { t: 'deny', reason: 'over' });
 });

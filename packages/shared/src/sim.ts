@@ -21,6 +21,8 @@ import {
   DEPLOY_WAVE,
   bountyScaleAt,
   hpScaleAt,
+  auditChance,
+  auditCost,
   installCost,
   isDeck,
   normalHpScaleAt,
@@ -141,6 +143,8 @@ export type GameEvent =
   | { t: 'install'; col: number; row: number; kind: TowerId }
   /** git merge: (col2, row2) 의 도구가 (col, row) 로 합쳐져 kind ★level+1 이 됐다 (3.0.0) */
   | { t: 'merge'; col: number; row: number; col2: number; row2: number; kind: TowerId; level: number }
+  /** npm audit fix --force: (col, row) 의 도구가 kind ★level+1 이 됐다. ok: 붙었다(★+1) / 아니면 같은 ★ 의 다른 종류. 4.0.0 */
+  | { t: 'audit'; col: number; row: number; kind: TowerId; level: number; ok: boolean }
   | { t: 'boss'; kind: EnemyId }
   /** 뒤로 밀렸다 (git revert): 밀리기 전 자리 → 밀린 자리. 2.2.0 */
   | { t: 'knock'; x1: number; y1: number; x2: number; y2: number }
@@ -181,6 +185,8 @@ export interface State {
   bag: TowerId[];
   /** 이 판에서 npm install 한 횟수 (installCost) */
   installs: number;
+  /** 이 판에서 npm audit fix --force 한 횟수 (auditCost 가 한 번마다 비싸진다. 4.0.0) */
+  audits: number;
   /** npm update 단계: deck 의 같은 자리 도구마다 0~UPDATE.costs.length */
   ups: number[];
   time: number;
@@ -302,6 +308,7 @@ export function newGame(map: MapId = DEFAULT_MAP, deck: readonly TowerId[] = DEF
     deck: [...deck],
     bag: [],
     installs: 0,
+    audits: 0,
     ups: deck.map(() => 0),
     time: 0,
     money: START_MONEY,
@@ -429,6 +436,37 @@ export function merge(s: State, rng: Rng, id: number, withId: number): Tower | n
   a.cd = TOWERS[kind].levels[a.level]!.cooldown;
   s.events.push({ t: 'merge', col: a.col, row: a.row, col2: b.col, row2: b.row, kind, level: a.level });
   return a;
+}
+
+/** npm audit fix --force 의 값 (이 판에서 한 도박 수까지 넣어서) */
+export function auditCostOf(s: Pick<State, 'installs' | 'audits'>, t: Pick<Tower, 'level'>): number {
+  return auditCost(s.installs, t.level, s.audits);
+}
+
+/** 이 도구에 도박할 수 있는가: 판이 진행 중, ★ 이 도박할 수 있는 단계, SP 가 넉넉하다 */
+export function canAudit(s: State, t: Tower): boolean {
+  return !isOver(s) && auditChance(t.level) !== null && s.money >= auditCostOf(s, t);
+}
+
+/**
+ * npm audit fix --force (4.0.0): 도구 하나의 ★ 을 걸고 뽑는다. 웨이브 중에도 된다 (합치기처럼).
+ * 붙으면 같은 종류 ★+1. 아니면 ★ 은 그대로, 종류만 package.json 의 다른 종류 가운데 하나로 바뀐다 (부서지거나 ★ 이 내려가지는 않는다).
+ * 결과는 Rng(서버는 CSPRNG)로 그때그때 정한다. 어느 쪽이든 쿨다운은 처음부터 다시 (도박해서 바로 쏘지 못하게)
+ */
+export function audit(s: State, rng: Rng, id: number): Tower | null {
+  const t = s.towers.find((x) => x.id === id);
+  if (!t || !canAudit(s, t)) return null;
+  s.money -= auditCostOf(s, t);
+  s.audits++;
+  const ok = roll(rng, 100) < auditChance(t.level)!;
+  if (ok) t.level++;
+  else {
+    const others = s.deck.filter((k) => k !== t.kind);
+    t.kind = others[roll(rng, others.length)]!;
+  }
+  t.cd = TOWERS[t.kind].levels[t.level]!.cooldown;
+  s.events.push({ t: 'audit', col: t.col, row: t.row, kind: t.kind, level: t.level, ok });
+  return t;
 }
 
 /** git mv: 웨이브 사이에만, 빈칸으로, 공짜로 (웨이브 중에 옮기면 멈춤을 눌러 보스를 따라다닐 수 있다) */
