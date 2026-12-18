@@ -18,6 +18,7 @@ import {
   UPDATE,
   waveBonusAt,
   WIN_WAVE,
+  DEPLOY_WAVE,
   bountyScaleAt,
   hpScaleAt,
   installCost,
@@ -93,6 +94,10 @@ export interface Enemy {
   knocks?: number;
   /** 낭떠러지로 떨어졌다: 밀쳐진 방향 (쓰러짐을 처리할 때 'fall' 로 알린다). 2.2.0 */
   fell?: [number, number];
+  /** 한 번 다시 일어났다 (좀비 프로세스). 4.0.0 */
+  revived?: boolean;
+  /** 지금까지 떼어 낸 수 (분산 모놀리스). 4.0.0 */
+  shed?: number;
 }
 
 export interface Tower {
@@ -145,14 +150,20 @@ export type GameEvent =
   | { t: 'slam'; x: number; y: number; dx: number; dy: number; hazard: 'wall' | 'spike' | 'pit' }
   /** 낭떠러지로 떨어졌다 (쓰러진 것으로 친다). 2.2.0. id: 떨어진 버그 (3.1.0) */
   | { t: 'fall'; x: number; y: number; dx: number; dy: number; id: number; kind: EnemyId; bounty: number }
-  /** WIN_WAVE 스프린트를 막았다 (판은 야근으로 이어진다) */
+  /** 쓰러졌다가 다시 일어났다 (좀비 프로세스). 4.0.0 */
+  | { t: 'revive'; x: number; y: number; id: number; kind: EnemyId }
+  /** 보스가 한 조각을 떼어 냈다 (분산 모놀리스). (x, y) 는 보스 자리, kind 는 떼어 낸 것. 4.0.0 */
+  | { t: 'shed'; x: number; y: number; kind: EnemyId }
+  /** WIN_WAVE 스프린트를 막았다 (판은 4막으로 이어진다) */
   | { t: 'freeze_done'; wave: number }
+  /** DEPLOY_WAVE 스프린트를 막았다: 4막 끝, 새해 배포 성공 (판은 야근으로 이어진다). 4.0.0 */
+  | { t: 'deploy_done'; wave: number }
   | { t: 'lost' }
   | { t: 'retired' };
 
 /**
  * build: 짓는 중 / wave: 웨이브 중 / lost: prod 가 내려가 끝 / retired: 스스로 퇴근해서 끝.
- * 'won' 은 0.1.x 의 끝(10 스프린트)이었고 지금은 쓰지 않는다 (30 스프린트 뒤에도 야근이 이어진다)
+ * 'won' 은 0.1.x 의 끝(10 스프린트)이었고 지금은 쓰지 않는다 (30 스프린트 뒤에도 4막과 야근이 이어진다)
  */
 export type Status = 'build' | 'wave' | 'won' | 'lost' | 'retired';
 
@@ -841,6 +852,26 @@ export function step(s: State): void {
     }
     if (e.hp > 0 && def.regen) e.hp = Math.min(e.maxHp, e.hp + def.regen * (e.maxHp / def.hp) * dt);
     e.flash = Math.max(0, e.flash - dt);
+    // 떼어 내기 (4.0.0): 체력이 정해진 비율 아래로 내려갈 때마다 한 조각씩, 한 칸 앞(prod 쪽)에. 한 번에 쓰러져도 남은 조각은 모두 나온다
+    if (def.sheds && e.dist >= ENTER_DIST) {
+      while ((e.shed ?? 0) < def.sheds.at.length && e.hp < e.maxHp * def.sheds.at[e.shed ?? 0]!) {
+        e.shed = (e.shed ?? 0) + 1;
+        born.push([def.sheds.kind, Math.max(e.dist, Math.min(e.dist + 1, pathLen - 1))]);
+        const [x, y] = pointOn(geo, e.dist);
+        s.events.push({ t: 'shed', x, y, kind: def.sheds.kind });
+      }
+    }
+    if (e.hp <= 0 && def.revive && !e.revived && !e.fell) {
+      // 다시 일어나기 (4.0.0): 한 번만. SP 와 잡은 수는 마지막으로 쓰러질 때 받는다. 화상·얼림은 털어 낸다
+      e.revived = true;
+      e.hp = Math.max(1, Math.round(e.maxHp * def.revive));
+      e.burnDps = 0;
+      e.burnLeft = 0;
+      e.stunLeft = 0;
+      const [x, y] = pointOn(geo, e.dist);
+      s.events.push({ t: 'revive', x, y, id: e.id, kind: e.kind });
+      return true;
+    }
     if (e.hp <= 0) {
       const [x, y] = pointOn(geo, e.dist);
       const bounty = Math.max(1, Math.round(def.bounty * bountyScale * (def.boss ? ECONOMY.boss : 1)));
@@ -893,5 +924,6 @@ export function step(s: State): void {
     s.status = 'build';
     s.events.push({ t: 'wave_clear', wave: s.wave, bonus, payout });
     if (s.wave === WIN_WAVE) s.events.push({ t: 'freeze_done', wave: s.wave });
+    if (s.wave === DEPLOY_WAVE) s.events.push({ t: 'deploy_done', wave: s.wave });
   }
 }

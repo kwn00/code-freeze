@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DECK_SIZE, DEFAULT_DECK, DEFAULT_MAP, MAP_IDS, MAPS, MAX_STAR, TOWER_IDS, TOWERS, deckIndexOf } from '@code-freeze/shared';
-import { SHORT_RUN, boardKey, checkBoard, checkEntry, clock, emptyText, findMine, isShortRun, legendText, listLabel, mineRankOn, shortToggleText, towerGroups, usesStars, visibleEntries, type MyPlace } from './leaderboard';
+import { SHORT_RUN, boardKey, clearedLabel, checkBoard, checkEntry, clock, emptyText, findMine, isShortRun, legendText, listLabel, mineRankOn, shortToggleText, towerGroups, usesStars, visibleEntries, type MyPlace } from './leaderboard';
 
 const ok = { rank: 1, name: '버그헌터', cleared: 10, lives: 5, kills: 300, won: true, endedAt: 1, towers: [[0, 2]], version: '0.1.1' };
 
@@ -177,4 +177,14 @@ test('모든 판: 스프린트 2 이하에서 끝난 짧은 판은 화면에서�
   assert.deepEqual(visibleEntries(rows, 'all', false, 5).shown.map((e) => e.rank), [1, 2, 3, 5]);
   assert.ok(shortToggleText(2, false).includes('2개'));
   assert.ok(shortToggleText(0, true).includes('접기'));
+});
+
+test('순위표의 막은 스프린트 글은 시즌을 따른다 (시즌 3: 30 뒤가 야근, 시즌 4: 31~40 이 4막)', () => {
+  assert.equal(clearedLabel({ won: false, cleared: 12 }, 4), 'Sprint 12');
+  assert.equal(clearedLabel({ won: true, cleared: 30 }, 3), '🎉 프리즈 성공');
+  assert.equal(clearedLabel({ won: true, cleared: 37 }, 3), '🎉 프리즈 · 야근 7일');
+  assert.equal(clearedLabel({ won: true, cleared: 37 }, 4), '🎉 프리즈 · 4막 7일');
+  assert.equal(clearedLabel({ won: true, cleared: 40 }, 4), '🚀 새해 배포 성공');
+  assert.equal(clearedLabel({ won: true, cleared: 47 }, 4), '🚀 새해 배포 · 야근 7일');
+  assert.equal(clearedLabel({ won: true, cleared: 47 }, 3), '🎉 프리즈 · 야근 17일');
 });

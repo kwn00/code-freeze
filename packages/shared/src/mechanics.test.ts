@@ -1,7 +1,7 @@
 /** 0.2.0 의 규칙: 야근, 얼림, 줄 뚫기, 튕기기, 사라지기, 낳기, 빨라지기, 버그 수 상한, 퇴근 (해금은 3.0.0 에 없앴다) */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ENEMIES, TOWERS, WAVES, WIN_WAVE, baseHpWithSplits, hpBudgetAt, hpScaleAt, normalHpScaleAt, waveAt, type TowerId } from './content';
+import { DEPLOY_WAVE, ENEMIES, TOWERS, WAVES, baseHpWithSplits, hpBudgetAt, hpScaleAt, normalHpScaleAt, waveAt, type TowerId } from './content';
 import { MAX_ENEMIES, canBuildAt, clearedOf, install, isPhased, merge, move, newGame, recordedTime, retire, startWave, step, uninstall, update, type Enemy, type State, type Tower } from './sim';
 import { parseClientMsg } from './protocol';
 import { seededRng } from './rng';
@@ -26,19 +26,20 @@ function waveState(): State {
   return s;
 }
 
-test('30 스프린트 뒤에도 웨이브가 끝없이 나오고, 같은 번호면 언제나 같다 (결정론)', () => {
-  assert.equal(WAVES.length, WIN_WAVE);
-  for (const n of [31, 35, 40, 77, 200]) {
+test('4막(31~40) 뒤에도 웨이브가 끝없이 나오고, 같은 번호면 언제나 같다 (결정론)', () => {
+  assert.equal(WAVES.length, DEPLOY_WAVE);
+  for (const n of [41, 45, 50, 77, 200]) {
     assert.deepEqual(waveAt(n), waveAt(n));
     assert.ok(waveAt(n).groups.length >= 3);
     assert.match(waveAt(n).name, /야근/);
   }
-  assert.ok(waveAt(35).groups.some((g) => ENEMIES[g.kind].boss), '야근 5일마다 보스');
-  assert.ok(hpScaleAt(40) > hpScaleAt(30) * 1.5, '야근은 가파르게');
+  assert.ok(waveAt(45).groups.some((g) => ENEMIES[g.kind].boss), '야근 5일마다 보스');
+  assert.ok(hpScaleAt(40) > hpScaleAt(30) * 1.5, '30 스프린트 뒤로는 가파르게');
+  assert.ok(hpScaleAt(50) > hpScaleAt(40) * 1.5, '야근도 가파르게');
   const s = newGame();
-  s.wave = 30;
+  s.wave = 40;
   assert.ok(startWave(s));
-  assert.equal(s.wave, 31);
+  assert.equal(s.wave, 41);
 });
 
 test('30 스프린트를 막으면 프리즈 성공 알림이 오고 판은 이어진다', () => {

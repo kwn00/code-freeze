@@ -168,3 +168,13 @@ test('상태 모양 확인: 맞는 상태는 그대로, 틀리면 버린다', ()
   assert.ok(checkSnapshot({ ...ok, towers: undefined }), '도구가 빠진 상태는 맞다');
   assert.deepEqual(deckIndexOf(deck5).length, DECK_SIZE);
 });
+
+test('4.0.0 의 일(다시 일어나기 · 떼어 내기 · 새해 배포 성공)도 모양을 보고 받는다', () => {
+  assert.deepEqual(checkEvent({ t: 'revive', x: 2.5, y: 3, id: 7, kind: 'zombie' }), { t: 'revive', x: 2.5, y: 3, id: 7, kind: 'zombie' });
+  assert.equal(checkEvent({ t: 'revive', x: 2.5, y: 3, id: 7, kind: 'toString' }), null);
+  assert.equal(checkEvent({ t: 'revive', x: 'a', y: 3, id: 7, kind: 'zombie' }), null);
+  assert.deepEqual(checkEvent({ t: 'shed', x: 4, y: 5, kind: 'service' }), { t: 'shed', x: 4, y: 5, kind: 'service' });
+  assert.equal(checkEvent({ t: 'shed', x: 1e9, y: 5, kind: 'service' }), null);
+  assert.deepEqual(checkEvent({ t: 'deploy_done', wave: 40 }), { t: 'deploy_done', wave: 40 });
+  assert.equal(checkEvent({ t: 'deploy_done', wave: -1 }), null);
+});
