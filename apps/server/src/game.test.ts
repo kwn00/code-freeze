@@ -170,6 +170,45 @@ test('4.0.0: npm audit fix --force 는 서버가 뽑고 판정한다 (값 · ★
   assert.deepEqual([t.level, s.audits], [1, 2]);
 });
 
+test('4.0.0: git merge --octopus 는 서버가 판정한다 (조합법 · ★4 · 하나만)', () => {
+  const deck: TowerId[] = ['test', 'ai', 'revert', 'log', 'duck'];
+  const { g, last, events } = setup(undefined, { deck });
+  const s = g.state;
+  const put = (kind: TowerId, level: number): Tower => {
+    const [col, row] = nextSpot(s)!;
+    const t: Tower = { id: s.nextId++, kind, col, row, level, cd: 0, aim: 0 };
+    s.towers.push(t);
+    return t;
+  };
+  const [a, b, c] = [put('test', 3), put('ai', 3), put('revert', 2)];
+  const other = put('log', 5);
+  const m0 = s.money;
+  // ★3 이 섞이면, 조합법 밖의 도구면, 없는 도구면 무시한다
+  g.handle({ t: 'octopus', id: a.id, a: b.id, b: c.id });
+  g.handle({ t: 'octopus', id: a.id, a: b.id, b: other.id });
+  g.handle({ t: 'octopus', id: a.id, a: b.id, b: 99999 });
+  g.tick(0);
+  assert.equal(s.towers.length, 4);
+  assert.equal(events().filter((e) => e.t === 'octopus').length, 0);
+  c.level = 3;
+  g.handle({ t: 'octopus', id: c.id, a: a.id, b: b.id });
+  g.tick(0);
+  assert.deepEqual(
+    s.towers.map((t) => t.id),
+    [c.id, other.id],
+  );
+  assert.equal(c.kind, 'cicd');
+  assert.equal(s.money, m0);
+  assert.deepEqual(events().find((e) => e.t === 'octopus'), { t: 'octopus', col: c.col, row: c.row, col2: a.col, row2: a.row, col3: b.col, row3: b.row, kind: 'cicd' });
+  assert.deepEqual(last().towers.find((r) => r[0] === c.id), [c.id, TOWER_IDS.indexOf('cicd'), c.col, c.row, 0]);
+  // 둘째 전설은 안 된다
+  const more = [put('test', 5), put('ai', 5), put('revert', 5)];
+  g.handle({ t: 'octopus', id: more[0]!.id, a: more[1]!.id, b: more[2]!.id });
+  g.tick(0);
+  assert.equal(s.towers.filter((t) => t.kind === 'cicd').length, 1);
+  assert.equal(s.towers.length, 5);
+});
+
 test('3.0.0: git merge · git mv · npm update · npm uninstall 을 서버가 판정한다', () => {
   const { g, last, events } = setup();
   const s = g.state;

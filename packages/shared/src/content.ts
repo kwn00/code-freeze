@@ -504,7 +504,7 @@ export const TOWERS: Record<TowerId, TowerDef> = {
     name: 'CI/CD 파이프라인',
     short: 'CI/CD',
     icon: '🚀',
-    desc: '맵 어디든, 가장 앞선 버그 셋에게 갑옷 무시 큰 한 방',
+    desc: '맵 어디든, 가장 앞선 버그 여섯에게 갑옷 무시 큰 한 방',
     attack: 'beam',
     levels: [{ damage: 1500, range: 99, cooldown: 2.5, pierce: true, targets: 6 }],
   },

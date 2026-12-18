@@ -11,14 +11,16 @@ import {
   installCost,
   isDeck,
   newGame,
+  nextSpot,
   powerOf,
   retire,
   spotOrder,
   updateCost,
   type State,
+  type Tower,
   type TowerId,
 } from '@code-freeze/shared';
-import { auditInfo, buffedBy, deckHint, installInfo, nextKinds, payoutOf, slotInfos, sortDeck, storedDeck, toggleDeck } from './kit';
+import { auditInfo, buffedBy, deckHint, octopusInfo, recipeLine, recipeNote, installInfo, nextKinds, payoutOf, slotInfos, sortDeck, storedDeck, toggleDeck } from './kit';
 
 /** 놓을 수 있는 칸에 도구를 세운다 (서버의 install 처럼 돈은 쓰지 않는다: 화면 판단만 본다) */
 function place(s: State, kind: TowerId, level = 0, at?: [number, number]): number {
@@ -195,4 +197,27 @@ test('npm audit fix --force 버튼 (4.0.0): 값 · 확률 · 못 하는 까닭 (
   assert.equal(auditInfo(s, { level: 3 }).block, null);
   retire(s);
   assert.equal(auditInfo(s, { level: 0 }).block, 'over');
+});
+
+test('조합법 안내 (4.0.0): 덱 고르기의 한 줄, 도구 하나의 재료 표시, 판 위의 모자란 재료', () => {
+  const deck: TowerId[] = ['test', 'ai', 'revert', 'log', 'duck'];
+  assert.match(recipeLine(deck), /git merge --octopus/);
+  assert.match(recipeLine(deck), /CI\/CD/);
+  assert.equal(recipeLine(['test', 'ai', 'log', 'duck', 'firewall']), '', '조합법이 없는 덱');
+  assert.match(recipeNote('lb'), /쿠버네티스/);
+  assert.equal(recipeNote('cicd'), '');
+  const s = newGame('main', deck);
+  const put = (kind: TowerId, level: number): Tower => {
+    const [col, row] = nextSpot(s)!;
+    const t: Tower = { id: s.nextId++, kind, col, row, level, cd: 0, aim: 0 };
+    s.towers.push(t);
+    return t;
+  };
+  const a = put('test', 3);
+  put('ai', 1);
+  assert.deepEqual(octopusInfo(s, a), { legend: 'cicd', with: null, missing: ['ai', 'revert'], block: 'materials' });
+  assert.deepEqual(octopusInfo(s, put('log', 5)), { legend: null, with: null, missing: [], block: null });
+  const b = put('ai', 4);
+  const c = put('revert', 3);
+  assert.deepEqual(octopusInfo(s, a), { legend: 'cicd', with: [b.id, c.id], missing: [], block: null });
 });

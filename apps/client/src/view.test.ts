@@ -156,6 +156,13 @@ test('새 일(install · merge · wave_clear 의 payout)은 칸 · 종류 · ★
   assert.deepEqual(checkEvent({ t: 'kill', x: 1, y: 2, kind: 'bug' }), { t: 'kill', x: 1, y: 2, kind: 'bug' });
 });
 
+test('git merge --octopus 의 일 (4.0.0): 세 칸과 전설 종류를 확인한다', () => {
+  const o = { t: 'octopus', col: 1, row: 2, col2: 3, row2: 4, col3: 5, row3: 6, kind: 'cicd' };
+  assert.deepEqual(checkEvent(o), o);
+  for (const bad of [{ ...o, kind: 'log' }, { ...o, kind: 'rm_rf' }, { ...o, col3: COLS }, { ...o, row2: -1 }, { ...o, col: '1' }, { t: 'octopus', col: 1, row: 2, kind: 'cicd' }])
+    assert.equal(checkEvent(bad), null, JSON.stringify(bad));
+});
+
 test('상태의 틀린 일은 버리고 맞는 일만 쌓는다', () => {
   const s = game();
   const v = new View();

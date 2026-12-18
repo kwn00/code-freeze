@@ -157,6 +157,20 @@ test('4.0.0 npm audit fix --force: 도구 id (정수) 만 받는다. 결과 · �
   assert.deepEqual(parse({ t: 'audit', id: 3, ok: true, kind: 'force', level: 5, chance: 100, cost: 0, roll: 0 }), { t: 'audit', id: 3 });
 });
 
+test('4.0.0 git merge --octopus: 서로 다른 도구 id 셋 (정수) 만 받는다. 만들 전설 · ★ 을 보내는 통로가 없다', () => {
+  assert.deepEqual(parse({ t: 'octopus', id: 1, a: 2, b: 3 }), { t: 'octopus', id: 1, a: 2, b: 3 });
+  for (const bad of [0, -1, 1.5, '2', null, [2], {}, 2 ** 32]) {
+    assert.equal(parse({ t: 'octopus', id: 1, a: bad, b: 3 }), null, JSON.stringify(bad));
+    assert.equal(parse({ t: 'octopus', id: bad, a: 2, b: 3 }), null, JSON.stringify(bad));
+    assert.equal(parse({ t: 'octopus', id: 1, a: 2, b: bad }), null, JSON.stringify(bad));
+  }
+  // 같은 도구를 두 번
+  assert.equal(parse({ t: 'octopus', id: 1, a: 1, b: 3 }), null);
+  assert.equal(parse({ t: 'octopus', id: 1, a: 2, b: 2 }), null);
+  assert.equal(parse({ t: 'octopus', id: 1, a: 2 }), null);
+  assert.deepEqual(parse({ t: 'octopus', id: 1, a: 2, b: 3, kind: 'cicd', level: 5, legend: 'k8s' }), { t: 'octopus', id: 1, a: 2, b: 3 });
+});
+
 test('3.0.0: 모르는 키는 버린다 (무엇이 나올지·★·값·돈을 클라이언트가 정하는 통로가 없다)', () => {
   assert.deepEqual(parse({ t: 'install', kind: 'force', level: MAX_STAR - 1, star: MAX_STAR, cost: 0 }), { t: 'install' });
   assert.deepEqual(parse({ t: 'install', col: 0, row: 0, kind: 'force', level: 5, money: 9999 }), { t: 'install', col: 0, row: 0 });
@@ -359,6 +373,7 @@ test('parseClientMsg: 아무렇게나 만든 메시지에도 던지지 않고, �
     update: ['t', 'kind'],
     uninstall: ['t', 'id'],
     audit: ['t', 'id'],
+    octopus: ['t', 'id', 'a', 'b'],
     wave: ['t'],
     speed: ['t', 's'],
     pause: ['t', 'on'],
@@ -367,7 +382,7 @@ test('parseClientMsg: 아무렇게나 만든 메시지에도 던지지 않고, �
     ping: ['t'],
   };
   const types = [...Object.keys(ALLOWED), 'build', 'upgrade', 'sell', 'x', 1, null];
-  const keys = ['v', 'token', 'name', 'resume', 'map', 'deck', 'col', 'row', 'id', 'other', 'kind', 's', 'on', 'level', 'cost', 'money', 'bag', '__proto__'];
+  const keys = ['v', 'token', 'name', 'resume', 'map', 'deck', 'col', 'row', 'id', 'other', 'a', 'b', 'kind', 's', 'on', 'level', 'cost', 'money', 'bag', '__proto__'];
   const values: unknown[] = [0, 1, 2, 3, -1, 1.5, 2 ** 31, 2 ** 32, COLS - 1, ROWS - 1, '', 'log', 'coffee', 'main', 'devnull', '__proto__', null, true, false, [], [0], DECK, TOP_DECK, [...DECK, 0], {}, TOKEN, 'A'.repeat(32), '가'.repeat(20)];
   const rnd = seededRng(2026);
   let accepted = 0;
