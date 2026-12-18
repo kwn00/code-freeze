@@ -34,11 +34,18 @@ export interface MapDef {
   pits?: readonly Cell[];
   /** 가시 칸 (2.2.0): 길 바로 옆. 여기로 밀쳐진 버그는 크게 다친다. 지을 수 없다 */
   spikes?: readonly Cell[];
+  /**
+   * 고리 (4.0.0 while(true)): 고리가 시작되는 꺾임점의 번호. 마지막 꺾임점은 이 점과 같아야 한다.
+   * 있으면 prod 서버가 없다: 버그는 고리를 끝없이 돌고, 한 바퀴를 돌 때마다 가용성이 그 버그의 피해만큼 준다
+   */
+  loop?: number;
+  /** 고리 맵의 버그 수 한도 (ulimit -u): 맵 위 버그가 이보다 많아지면 OOM 으로 끝난다. 4.0.0 */
+  oom?: number;
 }
 
-export type MapId = 'main' | 'circular' | 'hotfix' | 'devnull';
+export type MapId = 'main' | 'circular' | 'hotfix' | 'devnull' | 'loop';
 /** 고르는 화면에 나오는 순서 */
-export const MAP_IDS: readonly MapId[] = ['main', 'circular', 'hotfix', 'devnull'];
+export const MAP_IDS: readonly MapId[] = ['main', 'circular', 'hotfix', 'devnull', 'loop'];
 /** 2.1.0 전의 모든 판은 이 맵이었다 (저장소에 맵이 없는 예전 기록도 이 맵으로 읽는다) */
 export const DEFAULT_MAP: MapId = 'main';
 
@@ -126,6 +133,29 @@ export const MAPS: Record<MapId, MapDef> = {
       [2, 11],
       [3, 11],
     ],
+  },
+  /**
+   * 4.0.0. prod 서버가 없다: 위에서 들어온 길이 (4,2) 에서 고리에 올라타 시계 방향으로 끝없이 돈다 (한 바퀴 28 칸).
+   * 놓친 버그는 사라지지 않고 다음 바퀴에 다시 온다. 대신 한 바퀴마다 가용성이 그 버그의 피해만큼 준다.
+   * 맵 위 버그가 oom 마리를 넘으면 그 자리에서 OOM 으로 끝난다 (갈라지고 낳는 버그가 쌓이면 진다)
+   */
+  loop: {
+    id: 'loop',
+    name: '무한 루프',
+    short: 'while(1)',
+    desc: '버그가 고리를 끝없이 돌아요. 한 바퀴마다 가용성이 줄고, 80 마리가 넘으면 OOM',
+    path: [
+      [-1, 11],
+      [4, 11],
+      [4, 8],
+      [7, 8],
+      [7, 1],
+      [1, 1],
+      [1, 8],
+      [4, 8],
+    ],
+    loop: 2,
+    oom: 80,
   },
 };
 

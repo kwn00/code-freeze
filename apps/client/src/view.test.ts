@@ -11,6 +11,7 @@ import {
   UPDATE,
   deckIndexOf,
   kitOf,
+  mapGeo,
   newGame,
   snapshotOf,
   spotOrder,
@@ -207,4 +208,19 @@ test('4.0.0 도박(audit) 일: 칸 · 종류 · ★ · 붙었는지를 확인하
     { ...ok, ok: undefined },
   ])
     assert.equal(checkEvent(bad), null, JSON.stringify(bad));
+});
+
+test('고리 맵 (4.0.0): OOM 일은 버그 수를 확인하고, 버그의 간 거리는 길 길이를 넘어도 받는다', () => {
+  assert.deepEqual(checkEvent({ t: 'oom', count: 81 }), { t: 'oom', count: 81 });
+  for (const bad of [{ t: 'oom' }, { t: 'oom', count: -1 }, { t: 'oom', count: '81' }, { t: 'oom', count: 1.5 }]) assert.equal(checkEvent(bad), null, JSON.stringify(bad));
+  const len = mapGeo('loop').length;
+  for (const map of ['loop', 'main'] as const) {
+    const s = newGame(map);
+    s.status = 'wave';
+    s.enemies.push({ id: 1, kind: 'bug', hp: 20, maxHp: 20, dist: len * 5, slow: 1, burnDps: 0, burnLeft: 0, flash: 0, stunLeft: 0, stunImmune: 0, age: 0, knockImmune: 0 });
+    const v = new View();
+    v.push(snap(s), 0);
+    const st = v.state(0);
+    assert.equal(st?.enemies.length, map === 'loop' ? 1 : 0, `${map}: 길 끝을 한참 넘은 거리`);
+  }
 });

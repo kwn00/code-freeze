@@ -156,8 +156,8 @@ export interface RunResult {
   map: MapId;
   /** 프리즈 성공 (WIN_WAVE 스프린트를 막았다) */
   won: boolean;
-  /** 어떻게 끝났나: prod 가 내려갔다 / 스스로 퇴근했다 */
-  reason: 'lost' | 'retired';
+  /** 어떻게 끝났나: prod 가 내려갔다 / 스스로 퇴근했다 / 고리 맵에서 버그가 한도를 넘었다 (4.0.0) */
+  reason: 'lost' | 'retired' | 'oom';
   /** 막은 스프린트 수 */
   cleared: number;
   lives: number;

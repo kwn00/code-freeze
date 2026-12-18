@@ -44,7 +44,9 @@ test('맵 그림: 크기, 팔레트, 길 · prod · 입구 · 막힌 칸 · 낭�
       for (let row = 0; row < ROWS; row++)
         for (let col = 0; col < COLS; col++)
           if (!g.tiles.has(`${col},${row}`)) assert.ok(!'nru'.includes(at(col, row)), `${id} t=${t}: 길이 아닌 칸 ${col},${row} 에 길 색`);
-      assert.equal(at(g.prod[0], g.prod[1]), 'u', `${id} t=${t}: prod`);
+      // 고리 맵 (4.0.0) 은 prod 가 없다: 고리가 시작되는 칸도 그냥 길
+      if (g.loop) assert.equal(at(g.prod[0], g.prod[1]), 'n', `${id} t=${t}: 고리 맵에 prod 가 그려졌다`);
+      else assert.equal(at(g.prod[0], g.prod[1]), 'u', `${id} t=${t}: prod`);
       // 낭떠러지는 검은 구멍, 가시는 빨강 (길 색과 헷갈리지 않게)
       for (const k of g.pits) {
         const [col, row] = k.split(',').map(Number) as [number, number];

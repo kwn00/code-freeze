@@ -4,7 +4,7 @@
  * 3.1.0: 도구마다 다른 공격 모양. 누가 쐈는지 짐작 · 시간 나누기는 attackfx.ts, 효과 그림은 fxdraw.ts 에 있고 여기서는 언제 무엇을 띄울지 정한다.
  * 그리는 순서: 바닥 → (바닥 층 효과) → 도구 → (도구 위 효과) → 버그와 버그 표시 → 탄 → (버그 위 효과) → 체력 막대 → 글자
  */
-import { COLS, ENEMIES, ENEMY_IDS, ROWS, TILE, TOWERS, isLegend, type Cell, type Enemy, type EnemyId, type Shot, type Tower, type TowerId } from '@code-freeze/shared';
+import { COLS, ENEMIES, ENEMY_IDS, MAPS, ROWS, TILE, TOWERS, isLegend, type Cell, type Enemy, type EnemyId, type Shot, type Tower, type TowerId } from '@code-freeze/shared';
 import { DEFAULT_MAP, enemyPos, mapGeo, type GameEvent, type MapId, type State } from '@code-freeze/shared';
 import { ENEMY_ART, FIRE_TOP, PAL, tierColor, towerColor } from './art';
 import {
@@ -73,6 +73,8 @@ const C = {
   hpBack: '#11111b',
   hp: '#a6e3a1',
   hpLow: '#f38ba8',
+  /** 고리 맵 메모리 눈금이 반을 넘었을 때 (PAL.y). 4.0.0 */
+  memMid: '#f9e2af',
   text: '#cdd6f4',
 };
 
@@ -836,9 +838,10 @@ export class Renderer {
     ctx.clip();
     this.fontSet = false;
 
-    // prod 서버
+    // prod 서버 (고리 맵에는 prod 가 없다: 그 칸에 메모리 눈금을 버그 위에 그린다. 4.0.0)
     const [pc, pr] = mapGeo(s.map).prod;
-    this.blit(this.spr.prod, pc + 0.5, pr + 0.5);
+    const oom = MAPS[s.map].oom;
+    if (oom === undefined) this.blit(this.spr.prod, pc + 0.5, pr + 0.5);
 
     // 고른 타워의 사거리
     const sel = opts.selected !== null ? s.towers.find((t) => t.id === opts.selected) : undefined;
@@ -1074,6 +1077,9 @@ export class Renderer {
     // 체력 막대: 다른 버그에 덮이지 않는 것은 효과에 가리지 않게 맨 위에 (바탕 · 초록 · 빨강을 한 번씩 칠한다)
     this.topBars();
 
+    // 고리 맵 (4.0.0): 메모리 눈금. 맵 위 버그 수가 한도를 넘으면 OOM
+    if (oom !== undefined) this.memGauge(pc, pr, s.enemies.length, oom);
+
     // 글자 (+N, ★N, +N SP, -N)
     this.pass(TEXT, now);
     ctx.restore();
@@ -1096,6 +1102,37 @@ export class Renderer {
         else if ((k > 0.35) === (pass === 1)) ctx.fillRect(bx, by, Math.round(w * k) * sc, 2 * sc);
       }
     }
+  }
+
+  /**
+   * 고리 맵의 메모리 눈금 (4.0.0): 고리가 시작되는 칸에 작은 메모리 막대와 "버그 수/한도".
+   * 반을 넘으면 노랑, 3/4 를 넘으면 빨강. 글자 모양은 효과 글자와 같다 (fontSet 을 함께 쓴다)
+   */
+  private memGauge(col: number, row: number, n: number, max: number): void {
+    const ctx = this.ctx;
+    const sc = this.scale;
+    const x = this.px(col, 'x');
+    const y = this.px(row, 'y');
+    const k = Math.min(1, n / max);
+    const w = TILE - 2;
+    ctx.fillStyle = C.hpBack;
+    ctx.fillRect(x + sc, y + (TILE - 6) * sc, w * sc, 5 * sc);
+    ctx.fillStyle = C.pathEdge;
+    ctx.fillRect(x + 2 * sc, y + (TILE - 5) * sc, (w - 2) * sc, 3 * sc);
+    ctx.fillStyle = k > 0.75 ? C.hpLow : k > 0.5 ? C.memMid : C.hp;
+    ctx.fillRect(x + 2 * sc, y + (TILE - 5) * sc, Math.round((w - 2) * k) * sc, 3 * sc);
+    if (!this.fontSet) {
+      ctx.font = `${6 * sc}px Galmuri11, monospace`;
+      ctx.textAlign = 'center';
+      this.fontSet = true;
+    }
+    const label = `${n}/${max}`;
+    const cx = x + (TILE / 2) * sc;
+    const ty = y + (TILE - 8) * sc;
+    ctx.fillStyle = C.hpBack;
+    ctx.fillText(label, cx + sc, ty + sc);
+    ctx.fillStyle = k > 0.75 ? C.hpLow : C.text;
+    ctx.fillText(label, cx, ty);
   }
 
   /** 체력 막대 하나 (캔버스 픽셀 bx, by, 폭은 논리 픽셀, k 남은 몫) */

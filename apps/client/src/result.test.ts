@@ -43,3 +43,13 @@ test('결과 글: 4막과 야근을 나눠 적는다', () => {
   assert.match(resultTexts({ ...base, won: true, reason: 'retired', cleared: 33 }).code, /4막 3일/);
   assert.equal(resultTexts({ ...base, won: false, reason: 'lost', cleared: 12 }).title, '💥 장애 발생');
 });
+
+test('결과 글: 고리 맵에서 OOM 으로 지면 그렇게 적는다 (4.0.0)', () => {
+  const base = { lives: 12, kills: 300 };
+  const t = resultTexts({ ...base, won: false, reason: 'oom', cleared: 18 });
+  assert.equal(t.title, '💥 OOM Killed');
+  assert.match(t.code, /Out of memory/);
+  assert.match(t.text, /OOM/);
+  assert.match(resultTexts({ ...base, won: true, reason: 'oom', cleared: 34 }).title, /4막에 OOM/);
+  assert.doesNotMatch(resultTexts({ ...base, won: false, reason: 'lost', cleared: 18 }).code, /memory/);
+});

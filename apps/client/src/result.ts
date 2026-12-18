@@ -64,14 +64,16 @@ export function resultTexts(r: Pick<RunResult, 'won' | 'reason' | 'cleared' | 'l
       text: `스프린트 ${r.cleared}개를 막고 버그 ${r.kills}마리를 잡았어요.`,
     };
   }
-  let text = `스프린트 ${r.cleared}개를 막고 버그 ${r.kills}마리를 잡았지만 prod 가 내려갔어요.`;
+  const oom = r.reason === 'oom';
+  const down = oom ? '버그가 너무 많이 쌓여 OOM 으로 꺼졌어요' : 'prod 가 내려갔어요';
+  let text = `스프린트 ${r.cleared}개를 막고 버그 ${r.kills}마리를 잡았지만 ${down}.`;
   if (overtime) text = `새해 배포까지 지키고 야근 ${overtime}일을 더 버텼어요. 버그 ${r.kills}마리를 잡았어요.`;
   else if (deployed) text = `새해 배포까지 지켰어요. 버그 ${r.kills}마리를 잡았어요.`;
   else if (r.won) text = `프리즈를 지키고 4막 ${r.cleared - WIN_WAVE}일을 더 버텼어요. 버그 ${r.kills}마리를 잡았어요.`;
   return {
     codeClass: 'result-code is-bad',
-    code: `HTTP/1.1 502 Bad Gateway\nprod is down. (sprint ${r.cleared + 1})`,
-    title: r.won ? `${deployed ? '🚀' : '🎉'} ${done} · ${overtime ? '야근' : deployed ? '배포 뒤' : '4막'}에 장애` : '💥 장애 발생',
+    code: oom ? `Out of memory: Killed process "bugs"\nwhile(true) never ended. (sprint ${r.cleared + 1})` : `HTTP/1.1 502 Bad Gateway\nprod is down. (sprint ${r.cleared + 1})`,
+    title: r.won ? `${deployed ? '🚀' : '🎉'} ${done} · ${overtime ? '야근' : deployed ? '배포 뒤' : '4막'}에 ${oom ? 'OOM' : '장애'}` : oom ? '💥 OOM Killed' : '💥 장애 발생',
     text,
   };
 }

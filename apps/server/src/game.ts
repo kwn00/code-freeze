@@ -229,7 +229,7 @@ export class Game {
     const won = cleared >= WIN_WAVE;
     const kills = recordedKills(s);
     const report: RunReport = { name: this.name, map: s.map, won, cleared, lives: s.lives, kills, towers: boardTowersOf(s), deck: deckIndexOf(s.deck), time: Math.round(recordedTime(s)), simSeconds: s.time, wallSeconds: (now - this.startedAt) / 1000 };
-    const reason = s.status === 'lost' ? 'lost' : 'retired';
+    const reason = s.status === 'lost' ? (s.oom ? 'oom' : 'lost') : 'retired';
     const state = this.state;
     this.record(report)
       .catch(() => null)

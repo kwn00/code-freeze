@@ -198,7 +198,7 @@ $('btn-version').textContent = `v${APP_VERSION} · 새 소식`;
 const nameInput = $<HTMLInputElement>('name-input');
 nameInput.maxLength = NAME_MAX_LEN;
 nameInput.value = store('cf-name') ?? '';
-const titlePicker = new MapPicker($('map-pick'), $('map-info'), 5, EMPTY.map);
+const titlePicker = new MapPicker($('map-pick'), $('map-info'), 4, EMPTY.map);
 titlePicker.onChange = (map) => {
   rememberMap(map);
   // 잠든 서버에 연결하는 동안 바꿨으면, 다시 시도하는 연결은 바꾼 맵으로 새 판을 만든다
@@ -1087,6 +1087,10 @@ function handleEvents(now: number, s: ViewState | null): void {
         break;
       case 'shed':
         audio.play('slam');
+        break;
+      case 'oom':
+        // 고리 맵에서 버그가 한도를 넘었다 (4.0.0). 바로 뒤에 lost 가 와서 소리는 그쪽에서
+        showBanner(`💥 OOM Killed\n버그가 ${e.count} 마리로 한도를 넘었어요`, 'bad', 2400);
         break;
       case 'lost':
         audio.play('lost');
