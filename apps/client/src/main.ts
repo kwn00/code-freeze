@@ -26,6 +26,7 @@ import {
   newGame,
   isCleanName,
   isDeck,
+  isLegend,
   isMapId,
   isOver,
   mergePartners,
@@ -46,7 +47,7 @@ import {
   type Tower,
   type TowerId,
 } from '@code-freeze/shared';
-import { tierColor } from './art';
+import { towerColor } from './art';
 import { Audio } from './audio';
 import { DeckPicker } from './deckpick';
 import { DECK_KEY, auditInfo, buffedBy, deckHint, installInfo, slotInfos, sortDeck, storedDeck, type InstallBlock } from './kit';
@@ -440,8 +441,8 @@ function refreshUi(): void {
     const up = i >= 0 ? (s.ups[i] ?? 0) : 0;
     const star = document.createElement('span');
     star.className = 'tp-star';
-    star.textContent = starText(t.level);
-    star.style.color = tierColor(t.level);
+    star.textContent = isLegend(t.kind) ? '전설' : starText(t.level);
+    star.style.color = towerColor(t.kind, t.level);
     const parts: (string | Node)[] = [`${def.icon} ${def.name} `, star];
     if (up > 0) {
       const u = document.createElement('span');

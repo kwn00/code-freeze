@@ -6,6 +6,7 @@ import {
   DEFAULT_DECK,
   MAX_STAR,
   ROWS,
+  DECK_TOWER_IDS,
   TOWER_IDS,
   UPDATE,
   deckIndexOf,
@@ -19,7 +20,7 @@ import {
 } from '@code-freeze/shared';
 import { View, checkEvent, checkKit, checkSnapshot, towerOfRow } from './view';
 
-const deck5: TowerId[] = TOWER_IDS.slice(-DECK_SIZE) as TowerId[];
+const deck5: TowerId[] = DECK_TOWER_IDS.slice(-DECK_SIZE) as TowerId[];
 
 function game(deck: readonly TowerId[] = deck5): State {
   const s = newGame(undefined, deck);
@@ -67,7 +68,7 @@ test('package.json 상태(kit): 서버가 보낸 모양을 확인하고 도구 i
     'kit',
     { ...k, deck: k.deck.slice(1) },
     { ...k, deck: [k.deck[0], ...k.deck.slice(0, -1)] }, // 겹침
-    { ...k, deck: [...k.deck.slice(0, -1), TOWER_IDS.length] },
+    { ...k, deck: [...k.deck.slice(0, -1), DECK_TOWER_IDS.length] },
     { ...k, ups: k.ups.slice(1) },
     { ...k, ups: [UPDATE.costs.length + 1, 0, 0, 0, 0] },
     { ...k, ups: [-1, 0, 0, 0, 0] },
@@ -137,7 +138,7 @@ test('도구: 틀린 줄과 같은 칸에 겹친 줄은 버린다', () => {
 });
 
 test('새 일(install · merge · wave_clear 의 payout)은 칸 · 종류 · ★ 를 확인하고 쓴다', () => {
-  const kind = TOWER_IDS[0]!;
+  const kind = DECK_TOWER_IDS[0]!;
   assert.deepEqual(checkEvent({ t: 'install', col: 1, row: 2, kind }), { t: 'install', col: 1, row: 2, kind });
   assert.equal(checkEvent({ t: 'install', col: COLS, row: 2, kind }), null);
   assert.equal(checkEvent({ t: 'install', col: 1, row: 2, kind: 'rm_rf' }), null);
@@ -158,7 +159,7 @@ test('새 일(install · merge · wave_clear 의 payout)은 칸 · 종류 · ★
 test('상태의 틀린 일은 버리고 맞는 일만 쌓는다', () => {
   const s = game();
   const v = new View();
-  v.push(snap(s, { events: [{ t: 'install', col: 1, row: 1, kind: TOWER_IDS[0]! }, { t: 'merge', col: 1, row: 1, col2: 2, row2: 2, kind: TOWER_IDS[0]!, level: 9 }] as Snapshot['events'] }), 0);
+  v.push(snap(s, { events: [{ t: 'install', col: 1, row: 1, kind: DECK_TOWER_IDS[0]! }, { t: 'merge', col: 1, row: 1, col2: 2, row2: 2, kind: DECK_TOWER_IDS[0]!, level: 9 }] as Snapshot['events'] }), 0);
   assert.deepEqual(
     v.events.map((e) => e.t),
     ['install'],

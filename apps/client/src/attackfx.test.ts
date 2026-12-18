@@ -4,6 +4,7 @@ import {
   MAP_IDS,
   TOWERS,
   TOWER_IDS,
+  DECK_TOWER_IDS,
   ULIMIT,
   canBuildAt,
   install,
@@ -307,8 +308,8 @@ test('화면이 타는 박자: 방화벽은 0.3초보다 자주 번쩍이지 않
 test('도구의 움찔: 공격하는 도구마다 장면이 있고, 길이 안에서만, 같은 도구는 guard 안에 다시 움찔하지 않는다', () => {
   for (const id of TOWER_IDS) {
     const spec = TELLS[id];
-    if (id === 'bounty') {
-      assert.equal(spec, undefined, '바운티는 박자 없이 반짝인다');
+    if (id === 'bounty' || id === 'zerotrust') {
+      assert.equal(spec, undefined, `${id}: 박자 없이 반짝인다 (바운티 · 제로 트러스트)`);
       continue;
     }
     assert.ok(spec, `${id} 움찔`);
@@ -424,7 +425,7 @@ test('실제 시뮬레이션의 일로: 빔 · 얼림 · 밀치기는 모두 묶
   const rng = seededRng(3);
   for (let i = 0; i < ULIMIT; i++) install(s, rng);
   s.towers.forEach((t, i) => {
-    t.kind = TOWER_IDS[i % TOWER_IDS.length]!;
+    t.kind = DECK_TOWER_IDS[i % DECK_TOWER_IDS.length]!;
     t.level = 0;
   });
   // 버그가 도구들 사이까지 들어오는 웨이브 (탄 · 밀치기 · 되돌리기가 모두 나온다)

@@ -12,7 +12,7 @@ import {
   ROWS,
   START_MONEY,
   TOWERS,
-  TOWER_IDS,
+  DECK_TOWER_IDS, TOWER_IDS,
   ULIMIT,
   UPDATE,
   canBuildAt,
@@ -47,7 +47,7 @@ type Ranked = { rank: number | null; best: number | null } | null;
 /** 기본 package.json 의 도구 번호 */
 const DECK_IX = deckIndexOf(DEFAULT_DECK);
 /** 가장 큰 번호 DECK_SIZE 개 (새 도구 coffee·bounty 가 들어 있다) */
-const TOP_IX = TOWER_IDS.map((_, i) => i).slice(-DECK_SIZE);
+const TOP_IX = DECK_TOWER_IDS.map((_, i) => i).slice(-DECK_SIZE);
 
 function setup(record: (r: RunReport) => Promise<Ranked> = async () => null, opts: { map?: MapId; deck?: readonly TowerId[]; rng?: Rng } = {}) {
   const out: ServerMsg[] = [];
@@ -93,7 +93,7 @@ test('클라이언트는 의도만 보내고, 돈과 무엇이 나올지는 서�
   assert.equal(last().towers.length, 1);
   const [id, kind, col, row, level] = last().towers[0]!;
   assert.deepEqual([col, row, level], [spot[0], spot[1], 0], '칸을 주지 않으면 서버가 고른 다음 자리에 ★1');
-  assert.ok(DEFAULT_DECK.includes(TOWER_IDS[kind]!), 'package.json 의 도구');
+  assert.ok(DEFAULT_DECK.includes(DECK_TOWER_IDS[kind]!), 'package.json 의 도구');
   assert.equal(g.state.towers[0]!.id, id);
   // 길 위, 이미 깐 칸은 서버가 무시한다
   const path = blockedCell(g.state);
@@ -226,7 +226,7 @@ test('3.0.0: git merge · git mv · npm update · npm uninstall 을 서버가 �
   g.tick(0);
   assert.equal(s.money, m0 - updateCost(0)!);
   assert.deepEqual(last().kit?.ups, DEFAULT_DECK.map((_, i) => (i === 2 ? 1 : 0)));
-  const outside = TOWER_IDS.find((k) => !DEFAULT_DECK.includes(k))!;
+  const outside = DECK_TOWER_IDS.find((k) => !DEFAULT_DECK.includes(k))!;
   g.handle({ t: 'update', kind: outside });
   assert.equal(s.money, m0 - updateCost(0)!);
   for (let i = 0; i < UPDATE.costs.length + 3; i++) g.handle({ t: 'update', kind: up });
@@ -314,7 +314,7 @@ test('3.0.0: 아무 순서로 명령을 보내도 웨이브 사이에는 SP 가 
           g.handle({ t: 'move', id: anyId(), col: rnd(COLS), row: rnd(ROWS) });
           break;
         case 5:
-          g.handle({ t: 'update', kind: TOWER_IDS[rnd(TOWER_IDS.length)]! });
+          g.handle({ t: 'update', kind: DECK_TOWER_IDS[rnd(DECK_TOWER_IDS.length)]! });
           break;
         case 6:
           g.handle({ t: 'uninstall', id: anyId() });
@@ -575,10 +575,10 @@ test('3.0.0 리더보드: package.json 이 틀린 기록은 남기지 않고, �
   const bad: unknown[] = [
     [],
     DECK_IX.slice(0, -1),
-    [...DECK_IX, TOWER_IDS.findIndex((_, i) => !DECK_IX.includes(i))],
+    [...DECK_IX, DECK_TOWER_IDS.findIndex((_, i) => !DECK_IX.includes(i))],
     [DECK_IX[0], ...DECK_IX.slice(0, -1)],
     [-1, ...rest],
-    [TOWER_IDS.length, ...rest],
+    [DECK_TOWER_IDS.length, ...rest],
     [0.5, ...rest],
     [...DEFAULT_DECK],
     DECK_IX.map(String),

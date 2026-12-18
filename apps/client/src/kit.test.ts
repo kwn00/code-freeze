@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   DECK_SIZE,
   DEFAULT_DECK,
-  TOWER_IDS,
+  DECK_TOWER_IDS, TOWER_IDS,
   TOWERS,
   ULIMIT,
   UPDATE,
@@ -28,9 +28,9 @@ function place(s: State, kind: TowerId, level = 0, at?: [number, number]): numbe
   return id;
 }
 
-const other = (deck: readonly TowerId[]): TowerId => TOWER_IDS.find((k) => !deck.includes(k))!;
+const other = (deck: readonly TowerId[]): TowerId => DECK_TOWER_IDS.find((k) => !deck.includes(k))!;
 
-test('package.json 은 도구 순서(TOWER_IDS)로 정렬해 둔다', () => {
+test('package.json 은 도구 순서(DECK_TOWER_IDS)로 정렬해 둔다', () => {
   const rev = [...DEFAULT_DECK].reverse();
   assert.deepEqual(sortDeck(rev), sortDeck(DEFAULT_DECK));
   const s = sortDeck(rev);
@@ -38,7 +38,7 @@ test('package.json 은 도구 순서(TOWER_IDS)로 정렬해 둔다', () => {
 });
 
 test('남겨 둔 package.json: 맞는 모양만 쓰고, 없거나 틀리면 기본 덱', () => {
-  const custom = TOWER_IDS.slice(-DECK_SIZE);
+  const custom = DECK_TOWER_IDS.slice(-DECK_SIZE);
   assert.deepEqual(storedDeck(JSON.stringify(custom)), sortDeck(custom));
   assert.deepEqual(storedDeck(JSON.stringify([...custom].reverse())), sortDeck(custom), '순서는 정렬해서');
   const dflt = sortDeck(DEFAULT_DECK);
@@ -62,14 +62,14 @@ test('남겨 둔 package.json: 맞는 모양만 쓰고, 없거나 틀리면 기�
 
 test('고르기: 누르면 넣고 빼고, DECK_SIZE 개가 차면 더 넣지 않고 알린다', () => {
   let deck: TowerId[] = [];
-  for (const k of TOWER_IDS.slice(0, DECK_SIZE)) {
+  for (const k of DECK_TOWER_IDS.slice(0, DECK_SIZE)) {
     const r = toggleDeck(deck, k);
     assert.equal(r.full, false);
     deck = r.deck;
   }
   assert.equal(deck.length, DECK_SIZE);
   assert.ok(isDeck(deck));
-  const extra = TOWER_IDS[DECK_SIZE]!;
+  const extra = DECK_TOWER_IDS[DECK_SIZE]!;
   const r = toggleDeck(deck, extra);
   assert.equal(r.full, true);
   assert.deepEqual(r.deck, deck, '가득 차면 그대로');
@@ -149,7 +149,7 @@ test('package.json 칸: 덱 순서, 강화 단계 · 다음 값 · 누를 수 �
 });
 
 test('버그 바운티가 웨이브마다 주는 SP: ★ 의 payout × npm update 배수 (서버와 같은 계산)', () => {
-  const bank = TOWER_IDS.find((k) => TOWERS[k].attack === 'bank')!;
+  const bank = DECK_TOWER_IDS.find((k) => TOWERS[k].attack === 'bank')!;
   const deck = sortDeck([bank, ...DEFAULT_DECK.filter((k) => k !== bank)].slice(0, DECK_SIZE));
   const s = newGame(undefined, deck);
   for (const [lv, def] of TOWERS[bank].levels.entries()) assert.equal(payoutOf(s, { kind: bank, level: lv }), def.payout);
@@ -160,9 +160,9 @@ test('버그 바운티가 웨이브마다 주는 SP: ★ 의 payout × npm updat
 });
 
 test('고른 커피 머신이 빠르게 해 주는 도구: 사거리 안의 공격하는 도구 (자기 · 커피 · 바운티 빼고)', () => {
-  const buff = TOWER_IDS.find((k) => TOWERS[k].attack === 'buff')!;
-  const bank = TOWER_IDS.find((k) => TOWERS[k].attack === 'bank')!;
-  const attackers = TOWER_IDS.filter((k) => k !== buff && k !== bank);
+  const buff = DECK_TOWER_IDS.find((k) => TOWERS[k].attack === 'buff')!;
+  const bank = DECK_TOWER_IDS.find((k) => TOWERS[k].attack === 'bank')!;
+  const attackers = DECK_TOWER_IDS.filter((k) => k !== buff && k !== bank);
   const deck = sortDeck([buff, bank, ...attackers.slice(0, DECK_SIZE - 2)]);
   const s = newGame(undefined, deck);
   const range = TOWERS[buff].levels[0]!.range;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type { IncomingMessage } from 'node:http';
 import { test } from 'node:test';
-import { DECK_SIZE, MAP_IDS, MAX_CLIENT_MSG_BYTES, PROTOCOL_VERSION, TOWER_IDS, parseClientMsg } from '@code-freeze/shared';
+import { DECK_SIZE, MAP_IDS, MAX_CLIENT_MSG_BYTES, PROTOCOL_VERSION, DECK_TOWER_IDS, parseClientMsg } from '@code-freeze/shared';
 import { IpLimiter, TokenBucket, issueSession, parseClientIpOptions, pathnameOf, resolveClientIp, verifySession } from './security';
 
 function req(headers: Record<string, string | string[]>, remoteAddress = '10.0.0.9'): IncomingMessage {
@@ -123,7 +123,7 @@ test('세션 토큰: uuid.만료시각(13자리).서명(43자) 모양이고 hell
 test('3.0.0: 실제 서버 토큰으로 만든 가장 긴 hello (12자 이름 + 가장 긴 맵·package.json, 또는 이어 하기 키)도 메시지 크기 한도 안이다', () => {
   const { token } = issueSession();
   const map = [...MAP_IDS].sort((a, b) => b.length - a.length)[0]!;
-  const deck = TOWER_IDS.map((_, i) => i).slice(-DECK_SIZE);
+  const deck = DECK_TOWER_IDS.map((_, i) => i).slice(-DECK_SIZE);
   for (const name of ['가'.repeat(12), '𠀀'.repeat(12)])
     for (const msg of [
       { t: 'hello', v: PROTOCOL_VERSION, token, name, map, deck },

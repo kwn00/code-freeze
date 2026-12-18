@@ -16,7 +16,7 @@ import {
   ROWS,
   START_MONEY,
   TOWERS,
-  TOWER_IDS,
+  DECK_TOWER_IDS,
   ULIMIT,
   UPDATE,
   installCost,
@@ -73,9 +73,9 @@ function enemy(s: State, kind: EnemyId, dist: number, hp: number, stuck = false)
   return e;
 }
 
-/** kinds 를 앞에 넣은 package.json (나머지는 TOWER_IDS 앞에서부터 채운다) */
+/** kinds 를 앞에 넣은 package.json (나머지는 DECK_TOWER_IDS 앞에서부터 채운다) */
 function deckWith(...kinds: TowerId[]): TowerId[] {
-  return [...kinds, ...TOWER_IDS.filter((k) => !kinds.includes(k))].slice(0, DECK_SIZE);
+  return [...kinds, ...DECK_TOWER_IDS.filter((k) => !kinds.includes(k))].slice(0, DECK_SIZE);
 }
 
 /** 웨이브 중인 판 (끝나지 않게 먼 뒤에 버그 하나를 걸어 둔다) */
@@ -114,7 +114,7 @@ function beams(s: State, kind: TowerId, seconds: number): number {
 const sorted = (kinds: readonly TowerId[]): TowerId[] => [...kinds].sort();
 const key = ([c, r]: Cell): string => `${c},${r}`;
 /** 공격하는 도구 (커피 머신·버그 바운티가 아닌 것) */
-const ATTACKERS = TOWER_IDS.filter((k) => TOWERS[k].attack !== 'buff' && TOWERS[k].attack !== 'bank');
+const ATTACKERS = DECK_TOWER_IDS.filter((k) => TOWERS[k].attack !== 'buff' && TOWERS[k].attack !== 'bank');
 /** main 맵에서: 도구 자리 (0,1) 과 바로 옆 길 칸 (1,1) 의 가운데 (길 위 거리 2). 모든 공격 도구의 사거리 안 */
 const SPOT: Cell = [0, 1];
 const LANE_DIST = 2;
@@ -122,7 +122,7 @@ const LANE_DIST = 2;
 // ── package.json ───────────────────────────────
 
 test('도구는 모두 ★1~★MAX_STAR 수치가 있고, 커피 머신은 모든 ★ 에 빠르게, 버그 바운티는 모든 ★ 에 SP 가 있다', () => {
-  for (const k of TOWER_IDS) assert.equal(TOWERS[k].levels.length, MAX_STAR, k);
+  for (const k of DECK_TOWER_IDS) assert.equal(TOWERS[k].levels.length, MAX_STAR, k);
   for (const lv of TOWERS.coffee.levels) assert.ok((lv.haste ?? 0) > 0 && lv.range >= 1);
   for (const lv of TOWERS.bounty.levels) assert.ok((lv.payout ?? 0) > 0);
   assert.equal(TOWERS.coffee.attack, 'buff');
@@ -145,7 +145,7 @@ test('새 판: package.json 을 고르지 않으면 DEFAULT_DECK. 강화 단계�
 });
 
 test('새 판: 고른 package.json 을 그대로 쓴다 (새 도구 커피 머신·버그 바운티도)', () => {
-  const deck = TOWER_IDS.slice(-DECK_SIZE);
+  const deck = DECK_TOWER_IDS.slice(-DECK_SIZE);
   assert.ok(deck.includes('coffee') && deck.includes('bounty'));
   for (const map of MAP_IDS) {
     const s = newGame(map, deck);
@@ -164,7 +164,7 @@ test('새 판: 틀린 package.json 은 받지 않는다 (같은 도구 둘, 개�
   const bad: unknown[][] = [
     [ok[0], ...ok.slice(0, DECK_SIZE - 1)], // 같은 도구 둘
     ok.slice(0, DECK_SIZE - 1), // 모자람
-    TOWER_IDS.slice(0, DECK_SIZE + 1), // 넘침
+    DECK_TOWER_IDS.slice(0, DECK_SIZE + 1), // 넘침
     [],
     [...ok.slice(0, DECK_SIZE - 1), 'npm'], // 모르는 도구
     [...ok.slice(0, DECK_SIZE - 1), undefined],
@@ -375,7 +375,7 @@ test('spotOrder: 맵마다 늘 같은 순서이고, 지을 수 있는 맵 안의
 // ── 주머니 ─────────────────────────────────────
 
 test('주머니: 시드가 무엇이든 DECK_SIZE 번 깔 때마다 package.json 의 도구가 꼭 한 번씩 나온다 (지워도 주머니는 그대로)', () => {
-  for (const deck of [[...DEFAULT_DECK], TOWER_IDS.slice(-DECK_SIZE)]) {
+  for (const deck of [[...DEFAULT_DECK], DECK_TOWER_IDS.slice(-DECK_SIZE)]) {
     for (let seed = 1; seed <= 40; seed++) {
       const s = newGame('main', deck);
       s.money = 1e9;
@@ -500,7 +500,7 @@ test('git merge: 같은 도구 · 같은 ★ 둘 → ★ 하나 높은 도구 �
 });
 
 test('git merge: 결과 종류는 package.json 의 도구 중 rng 가 고른 것 (같은 종류를 포함해 어느 도구든 나올 수 있다)', () => {
-  for (const deck of [[...DEFAULT_DECK], TOWER_IDS.slice(-DECK_SIZE)]) {
+  for (const deck of [[...DEFAULT_DECK], DECK_TOWER_IDS.slice(-DECK_SIZE)]) {
     for (let i = 0; i < DECK_SIZE; i++) {
       const s = newGame('main', deck);
       const a = place(s, deck[0]!, 2, 0);
@@ -645,7 +645,7 @@ test('npm update: package.json 의 도구만, UPDATE.costs 순서대로 값을 �
   // package.json 에 없는 도구는 돈이 넉넉해도 못 올린다 (어느 칸의 강화도 바뀌지 않는다)
   const fresh = newGame();
   fresh.money = 1e9;
-  for (const k of TOWER_IDS.filter((x) => !fresh.deck.includes(x))) {
+  for (const k of DECK_TOWER_IDS.filter((x) => !fresh.deck.includes(x))) {
     assert.equal(update(fresh, k), false, k);
     assert.equal(powerOf(fresh, k), 1);
   }
@@ -671,7 +671,7 @@ test('npm update: package.json 의 도구만, UPDATE.costs 순서대로 값을 �
     // 뒤의 종류는 아직 그대로
     for (const k of s.deck.slice(i + 1)) assert.equal(powerOf(s, k), 1);
   }
-  const outside = TOWER_IDS.find((k) => !s.deck.includes(k))!;
+  const outside = DECK_TOWER_IDS.find((k) => !s.deck.includes(k))!;
   const money = s.money;
   assert.equal(update(s, outside), false, 'package.json 에 없는 도구');
   assert.equal(update(s, 'nope' as TowerId), false);

@@ -161,10 +161,11 @@ export const UNINSTALL = { base: 15 };
  */
 export const AUDIT = { costScale: 0.6, perUse: 0.1, chance: [40, 40, 40, 30, 20] as readonly number[] };
 /**
- * 처음 하는 사람의 package.json (고르지 않으면 이것). 4.0.0 부터 조합법 하나(CI/CD 파이프라인: 테스트 · AI · revert)가 든다.
- * 3.x 의 기본 덱은 ['log', 'test', 'duck', 'ai', 'firewall'] (조합법이 없다)
+ * 처음 하는 사람의 package.json (고르지 않으면 이것). 3.x 와 같다 (조합법이 없다).
+ * 4.0.0 에서는 조합법 하나(CI/CD 파이프라인: 테스트 · AI · revert)가 드는 ['log', 'test', 'duck', 'ai', 'revert'] 로 바꾼다.
+ * 그 덱은 잘하는 봇이 4~5 스프린트 덜 가서, 밸런스를 다시 맞추는 PR (시즌 4 전환) 에서 함께 바꾼다
  */
-export const DEFAULT_DECK: readonly TowerId[] = ['log', 'test', 'duck', 'ai', 'revert'];
+export const DEFAULT_DECK: readonly TowerId[] = ['log', 'test', 'duck', 'ai', 'firewall'];
 
 /** package.json 에 넣을 수 있는 도구 (전설 도구는 넣지 못한다) */
 export type DeckTowerId = 'log' | 'duck' | 'test' | 'ai' | 'firewall' | 'regex' | 'freeze' | 'lb' | 'revert' | 'force' | 'coffee' | 'bounty';

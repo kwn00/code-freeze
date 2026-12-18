@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { boardTowersOf, deckIndexOf, deckOfIndex, isBoardTowers, kitOf, parseClientMsg, snapshotOf, towerRowsOf, type ClientMsg } from './protocol';
 import { sanitizeName } from './names';
-import { COLS, DECK_SIZE, DEFAULT_DECK, MAP_IDS, MAX_STAR, ROWS, TOWERS, TOWER_IDS, isDeckIndex } from './content';
+import { COLS, DECK_SIZE, DEFAULT_DECK, MAP_IDS, MAX_STAR, ROWS, TOWERS, DECK_TOWER_IDS, LEGEND_IDS, TOWER_IDS, isDeckIndex } from './content';
 import { MAX_CLIENT_MSG_BYTES, PROTOCOL_VERSION } from './constants';
 import { canMerge, install, merge, newGame } from './sim';
 import { seededRng } from './rng';
@@ -12,7 +12,7 @@ const parse = (o: unknown): ClientMsg | null => parseClientMsg(JSON.stringify(o)
 /** 올바른 package.json (번호): 0 부터 DECK_SIZE 개 */
 const DECK = Array.from({ length: DECK_SIZE }, (_, i) => i);
 /** 가장 큰 번호 DECK_SIZE 개 (메시지가 가장 길어지는 package.json) */
-const TOP_DECK = TOWER_IDS.map((_, i) => i).slice(-DECK_SIZE);
+const TOP_DECK = DECK_TOWER_IDS.map((_, i) => i).slice(-DECK_SIZE);
 const hello = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({ t: 'hello', v: PROTOCOL_VERSION, token: TOKEN, name: 'a', ...extra });
 
 test('올바른 의도만 받는다', () => {
@@ -138,8 +138,8 @@ test('3.0.0 git mv: 도구 id 와 맵 안의 칸', () => {
 });
 
 test('3.0.0 npm update: 아는 도구 이름만 받는다', () => {
-  for (const kind of TOWER_IDS) assert.deepEqual(parse({ t: 'update', kind }), { t: 'update', kind });
-  for (const kind of ['nuke', '', 'LOG', 'log ', '__proto__', 'constructor', 'toString', 0, TOWER_IDS.length - 1, null, true, ['log'], { id: 'log' }])
+  for (const kind of DECK_TOWER_IDS) assert.deepEqual(parse({ t: 'update', kind }), { t: 'update', kind });
+  for (const kind of ['nuke', '', 'LOG', 'log ', '__proto__', 'constructor', 'toString', 0, DECK_TOWER_IDS.length - 1, null, true, ['log'], { id: 'log' }, ...LEGEND_IDS])
     assert.equal(parse({ t: 'update', kind }), null, JSON.stringify(kind));
   assert.equal(parse({ t: 'update' }), null);
 });
@@ -189,7 +189,7 @@ test('3.0.0 package.json: 새 판(hello)·다시 시작(restart)에 서로 다�
     [DECK[0], ...DECK.slice(0, -1)], // 겹침
     DECK.map(() => 0),
     [-1, ...rest],
-    [TOWER_IDS.length, ...rest],
+    [DECK_TOWER_IDS.length, ...rest],
     [999, ...rest],
     [0.5, ...rest],
     [1.5, ...rest],
@@ -320,7 +320,10 @@ test('3.0.0: 도구 번호는 바뀌지 않는다 (순위표의 예전 기록이
   assert.deepEqual(TOWER_IDS.slice(0, 10), ['log', 'duck', 'test', 'ai', 'firewall', 'regex', 'freeze', 'lb', 'revert', 'force']);
   assert.equal(TOWER_IDS.indexOf('coffee'), 10);
   assert.equal(TOWER_IDS.indexOf('bounty'), 11);
-  for (const id of TOWER_IDS) assert.equal(TOWERS[id].levels.length, MAX_STAR, `${id} 는 ★1~★${MAX_STAR}`);
+  assert.deepEqual(TOWER_IDS.slice(12), [...LEGEND_IDS], '4.0.0 전설 도구는 그 뒤에');
+  assert.deepEqual(TOWER_IDS.slice(0, 12), [...DECK_TOWER_IDS]);
+  for (const id of DECK_TOWER_IDS) assert.equal(TOWERS[id].levels.length, MAX_STAR, `${id} 는 ★1~★${MAX_STAR}`);
+  for (const id of LEGEND_IDS) assert.equal(TOWERS[id].levels.length, 1, `${id} 는 한 단계뿐`);
   assert.deepEqual(deckOfIndex(deckIndexOf(DEFAULT_DECK)), [...DEFAULT_DECK]);
   assert.deepEqual(deckIndexOf(deckOfIndex(TOP_DECK)), TOP_DECK);
 });
@@ -330,9 +333,11 @@ test('순위표의 타워 목록: 시즌 2 의 기록(종류 0~9, 단계 0~3)도
   for (let k = 0; k < 10; k++) for (let l = 0; l < 4; l++) season2.push([k, l]);
   assert.ok(isBoardTowers(season2));
   assert.ok(isBoardTowers([]));
-  const season3 = TOWER_IDS.flatMap((_, k) => Array.from({ length: MAX_STAR }, (_, l): [number, number] => [k, l]));
+  const season3 = DECK_TOWER_IDS.flatMap((_, k) => Array.from({ length: MAX_STAR }, (_, l): [number, number] => [k, l]));
   assert.ok(isBoardTowers(season3));
-  for (const bad of [[[0, MAX_STAR]], [[TOWER_IDS.length, 0]], [[-1, 0]], [[0, -1]], [[0, 0.5]], [[0]], [[0, 0, 0]], [['log', 0]], 'x', null, {}, Array(COLS * ROWS + 1).fill([0, 0])])
+  const season4 = LEGEND_IDS.map((id): [number, number] => [TOWER_IDS.indexOf(id), 0]);
+  assert.ok(isBoardTowers([...season3, ...season4]), '4.0.0 전설 도구 (한 단계)');
+  for (const bad of [[[0, MAX_STAR]], [[TOWER_IDS.length, 0]], [[TOWER_IDS.indexOf('cicd'), 1]], [[-1, 0]], [[0, -1]], [[0, 0.5]], [[0]], [[0, 0, 0]], [['log', 0]], 'x', null, {}, Array(COLS * ROWS + 1).fill([0, 0])])
     assert.equal(isBoardTowers(bad), false, JSON.stringify(bad)?.slice(0, 40));
   // 판에서 만든 목록: 종류 순, 단계 높은 것부터
   const s = newGame('main', deckOfIndex(TOP_DECK));

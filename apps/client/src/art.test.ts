@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ENEMY_IDS, MAX_STAR, TOWER_IDS } from '@code-freeze/shared';
+import { DECK_TOWER_IDS, ENEMY_IDS, LEGEND_IDS, MAX_STAR, TOWER_IDS } from '@code-freeze/shared';
 import {
   ENEMY_ART,
   PAL,
@@ -21,6 +21,9 @@ import {
   starBadge,
   tierArt,
   tierColor,
+  towerColor,
+  legendBadge,
+  LEGEND_DESK_CHAR,
 } from './art';
 import { tellFrame } from './attackfx';
 
@@ -74,7 +77,7 @@ test('★ 등급 색: ★ 마다 하나씩, 팔레트의 색이고 서로 다르
 });
 
 test('★ 별로 도구 책상 색만 바뀐다 (크기와 나머지는 그대로)', () => {
-  for (const id of TOWER_IDS) {
+  for (const id of DECK_TOWER_IDS) {
     const art = TOWER_ART[id];
     const tops = new Set<string>();
     for (let lv = 0; lv < MAX_STAR; lv++) {
@@ -180,4 +183,18 @@ test('공격 장면 (도구 위에 덧그림): 도구마다 있고, 14×16, 책�
       assert.ok(painted > 0, `${id} 장면 ${n} 이 비었다`);
     });
   }
+});
+
+test('전설 도구 (4.0.0): 책상은 주황 하나뿐 (★ 색과 겹치지 않는다), 표시는 ★ 대신 왕관', () => {
+  assert.ok(!TIER_CHARS.includes(LEGEND_DESK_CHAR), '★ 색이 아닌 색');
+  for (const id of LEGEND_IDS) {
+    const art = TOWER_ART[id];
+    assert.ok(art.at(-2)!.includes(LEGEND_DESK_CHAR), `${id}: 주황 책상`);
+    assert.deepEqual(tierArt(art, 3), art, `${id}: ★ 색으로 다시 칠하지 않는다`);
+    assert.equal(towerColor(id, 5), PAL[LEGEND_DESK_CHAR]);
+  }
+  assert.equal(towerColor('log', 2), tierColor(2));
+  const badge = legendBadge();
+  wellFormed('legend badge', badge);
+  assert.equal(badge.length, starBadge(0).length, '★ 표시와 같은 높이');
 });
