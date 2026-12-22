@@ -181,6 +181,18 @@ export class Leaderboard {
     return true;
   }
 
+  /** 판을 남기고, 이 판을 더하기 전의 내 최고 스프린트(prev)를 함께 돌려준다 (4.2.0). 남기지 않은 판이면 null */
+  recordWithPrev(r: RunReport, now = Date.now()): (RecordedRank & { prev: number | null }) | null {
+    const prev = this.topCleared(r.name, r.map);
+    const got = this.record(r, now);
+    return got && { ...got, prev };
+  }
+
+  /** 이 맵에서 이 닉네임의 지금까지 최고 스프린트 (4.2.0. 없거나 아직 불러오지 못했으면 null). DB 에 묻지 않는다 */
+  topCleared(name: string, map: MapId): number | null {
+    return this.ready ? (this.board(map).bests.get(name)?.cleared ?? null) : null;
+  }
+
   private bestList(b: Board): RunRecord[] {
     return [...b.bests.values()].sort(compareRuns).slice(0, BOARD_SIZE);
   }

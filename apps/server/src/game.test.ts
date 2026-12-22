@@ -28,6 +28,7 @@ import {
   nextSpot,
   seededRng,
   uninstallValue,
+  isOver,
   updateCost,
   type Cell,
   type GameEvent,
@@ -43,7 +44,7 @@ import {
 import { Game, GameManager, secureRng, type RunReport } from './game';
 import { Leaderboard, MemoryStore, compareRuns, isValidEntry } from './leaderboard';
 
-type Ranked = { rank: number | null; best: number | null } | null;
+type Ranked = { rank: number | null; best: number | null; prev: number | null } | null;
 /** 기본 package.json 의 도구 번호 */
 const DECK_IX = deckIndexOf(DEFAULT_DECK);
 /** 가장 큰 번호 DECK_SIZE 개 (새 도구 coffee·bounty 가 들어 있다) */
@@ -495,10 +496,55 @@ test('3.0.0: 다시 시작하면 같은 package.json, 고르면 그것으로. �
   assert.deepEqual(out2.find((m): m is Snapshot => m.t === 'state')!.kit, kitOf(g.state));
 });
 
+test('4.2.0: 진 판의 결과에만 장애 보고서를, 이전 최고가 있으면 prev 를 싣는다. 기록(RunReport)은 그대로', async () => {
+  const reports: RunReport[] = [];
+  const { g, out } = setup(async (r) => (reports.push(r), { rank: 2, best: null, prev: 9 }));
+  // 도구 없이: 첫 스프린트에 깎이고, 그다음에 진다
+  for (let w = 0; w < 5 && !isOver(g.state); w++) {
+    g.handle({ t: 'wave' });
+    for (let k = 0; k < 90_000 && g.state.status === 'wave'; k++) g.tick(0);
+  }
+  assert.equal(g.state.status, 'lost');
+  await settle();
+  const res = out.find((m) => m.t === 'result');
+  assert.ok(res && res.t === 'result');
+  assert.equal(res.result.prev, 9);
+  assert.ok(res.result.loss!.from < 20 && res.result.loss!.before, '앞 스프린트에서 이미 깎였다');
+  assert.ok(res.result.loss!.leaks.length >= 1);
+  assert.ok(!('loss' in reports[0]!) && !('prev' in reports[0]!), '저장되는 기록에는 없다');
+  assert.ok(out.every((m) => m.t !== 'state' || !('loss' in m)), '상태 메시지에도 없다');
+});
+
+test('4.2.0: 내 최고 스프린트는 불러온 뒤에만, 그 맵의 같은 닉네임 것만', async () => {
+  const lb = new Leaderboard(new MemoryStore(), 4);
+  const run = (name: string, map: 'main' | 'loop', cleared: number): void => void lb.record({ map, name, won: false, cleared, lives: 0, kills: 1, time: 10, simSeconds: 10, wallSeconds: 10, towers: [], deck: DECK_IX });
+  run('가', 'main', 12);
+  assert.equal(lb.topCleared('가', 'main'), null, '아직 불러오지 못했으면 말하지 않는다');
+  await lb.init();
+  assert.equal(lb.topCleared('가', 'main'), 12);
+  run('가', 'main', 9);
+  assert.equal(lb.topCleared('가', 'main'), 12);
+  assert.equal(lb.topCleared('가', 'loop'), null);
+  assert.equal(lb.topCleared('나', 'main'), null);
+});
+
+test('4.2.0: prev 는 이 판을 더하기 전의 최고다 (새 최고를 세워도 옛 최고를 돌려준다). 남기지 않은 판이면 없다', async () => {
+  const lb = new Leaderboard(new MemoryStore(), 4);
+  await lb.init();
+  const run = (name: string, cleared: number): ReturnType<Leaderboard['recordWithPrev']> => lb.recordWithPrev({ map: 'main', name, won: false, cleared, lives: 0, kills: 1, time: 10, simSeconds: 10, wallSeconds: 10, towers: [], deck: DECK_IX });
+  assert.deepEqual(run('가', 5), { rank: 1, best: 1, prev: null });
+  assert.deepEqual(run('가', 12), { rank: 1, best: 1, prev: 5 });
+  assert.deepEqual(run('가', 9), { rank: 2, best: null, prev: 12 });
+  assert.equal(run('가', 0), null);
+  // 순위표(50등) 밖의 새 최고: 순위는 없어도 옛 최고는 있다
+  for (let i = 0; i < 50; i++) run(`고수${i}`, 25);
+  assert.deepEqual(run('가', 14), { rank: null, best: null, prev: 12 });
+});
+
 test('3.0.0: 기록(RunReport)에 그 판의 package.json 을 번호로(고른 순서대로) 남기고, 결과(RunResult)의 모양은 그대로', async () => {
   const deck = deckOfIndex([...TOP_IX].reverse());
   const reports: RunReport[] = [];
-  const { g, out } = setup(async (r) => (reports.push(r), { rank: 1, best: 1 }), { deck });
+  const { g, out } = setup(async (r) => (reports.push(r), { rank: 1, best: 1, prev: null }), { deck });
   const [a, b] = installPair(g);
   g.handle({ t: 'merge', id: a.id, other: b.id });
   g.state.wave = 3;
@@ -568,7 +614,7 @@ test('판이 끝나면 결과를 한 번만 남기고 보낸다 (웨이브를 �
   const reports: RunReport[] = [];
   const { g, out, events } = setup(async (r) => {
     reports.push(r);
-    return { rank: 1, best: 1 };
+    return { rank: 1, best: 1, prev: null };
   });
   g.handle({ t: 'wave' });
   for (let i = 0; i < 30 * 600 && g.state.status !== 'build'; i++) g.tick(i * 33);
@@ -762,7 +808,7 @@ test('0.2.0: 퇴근하면 막은 스프린트로 결과를 남긴다', async () 
   const reports: RunReport[] = [];
   const { g, out } = setup(async (r) => {
     reports.push(r);
-    return { rank: 3, best: 2 };
+    return { rank: 3, best: 2, prev: null };
   });
   g.state.wave = 33;
   g.handle({ t: 'retire' });
@@ -914,7 +960,7 @@ test('2.0.0: 서버가 뜰 때 사람별 최고 기록을 저장소에서 읽는
 test('2.1.0 맵: 판은 고른 맵으로 시작하고, 첫 상태에만 맵을 보내며, 다시 시작하면 고른 맵(없으면 같은 맵)으로', async () => {
   const out: ServerMsg[] = [];
   const reports: RunReport[] = [];
-  const g = new Game('맵', (m) => out.push(m), async (r) => (reports.push(r), { rank: 1, best: 1 }), 0, 'hotfix', undefined, seededRng(1));
+  const g = new Game('맵', (m) => out.push(m), async (r) => (reports.push(r), { rank: 1, best: 1, prev: null }), 0, 'hotfix', undefined, seededRng(1));
   assert.equal(g.state.map, 'hotfix');
   g.tick(0);
   const snaps = (): Snapshot[] => out.filter((m): m is Snapshot => m.t === 'state');

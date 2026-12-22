@@ -123,7 +123,7 @@ body {
   flex: 1;
   min-height: 0;
 }
-.stage canvas {
+.stage > canvas {
   position: absolute;
   inset: 0;
   display: block;
@@ -200,6 +200,87 @@ body {
 }
 .coach__off:focus-visible {
   outline: var(--px) solid var(--yellow);
+}
+
+/*
+ * 다음 스프린트 카드 (4.2.0): 무대 아래쪽에 겹친다 (독과 맵의 크기는 그대로). 알림(.banner)과 안내(.coach)보다 위.
+ * 버그가 많은 스프린트는 안에서 굴린다
+ */
+.next-card {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  width: min(380px, calc(100% - 16px));
+  max-height: calc(100% - 16px);
+  padding: 6px 4px 8px 10px;
+  background: var(--bg);
+  box-shadow: 0 0 0 var(--px) var(--line), 0 0 0 calc(var(--px) * 2) var(--cyan);
+}
+.next-card__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.next-card__title {
+  flex: 1;
+  margin: 0;
+  font-size: 12px;
+  font-weight: normal;
+  line-height: 24px;
+  color: var(--cyan);
+}
+.next-card__list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0 6px 0 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.next-card__row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: center;
+  padding: 4px 0;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.next-card__art {
+  grid-row: 1 / 4;
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+.next-card__row > :not(.next-card__art) {
+  grid-column: 2;
+}
+.next-card__row b {
+  font-weight: normal;
+}
+.next-card__row.is-boss b {
+  color: var(--red);
+}
+.next-card__row span {
+  color: var(--yellow);
+}
+.next-card__row small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.next-card__note {
+  margin: 4px 6px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.next-card__note:empty {
+  display: none;
 }
 
 /* ── 아래 독 ── */
@@ -592,11 +673,46 @@ body {
   color: var(--green);
 }
 #result-text {
-  margin: 0 0 14px;
+  margin: 0 0 10px;
+}
+/* 장애 보고서 (4.2.0): 졌을 때만. 결과 글 아래 두세 줄 */
+.loss {
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: left;
+}
+.loss[hidden] {
+  display: none;
 }
 
-
+/*
+ * 안내 줄은 버튼 안에 있다 (4.2.0): 웨이브 사이에 누르면 다음 스프린트 카드. 높이는 글 한 줄(16px) 그대로 두고,
+ * 누르는 자리만 위아래로 8px 넓힌다 (독의 위 여백과 칸 사이가 꼭 8px 이라 맵 · 칸을 덮지 않는다)
+ */
+.dock__next {
+  display: block;
+  min-width: 0;
+  margin: -8px 0;
+  padding: 8px 0;
+  font: inherit;
+  text-align: inherit;
+  background: none;
+  border: 0;
+  cursor: default;
+  touch-action: manipulation;
+}
+.dock__next.can-peek {
+  cursor: pointer;
+}
+.dock__next:focus-visible {
+  outline: var(--px) solid var(--yellow);
+  outline-offset: -4px;
+}
 .dock__hint {
+  display: block;
   margin: 0;
   font-size: 11px;
   line-height: 16px;
@@ -953,11 +1069,13 @@ body {
    * 안내 줄은 글 길이와 상관없이 같은 폭 (2.2.0). 글 폭을 따르면 긴 설명(git push --force)을 고를 때 타워 줄이 좁아져
    * 칸 수가 10 → 5 로 바뀌고, 독이 높아져 맵이 작아진다 (1024 · 1100px 폭). 좁으면 네 줄까지 꺾는다 (독 높이를 넘지 않는다)
    */
-  .dock__hint {
+  .dock__next {
     flex: 0 1 180px;
-    min-width: 0;
-    height: auto;
     align-self: center;
+    margin: 0;
+  }
+  .dock__hint {
+    height: auto;
     white-space: normal;
     display: -webkit-box;
     -webkit-box-orient: vertical;
@@ -1047,10 +1165,13 @@ body {
     width: auto;
   }
   /* 오른쪽 칸은 세로로 넉넉하다: 안내 줄을 두 줄까지 (맵은 왼쪽에 화면 높이로 맞춰서 크기가 바뀌지 않는다) */
-  .dock__hint {
+  .dock__next {
     flex: none;
-    height: 32px;
     align-self: stretch;
+    margin: -8px 0;
+  }
+  .dock__hint {
+    height: 32px;
     white-space: normal;
     display: -webkit-box;
     -webkit-box-orient: vertical;
@@ -1127,10 +1248,6 @@ body {
   /* 오른쪽 칸의 맵 다섯: 가장 긴 이름(/dev/null)이 잘리지 않게 사이를 조금 좁힌다 (568px 폭) */
   .panel--result .map-pick {
     gap: 4px;
-  }
-  .panel--result .map-pick--small .map-pick__opt {
-    padding-left: 2px;
-    padding-right: 2px;
   }
 }
 /* 보통 세로 폰 (3.0.0: package.json 고르기가 생겨 길어졌다): 꾸밈 그림을 빼서 시작 버튼이 첫 화면에 들어오게 */
@@ -1239,8 +1356,8 @@ body {
 }
 .map-pick {
   display: grid;
-  /* 맵 5개(4.0.0)가 320px 폭에서도 한 줄에 (두 줄이 되면 시작 버튼이 첫 화면 밖으로 밀린다). 320px 폭의 안쪽은 250px 쯤: 44×5 + 6×4 = 244 */
-  grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+  /* 맵 5개(4.0.0)가 어느 폭에서도 한 줄에 (두 줄이 되면 시작 · 다시 하기 버튼이 첫 화면 밖으로 밀린다) */
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 6px;
   padding: var(--px);
 }
@@ -1251,7 +1368,7 @@ body {
   gap: 4px;
   min-width: 0;
   min-height: 44px;
-  padding: 6px 4px 4px;
+  padding: 6px 0 4px;
   font: inherit;
   font-size: 11px;
   color: var(--muted);
@@ -1265,6 +1382,9 @@ body {
   transform: translateY(1px);
 }
 .map-pick__opt.is-on {
+  /* 사이가 좁은 곳에서도 옆 칸이 테두리를 덮지 않게 */
+  position: relative;
+  z-index: 1;
   color: var(--text);
   background: #3d4a3f;
   box-shadow: 0 0 0 var(--px) var(--line), 0 0 0 calc(var(--px) * 2) var(--green);
@@ -1285,19 +1405,22 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.map-pick__opt.is-on .map-pick__name::before {
-  content: '* ';
-  color: var(--green);
-}
-/* 좁은 곳 (320px 폭, 가로 폰): 맵 5개가 한 줄에 들어가게 이름을 조금 작게, '*' 는 빼고 테두리로만 고른 맵을 보인다 */
+/* 좁은 곳 (320px 폭, 가로 폰): 맵 5개의 이름이 잘리지 않게 글을 조금 작게, 사이를 좁게. 고른 맵은 테두리와 바탕으로 보인다 (4.2.0: 이름 앞의 '*' 를 뺐다) */
 @media (max-width: 360px), (max-height: 500px) {
   .map-pick__opt {
-    padding-left: 3px;
-    padding-right: 3px;
     font-size: 10px;
   }
-  .map-pick__opt.is-on .map-pick__name::before {
-    content: none;
+}
+@media (max-width: 340px) {
+  .map-pick {
+    gap: 3px;
+  }
+}
+/* 가장 좁은 두 곳 (320px 폭의 결과, 568px 폭 가로 폰의 결과 오른쪽 칸): 다섯 칸의 폭이 /dev/null 보다 1~4px 모자라다 */
+@media (max-width: 340px), (max-width: 600px) and (max-height: 500px) {
+  .panel--result .map-pick {
+    gap: 2px;
+    margin: 0 -4px;
   }
 }
 .map-info {
@@ -1316,12 +1439,9 @@ body {
 .field--next {
   margin: 0 0 12px;
 }
-.map-pick--small {
-  grid-template-columns: repeat(auto-fit, minmax(52px, 1fr));
-}
 .map-pick--small .map-pick__opt {
   gap: 3px;
-  padding: 5px 4px 3px;
+  padding: 5px 0 3px;
 }
 .field--next .map-info {
   min-height: 0;
@@ -1332,6 +1452,23 @@ body {
 .field--next .map-info b::after {
   content: ' · ';
   color: var(--muted);
+}
+/* 가장 작은 폰 (320×568): 장애 보고서 네 줄에 긴 순위 줄이 겹쳐도 다시 하기가 첫 화면에 들게 여백을 줄인다 (4.2.0) */
+@media (max-width: 340px) {
+  .panel.panel--result {
+    padding-top: 10px;
+    padding-bottom: 12px;
+  }
+  .panel--result .result-code,
+  .panel--result .loss,
+  .panel--result .rank,
+  .panel--result .field--next {
+    margin-bottom: 7px;
+  }
+  .panel--result .rank {
+    font-size: 12px;
+    line-height: 1.4;
+  }
 }
 /* 멈춤 화면: 지금 하는 판의 맵 */
 .map-now {

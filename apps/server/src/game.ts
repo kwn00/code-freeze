@@ -16,6 +16,7 @@ import {
   WIN_WAVE,
   boardTowersOf,
   clearedOf,
+  lossReportOf,
   recordedKills,
   recordedTime,
   isOver,
@@ -71,8 +72,8 @@ export interface RunReport {
 }
 
 export type Send = (msg: ServerMsg) => void;
-/** 결과를 남기고 순위를 알려 준다 (순위표에 못 오르면 null) */
-export type Recorder = (r: RunReport) => Promise<{ rank: number | null; best: number | null } | null>;
+/** 결과를 남기고 순위와, 이 판 전까지의 내 최고 스프린트(prev)를 알려 준다 (순위표에 못 오르면 null) */
+export type Recorder = (r: RunReport) => Promise<{ rank: number | null; best: number | null; prev: number | null } | null>;
 
 const TICKS_PER_SNAPSHOT = Math.round(TICK_HZ / SNAPSHOT_HZ);
 
@@ -230,12 +231,13 @@ export class Game {
     const kills = recordedKills(s);
     const report: RunReport = { name: this.name, map: s.map, won, cleared, lives: s.lives, kills, towers: boardTowersOf(s), deck: deckIndexOf(s.deck), time: Math.round(recordedTime(s)), simSeconds: s.time, wallSeconds: (now - this.startedAt) / 1000 };
     const reason = s.status === 'lost' ? (s.oom ? 'oom' : 'lost') : 'retired';
+    const loss = lossReportOf(s);
     const state = this.state;
     this.record(report)
       .catch(() => null)
       .then((r) => {
         // 그사이 다시 시작했으면 옛 판의 결과는 보내지 않는다
-        if (!quiet && this.state === state) this.send?.({ t: 'result', result: { map: s.map, won, reason, cleared, lives: s.lives, kills, rank: r?.rank ?? null, best: r?.best ?? null } });
+        if (!quiet && this.state === state) this.send?.({ t: 'result', result: { map: s.map, won, reason, cleared, lives: s.lives, kills, rank: r?.rank ?? null, best: r?.best ?? null, ...(r?.prev ? { prev: r.prev } : {}), ...(loss ? { loss } : {}) } });
       });
   }
 

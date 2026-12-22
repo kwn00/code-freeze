@@ -40,10 +40,18 @@
           <p id="coach-text" class="coach__text"></p>
           <button id="btn-coach-off" class="coach__off" type="button" aria-label="안내 끄기" title="안내 끄기">✕</button>
         </div>
+        <section id="next-card" class="next-card hidden" aria-labelledby="next-title">
+          <div class="next-card__head">
+            <h2 id="next-title" class="next-card__title"></h2>
+            <button id="btn-next-close" class="coach__off" type="button" aria-label="미리 보기 닫기" title="닫기">✕</button>
+          </div>
+          <ul id="next-list" class="next-card__list"></ul>
+          <p id="next-note" class="next-card__note"></p>
+        </section>
       </main>
 
       <footer class="dock">
-        <p id="build-hint" class="dock__hint is-off"></p>
+        <button id="btn-next" class="dock__next" type="button" aria-expanded="false" aria-controls="next-card"><span id="build-hint" class="dock__hint is-off"></span></button>
         <div class="dock__slot">
           <div id="deck-bar" class="dock__deck" role="group" aria-label="package.json 도구 (누르면 npm update)"></div>
           <div id="tower-panel" class="panel-tower is-away">
@@ -149,6 +157,7 @@
         <pre id="result-code" class="result-code"></pre>
         <h2 id="result-title"></h2>
         <p id="result-text" class="muted"></p>
+        <ul id="result-loss" class="loss" aria-label="장애 보고서" hidden></ul>
         <p id="result-rank" class="rank"></p>
         </div>
         <div class="result__next">
