@@ -598,13 +598,17 @@ export function update(s: State, kind: TowerId): boolean {
   return true;
 }
 
-/** npm uninstall: 지우고 작은 값(uninstallValue)만 돌려받는다. 시즌 2 의 원가 되돌리기는 없다 (지우고 다시 뽑기가 공짜가 되지 않게) */
+/** 이 도구를 지우면 돌려받는 SP. 전설 도구는 없다 (4.0.0. 재료 셋의 값을 하나로 돌려받지 않게). 화면도 이 값을 보인다 (4.0.1) */
+export function refundOf(t: Pick<Tower, 'kind' | 'level'>): number {
+  return isLegend(t.kind) ? 0 : uninstallValue(t.level);
+}
+
+/** npm uninstall: 지우고 작은 값(refundOf)만 돌려받는다. 시즌 2 의 원가 되돌리기는 없다 (지우고 다시 뽑기가 공짜가 되지 않게) */
 export function uninstall(s: State, id: number): boolean {
   if (isOver(s)) return false;
   const i = s.towers.findIndex((x) => x.id === id);
   if (i < 0) return false;
-  // 전설 도구는 돌려받지 못한다 (4.0.0. 재료 셋의 값을 하나로 돌려받지 않게)
-  if (!isLegend(s.towers[i]!.kind)) s.money += uninstallValue(s.towers[i]!.level);
+  s.money += refundOf(s.towers[i]!);
   s.towers.splice(i, 1);
   return true;
 }

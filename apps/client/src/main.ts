@@ -35,7 +35,6 @@ import {
   powerOf,
   sanitizeName,
   anonName,
-  uninstallValue,
   unseenReleases,
   type Cell,
   type ClientMsg,
@@ -51,7 +50,7 @@ import {
 import { towerColor } from './art';
 import { Audio } from './audio';
 import { DeckPicker } from './deckpick';
-import { DECK_KEY, auditInfo, buffedBy, deckHint, installInfo, octopusInfo, slotInfos, sortDeck, storedDeck, type InstallBlock } from './kit';
+import { DECK_KEY, auditInfo, buffedBy, deckHint, installInfo, octopusInfo, slotInfos, sortDeck, storedDeck, uninstallInfo, type InstallBlock } from './kit';
 import { COACH_KEY, COACH_STEPS, COACH_TEXT, STAR_MS, coachStep, coachWanted, finishedSteps, type CoachStep } from './coach';
 import { Leaderboard } from './leaderboard';
 import { mapName, storedMap } from './maps';
@@ -98,10 +97,8 @@ audio.setMuted(muted);
 let connecting = false;
 /** 결과 화면에서 package.json 을 고치러 타이틀을 다시 연 상태 (연결은 그대로, 시작하면 새 판) */
 let titleAgain = false;
-/** npm uninstall 을 한 번 더 눌러야 지워지는 도구 (★3 부터: 높은 ★ 을 실수로 지우지 않게) */
+/** npm uninstall 을 한 번 더 눌러야 지워지는 도구 (kit.ts uninstallInfo: ★3 부터와 전설) */
 let armed: { id: number; until: number } | null = null;
-/** 이 단계(★-1)부터 지우기를 한 번 더 묻는다 */
-const CONFIRM_LEVEL = 2;
 const ARM_MS = 2500;
 
 /** 누르고 서버의 확인을 기다리는 값 (빠르기, 멈춤) */
@@ -364,11 +361,28 @@ function setHint(full: string, short: string, on: boolean): void {
   // 넓은 화면은 여러 줄로 꺾이므로 높이도 본다 (한 줄 높이는 글꼴에 따라 1~2px 넘칠 수 있어 여유를 둔다)
   if (short !== full && (hintEl.scrollWidth > hintEl.clientWidth + 1 || hintEl.scrollHeight > hintEl.clientHeight + 4)) hintEl.textContent = short;
 }
+/**
+ * 도구 패널의 능력치 (4.0.1): 한 줄에 다 들어가지 않으면(좁은 폰에서 옆에 조합 버튼이 설 때) 짧은 글로.
+ * beside: 옆 버튼의 글 (남는 폭이 달라진다). 글이나 폭이 바뀔 때만 잰다
+ */
+const statsEl = $('tp-stats');
+const panelEl = $('tower-panel');
+let panelW = 0;
+let statsKey = '';
+function setStats(full: string, short: string, beside: string): void {
+  const key = `${full}\n${short}\n${beside}\n${panelW}`;
+  if (key === statsKey) return;
+  statsKey = key;
+  statsEl.textContent = full;
+  if (statsEl.scrollWidth > statsEl.clientWidth) statsEl.textContent = short;
+  statsEl.title = full;
+}
 new ResizeObserver(() => {
-  if (hintEl.clientWidth === hintW) return;
+  if (hintEl.clientWidth === hintW && panelEl.clientWidth === panelW) return;
   hintW = hintEl.clientWidth;
+  panelW = panelEl.clientWidth;
   refreshUi();
-}).observe(hintEl);
+}).observe(document.querySelector('.dock')!);
 
 const INSTALL_SUB: Record<InstallBlock, string> = { over: '—', ulimit: 'ulimit 꽉 참', money: 'SP 부족', nospot: '빈칸 없음' };
 
@@ -457,7 +471,6 @@ function refreshUi(): void {
       nameEl.dataset.key = nameKey;
       nameEl.replaceChildren(...parts);
     }
-    setText($('tp-stats'), towerStats(t.kind, t.level, powerOf(s, t.kind)).join(' · '));
     const partners = mergePartners(s, t).length;
     const legend = isLegend(t.kind);
     const maxed = t.level >= MAX_STAR - 1 || legend;
@@ -500,19 +513,22 @@ function refreshUi(): void {
           : `git merge --octopus: ${lg.name} 을 만들려면 ${oc.missing.map((k) => TOWERS[k].name).join(', ')} 이 ★${OCTOPUS_MIN_LEVEL + 1} 이상이어야 해요`,
       );
     }
+    const stats = (short: boolean): string => towerStats(t.kind, t.level, powerOf(s, t.kind), short).join(' · ');
+    setStats(stats(false), stats(true), lg ? ($('tp-oc-sub').textContent ?? '') : '');
     const vb = $('tp-move');
     if (ui.mode === 'move') setCmd($('tp-move-main'), '✕', '', '취소');
     else setCmd($('tp-move-main'), '', 'git ', 'mv');
     setText($('tp-move-sub'), ui.mode === 'move' ? '빈칸 고르는 중' : s.status === 'build' ? '옮기기' : '웨이브 사이에');
     setOff(vb, ui.mode !== 'move' && s.status !== 'build');
     const ub = $('tp-uninstall');
-    const value = uninstallValue(t.level);
+    const { refund } = uninstallInfo(t);
     const isArmed = armed?.id === t.id;
     if (isArmed) setCmd($('tp-un-main'), '', '', '한 번 더!');
     else setCmd($('tp-un-main'), '', 'npm ', 'uninstall');
-    setText($('tp-un-sub'), `+${value} SP`);
+    setText($('tp-un-sub'), refund > 0 ? `+${refund} SP` : '0 SP');
     ub.classList.toggle('is-armed', isArmed);
-    setAttr(ub, 'aria-label', isArmed ? `정말 지울까요? 한 번 더 누르면 지우고 ${value} SP 를 돌려받아요` : `npm uninstall: 지우고 ${value} SP 를 돌려받아요`);
+    const back = refund > 0 ? `지우고 ${refund} SP 를 돌려받아요` : '지워요. 전설 도구는 SP 를 돌려받지 못해요';
+    setAttr(ub, 'aria-label', isArmed ? `정말 지울까요? 한 번 더 누르면 ${back}` : `npm uninstall: ${back}`);
   }
   // 멈춤 화면에 지금 하는 판의 맵 (HUD 와 독의 높이는 그대로 둔다)
   const where = `🗺️ ${mapName(s?.map ?? EMPTY.map)}`;
@@ -609,7 +625,7 @@ function tryUninstall(): void {
   const t = selectedTower(s);
   if (!s || !t) return;
   const now = performance.now();
-  if (t.level >= CONFIRM_LEVEL && !(armed && armed.id === t.id && now < armed.until)) {
+  if (uninstallInfo(t).confirm && !(armed && armed.id === t.id && now < armed.until)) {
     armed = { id: t.id, until: now + ARM_MS };
     refreshUi();
     window.setTimeout(refreshUi, ARM_MS + 50);

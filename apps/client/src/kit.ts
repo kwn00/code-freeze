@@ -24,6 +24,7 @@ import {
   octopusSet,
   recipeOf,
   recipeWith,
+  refundOf,
   powerOf,
   updateCost,
   type DeckTowerId,
@@ -132,6 +133,21 @@ export function auditInfo(s: Pick<State, 'status' | 'money' | 'installs' | 'audi
   else if (cost === null) block = 'auditmax';
   else if (s.money < cost) block = 'money';
   return { cost, chance, block };
+}
+
+/** 이 단계(★-1)부터 지우기를 한 번 더 묻는다 (★3 부터: 높은 ★ 을 실수로 지우지 않게) */
+export const CONFIRM_LEVEL = 2;
+
+export interface UninstallInfo {
+  /** 돌려받는 SP (전설 도구는 0) */
+  refund: number;
+  /** 한 번 더 눌러야 지워지는가. 전설 도구는 ★ 이 없지만(level 0) 재료 셋으로 만든 것이라 늘 묻는다 (4.0.1) */
+  confirm: boolean;
+}
+
+/** 고른 도구의 npm uninstall 버튼 */
+export function uninstallInfo(t: Pick<Tower, 'kind' | 'level'>): UninstallInfo {
+  return { refund: refundOf(t), confirm: isLegend(t.kind) || t.level >= CONFIRM_LEVEL };
 }
 
 /** git merge --octopus 를 못 하는 까닭 (할 수 있으면 null). 4.0.0 */

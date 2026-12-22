@@ -56,6 +56,7 @@ npm install
 npm run dev        # 서버(:8787) + 화면(Vite, /api · /ws 를 서버로 넘긴다)
 npm test           # 규칙 · 밸런스 · 통신 규격 · 서버 · 리더보드 · 보안 · 릴리즈 규칙
 npm run build      # apps/client/dist
+npm run test:browser  # 화면 검사 (빌드한 뒤. Chromium 이 있어야 한다)
 npm start          # 빌드한 화면까지 서버 하나로 (NODE_ENV=production 이면 SESSION_SECRET 필요)
 ```
 
@@ -79,7 +80,7 @@ npm start          # 빌드한 화면까지 서버 하나로 (NODE_ENV=productio
 ## 릴리즈
 
 - 작업은 `release/x.y.z` 브랜치에서 하고 PR 로 `main` 에 올린다 (`main` 에 직접 푸시하지 않는다).
-- PR 과 `main` 푸시마다 `.github/workflows/ci.yml` 이 타입 검사 · 단위 테스트 · 클라이언트 빌드를 돌린다. 머지 전에 초록불인지 본다.
+- PR 과 `main` 푸시마다 `.github/workflows/ci.yml` 이 타입 검사 · 단위 테스트(시험용 PostgreSQL 포함) · 클라이언트 빌드 · 브라우저 화면 검사를 돌린다. 머지 전에 초록불인지 본다.
 - 릴리즈노트는 두 벌: GitHub 릴리즈(`docs/releases/x.y.z.md`, 모든 변경)와 게임 안 새 소식(`packages/shared/src/releases.ts`, 플레이어가 체감하는 것만 짧게). 절차는 `.claude/skills/release/SKILL.md`.
 
 ## 구조

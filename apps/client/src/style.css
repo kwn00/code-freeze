@@ -313,7 +313,8 @@ body {
   flex: 1 1 auto;
   min-width: 0;
 }
-.btn--octopus {
+/* 아래의 .btn 보다 무겁게 적는다: 같은 무게면 뒤에 오는 .btn 의 색 · 여백이 이긴다 (4.0.1) */
+.panel-tower__top .btn--octopus {
   flex: none;
   padding: 1px 6px 2px;
   gap: 0;
@@ -322,10 +323,10 @@ body {
   color: var(--line);
   background: var(--orange);
 }
-.btn--octopus small {
+.panel-tower__top .btn--octopus small {
   color: #5c3a1e;
 }
-.btn--octopus[hidden] {
+.panel-tower__top .btn--octopus[hidden] {
   display: none;
 }
 .panel-tower__info {
@@ -368,20 +369,25 @@ body {
   min-width: 40px;
 }
 /* npm audit fix --force (4.0.0): 도박은 노란 버튼 */
-.btn--audit {
+.panel-tower__btns .btn--audit {
   color: var(--line);
   background: var(--yellow);
 }
-.btn--audit small {
+.panel-tower__btns .btn--audit small {
   color: #5c4a1e;
 }
-/* 좁은 폰(400px 아래): 도구 버튼 넷이 한 줄에 들어가게 명령 앞의 git · npm 을 빼고 (merge · audit · mv · uninstall), 사이를 좁힌다 */
-@media (max-width: 400px) {
+/* 이름 줄은 능력치와 조합 버튼이 나눠 쓴다: 보통 폰에서는 git merge 를 빼고 --octopus 만 (4.0.1) */
+@media (max-width: 560px), (orientation: landscape) and (max-height: 500px) {
+  .btn--octopus .cmd {
+    display: none;
+  }
+}
+/* 좁은 폰(400px 아래)과 독이 오른쪽 좁은 칸에 서는 가로 폰: 도구 버튼 넷이 한 줄에 들어가게 명령 앞의 git · npm 을 빼고 (merge · audit · mv · uninstall), 사이를 좁힌다 */
+@media (max-width: 400px), (orientation: landscape) and (max-height: 500px) {
   .panel-tower__btns {
     gap: 4px;
   }
-  .panel-tower__btns .cmd,
-  .btn--octopus .cmd {
+  .panel-tower__btns .cmd {
     display: none;
   }
   .panel-tower__btns .btn--icon {
@@ -600,9 +606,14 @@ body {
 .dock__hint.is-off {
   color: var(--muted);
 }
-/* package.json 칸과 도구 패널은 한 칸에 겹친다: 높이는 둘 중 큰 쪽으로 늘 같다 (바뀌면 맵 크기가 흔들린다) */
+/*
+ * package.json 칸과 도구 패널은 한 칸에 겹친다: 높이는 둘 중 큰 쪽으로 늘 같다 (바뀌면 맵 크기가 흔들린다).
+ * 폭은 독의 폭까지만 (4.0.1): 칸을 auto 로 두면 꺾이지 않는 도구 버튼들의 폭만큼 넓어져서,
+ * 숨어 있는 도구 패널이 package.json 칸까지 화면 밖으로 밀어낸다
+ */
 .dock__slot {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 .dock__slot > * {
   grid-area: 1 / 1;
@@ -1006,8 +1017,8 @@ body {
 @media (orientation: landscape) and (max-height: 500px) {
   .app {
     display: grid;
-    /* package.json 칸 다섯과 버튼 셋이 한 줄에 들어가게. 맵은 높이에 맞춰 작아서 왼쪽 칸이 줄어도 된다 */
-    grid-template-columns: 1fr minmax(300px, 44%);
+    /* package.json 칸 다섯과, 도구 버튼 다섯 (4.0.1: 300px 이면 글이 잘린다) 이 한 줄에 들어가게. 맵은 높이에 맞춰 작아서 왼쪽 칸이 줄어도 된다 */
+    grid-template-columns: minmax(0, 1fr) minmax(326px, 44%);
     grid-template-rows: auto 1fr;
   }
   .stage {
