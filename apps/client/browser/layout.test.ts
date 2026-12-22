@@ -12,7 +12,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { after, before, test } from 'node:test';
+import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright-core';
 import { APP_VERSION, COLS, LEGEND_IDS, PROTOCOL_VERSION, RECIPES, ROWS, TILE, isLegend, parseClientMsg, deckOfIndex, type LegendId, type ServerMsg, type State, type TowerId } from '@code-freeze/shared';
@@ -74,7 +74,7 @@ interface Session {
 }
 
 /** 타이틀에서 시작을 눌러 판까지. deck 을 주면 그 package.json 으로 */
-async function play(size: readonly [number, number], deck?: readonly TowerId[]): Promise<Session> {
+async function play(size: readonly [number, number], deck?: readonly TowerId[], storage: Record<string, string> = {}): Promise<Session> {
   const page = await browser.newPage({ viewport: { width: size[0], height: size[1] } });
   page.setDefaultTimeout(8000);
   const errors: string[] = [];
@@ -83,12 +83,10 @@ async function play(size: readonly [number, number], deck?: readonly TowerId[]):
   await page.addInitScript('globalThis.__name = (f) => f');
   // 새 소식 · 첫 판 안내는 보지 않은 것으로 덮이지 않게
   await page.addInitScript(
-    ([version, d]) => {
-      localStorage.setItem('cf-seen-version', version!);
-      localStorage.setItem('cf-coach', 'done');
-      if (d) localStorage.setItem('cf-deck', d);
+    (items) => {
+      for (const [k, v] of Object.entries(items)) if (localStorage.getItem(k) === null) localStorage.setItem(k, v);
     },
-    [APP_VERSION, deck ? JSON.stringify(deck) : ''],
+    { 'cf-seen-version': APP_VERSION, 'cf-coach': 'done', ...(deck ? { 'cf-deck': JSON.stringify(deck) } : {}), ...storage },
   );
   let game: Game | null = null;
   await page.route('**/api/session', (r) => r.fulfill({ json: { token: issueSession().token, v: PROTOCOL_VERSION } }));
@@ -152,6 +150,13 @@ async function broken(page: Page): Promise<string[]> {
     const name = (e: HTMLElement): string => e.id || `${e.className} "${(e.textContent ?? '').trim()}"`;
     const els = [...document.querySelectorAll<HTMLElement>('.hud button, .hud__stat, .dock button')].filter(shown);
     const app = document.getElementById('app')!;
+    // 무대 위 안내 (첫 판 · 도박 · 전설): 무대 안에 있고, 맵을 반 넘게 가리지 않는다
+    const coach = document.getElementById('coach')!;
+    if (shown(coach)) {
+      const r = coach.getBoundingClientRect();
+      const st = document.getElementById('stage')!.getBoundingClientRect();
+      if (r.left < st.left || r.right > st.right + 0.5 || r.top < st.top || r.height > st.height * 0.4) out.push(`안내가 무대를 벗어나거나 너무 큼: ${Math.round(r.width)}x${Math.round(r.height)} / ${Math.round(st.width)}x${Math.round(st.height)}`);
+    }
     for (const e of els) {
       const r = e.getBoundingClientRect();
       if (r.left < -0.5 || r.top < -0.5 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5) out.push(`화면 밖: ${name(e)} (${Math.round(r.left)}~${Math.round(r.right)} / ${innerWidth})`);
@@ -187,58 +192,61 @@ const DECKS: Record<LegendId, readonly TowerId[]> = {
   zerotrust: [...RECIPES.zerotrust, 'log', 'test'],
 };
 
-for (const legend of LEGEND_IDS) {
-  test(`독이 모든 화면 크기에 들어간다: 아무것도 안 고름 · 도구 다섯 · 전설 (${legend})`, async () => {
-    const { page, game, sync, errors } = await play([390, 844], DECKS[legend]);
-    const s = game.state;
-    s.money = 123_456;
-    s.wave = 38;
-    s.installs = 60;
-    s.audits = 15;
-    s.ups = s.ups.map(() => 5);
-    const bad: string[] = [];
-    const sizes = new Map<string, string>();
-    /** 모든 크기에서 보고, 고른 것이 바뀌어도 맵 크기가 그대로인지도 본다 */
-    const sweep = async (what: string): Promise<void> => {
-      for (const [w, h] of SIZES) {
-        await page.setViewportSize({ width: w, height: h });
-        for (const b of await broken(page)) bad.push(`${w}x${h} ${what}: ${b}`);
-        const now = await stageSize(page);
-        const was = sizes.get(`${w}x${h}`) ?? now;
-        sizes.set(`${w}x${h}`, was);
-        if (was !== now) bad.push(`${w}x${h} ${what}: 맵 크기가 바뀜 ${was} → ${now}`);
+// 조합법마다 따로 한 판이라 함께 돌린다
+describe('독이 모든 화면 크기에 들어간다', { concurrency: true }, () => {
+  for (const legend of LEGEND_IDS) {
+    test(`아무것도 안 고름 · 도구 다섯 · 전설 (${legend})`, async () => {
+      const { page, game, sync, errors } = await play([390, 844], DECKS[legend]);
+      const s = game.state;
+      s.money = 123_456;
+      s.wave = 38;
+      s.installs = 60;
+      s.audits = 15;
+      s.ups = s.ups.map(() => 5);
+      const bad: string[] = [];
+      const sizes = new Map<string, string>();
+      /** 모든 크기에서 보고, 고른 것이 바뀌어도 맵 크기가 그대로인지도 본다 */
+      const sweep = async (what: string): Promise<void> => {
+        for (const [w, h] of SIZES) {
+          await page.setViewportSize({ width: w, height: h });
+          for (const b of await broken(page)) bad.push(`${w}x${h} ${what}: ${b}`);
+          const now = await stageSize(page);
+          const was = sizes.get(`${w}x${h}`) ?? now;
+          sizes.set(`${w}x${h}`, was);
+          if (was !== now) bad.push(`${w}x${h} ${what}: 맵 크기가 바뀜 ${was} → ${now}`);
+        }
+        await page.setViewportSize({ width: 390, height: 844 });
+        await broken(page);
+      };
+      put(s, DECKS[legend].map((k) => [k, 4] as const));
+      await sync();
+      await sweep('고른 것 없음');
+      for (const [i, kind] of DECKS[legend].entries()) {
+        await clickCell(page, i, 3);
+        await page.waitForSelector('#tower-panel:not(.is-away)');
+        assert.equal(await page.locator('#tp-octopus').isVisible(), i < 3, `${kind}: 재료일 때만 조합 버튼`);
+        await sweep(kind);
+        await clickCell(page, i, 3);
+        await page.waitForSelector('#tower-panel.is-away', { state: 'attached' });
       }
-      await page.setViewportSize({ width: 390, height: 844 });
-      await broken(page);
-    };
-    put(s, DECKS[legend].map((k) => [k, 4] as const));
-    await sync();
-    await sweep('고른 것 없음');
-    for (const [i, kind] of DECKS[legend].entries()) {
-      await clickCell(page, i, 3);
+      // 재료가 모자랄 때(★4 필요 …)의 글은 더 길다
+      put(s, [[DECKS[legend][0]!, 0]]);
+      await sync();
+      await clickCell(page, 0, 3);
       await page.waitForSelector('#tower-panel:not(.is-away)');
-      assert.equal(await page.locator('#tp-octopus').isVisible(), i < 3, `${kind}: 재료일 때만 조합 버튼`);
-      await sweep(kind);
-      await clickCell(page, i, 3);
-      await page.waitForSelector('#tower-panel.is-away', { state: 'attached' });
-    }
-    // 재료가 모자랄 때(★4 필요 …)의 글은 더 길다
-    put(s, [[DECKS[legend][0]!, 0]]);
-    await sync();
-    await clickCell(page, 0, 3);
-    await page.waitForSelector('#tower-panel:not(.is-away)');
-    await sweep('재료 모자람');
-    await clickCell(page, 0, 3);
-    put(s, [[legend, 0]]);
-    await sync();
-    await clickCell(page, 0, 3);
-    await page.waitForSelector('#tower-panel:not(.is-away)');
-    await sweep('전설');
-    await page.close();
-    assert.deepEqual(errors, []);
-    assert.equal(bad.length, 0, `${bad.length}곳\n${bad.slice(0, 40).join('\n')}`);
-  });
-}
+      await sweep('재료 모자람');
+      await clickCell(page, 0, 3);
+      put(s, [[legend, 0]]);
+      await sync();
+      await clickCell(page, 0, 3);
+      await page.waitForSelector('#tower-panel:not(.is-away)');
+      await sweep('전설');
+      await page.close();
+      assert.deepEqual(errors, []);
+      assert.equal(bad.length, 0, `${bad.length}곳\n${bad.slice(0, 40).join('\n')}`);
+    });
+  }
+});
 
 test('전설 도구는 두 번 눌러야 지워지고, 돌려받는 SP 가 없다고 보인다', async () => {
   const { page, game, sync, errors } = await play([360, 740]);
@@ -265,6 +273,102 @@ test('전설 도구는 두 번 눌러야 지워지고, 돌려받는 SP 가 없�
   await page.waitForSelector('#tower-panel.is-away', { state: 'attached' });
   assert.equal(s.towers.length, 0);
   await page.close();
+  assert.deepEqual(errors, []);
+});
+
+test('★4 부터 도박은 두 번 눌러야 걸린다 (버튼 · A 키). ★3 까지는 한 번에 (4.1.0)', async () => {
+  const { page, game, sync, errors } = await play([360, 740]);
+  const s = game.state;
+  put(s, [
+    ['log', 3],
+    ['duck', 2],
+  ]);
+  s.money = 5000;
+  await sync();
+  await clickCell(page, 0, 3);
+  await page.waitForSelector('#tower-panel:not(.is-away)');
+  await page.click('#tp-audit');
+  await page.waitForSelector('#tp-audit.is-armed');
+  assert.equal(s.audits, 0, '한 번으로는 걸리지 않는다');
+  assert.deepEqual(await broken(page), []);
+  // 기다리면 풀린다
+  await page.waitForSelector('#tp-audit:not(.is-armed)');
+  await page.keyboard.press('a');
+  await page.waitForSelector('#tp-audit.is-armed');
+  // 지우기는 따로 묻는다: 도박을 한 번 눌러 둔 것이 지우기로 넘어가지 않는다
+  await page.click('#tp-uninstall');
+  await page.waitForSelector('#tp-uninstall.is-armed');
+  assert.equal(s.towers.length, 2);
+  await page.keyboard.press('a');
+  await page.keyboard.press('a');
+  await page.waitForSelector('#tp-audit:not(.is-armed)');
+  assert.equal(s.audits, 1);
+  await clickCell(page, 1, 3);
+  await page.click('#tp-audit');
+  assert.equal(s.audits, 2, '★3 은 한 번에');
+  await page.close();
+  assert.deepEqual(errors, []);
+});
+
+test('도박 · 전설 안내: 쓸모가 생기면 한 번 나오고, 끝난 것은 다음에 와도 다시 나오지 않는다 (4.1.0)', async () => {
+  const { page, game, sync, errors } = await play([320, 568]);
+  const s = game.state;
+  const coach = page.locator('#coach');
+  assert.equal(await coach.isVisible(), false);
+  const kinds: TowerId[] = ['log', 'test', 'duck', 'ai', 'revert'];
+  put(s, [...kinds.map((k) => [k, 0] as const), ['log', 1]]);
+  s.money = 1000;
+  await sync();
+  await coach.waitFor();
+  assert.match((await page.textContent('#coach-text'))!, /npm audit/);
+  for (const [width, height] of SIZES) {
+    await page.setViewportSize({ width, height });
+    assert.deepEqual(await broken(page), [], `${width}x${height}`);
+  }
+  // 웨이브 중에는 맵을 가리지 않고, 끝나면 이어서
+  s.status = 'wave';
+  s.queue = [{ at: 1e9, kind: 'bug' }];
+  await sync();
+  assert.equal(await coach.isVisible(), false);
+  s.status = 'build';
+  s.queue = [];
+  await sync();
+  await coach.waitFor();
+  await page.click('#btn-coach-off');
+  await coach.waitFor({ state: 'hidden' });
+  // ★4 재료가 생기면 전설 안내, 셋이 모이면 독 위 안내 줄이 알려 준다
+  put(s, [['test', 3]]);
+  await sync();
+  await coach.waitFor();
+  assert.match((await page.textContent('#coach-text'))!, /CI\/CD/);
+  put(s, [
+    ['test', 3],
+    ['ai', 3],
+    ['revert', 3],
+  ]);
+  await sync();
+  assert.match((await page.textContent('#build-hint'))!, /--octopus/);
+  for (const [width, height] of SIZES) {
+    await page.setViewportSize({ width, height });
+    assert.deepEqual(await broken(page), [], `${width}x${height}`);
+    assert.ok(await page.evaluate(() => { const e = document.getElementById('build-hint')!; return e.scrollWidth <= e.clientWidth + 1; }), `안내 줄이 잘림 ${width}x${height}`);
+  }
+  await page.setViewportSize({ width: 320, height: 568 });
+  await broken(page); // 크기가 바뀐 것이 그려진 뒤에 누른다
+  await clickCell(page, 0, 3);
+  await page.click('#tp-octopus');
+  await coach.waitFor({ state: 'hidden' });
+  const saved = await page.evaluate(() => localStorage.getItem('cf-tips'));
+  assert.equal(saved, 'audit,octopus');
+  await page.close();
+  // 다음에 왔을 때: 같은 상황이어도 조용하다
+  const again = await play([320, 568], undefined, { 'cf-tips': saved! });
+  put(again.game.state, [...kinds.map((k) => [k, 0] as const), ['test', 3]]);
+  again.game.state.money = 1000;
+  await again.sync();
+  await broken(again.page);
+  assert.equal(await again.page.locator('#coach').isVisible(), false);
+  await again.page.close();
   assert.deepEqual(errors, []);
 });
 
