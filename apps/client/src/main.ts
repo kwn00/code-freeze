@@ -57,7 +57,8 @@ import { COACH_KEY, COACH_STEPS, COACH_TEXT, COACH_GHOST_MS, STAR_MS, TIPS_KEY, 
 import { Leaderboard } from './leaderboard';
 import { mapName, storedMap } from './maps';
 import { MapPicker } from './picker';
-import { celebrationOf, rankText, resultTexts, waveLabel } from './result';
+import { ARMOR_NOTE, NEXT_FROM, hasArmor, hasBoss, nextLine, nextRows } from './nextwave';
+import { celebrationOf, lossLines, rankText, resultTexts, waveLabel } from './result';
 import { Net } from './net';
 import { connectingText } from './netmsg';
 import { Pending } from './pending';
@@ -244,7 +245,7 @@ function refreshCoach(s: ViewState | null, pairs: boolean, paused: boolean): voi
   if (s && playing) for (const k of finishedTips(s)) endTip(k);
   if (tipClock.shown && tipClock.seen(tipClock.shown, now) >= TIP_MS) endTip(tipClock.shown);
   // 가려졌거나(멈춤 · 축하 화면, 다른 탭) 연결이 끊긴 동안은 꺼내지 않고, 보인 시간으로도 치지 않는다
-  const covered = paused || document.hidden || !$('screen-freeze').classList.contains('hidden');
+  const covered = paused || document.hidden || peek !== null || !$('screen-freeze').classList.contains('hidden');
   const rested = now >= tipRest || (tipClock.shown !== null && !tipsDone.has(tipClock.shown)); // 보이던 것은 쉬지 않는다
   const tip = s && playing && !step && !covered && !netShown && rested ? tipFor(s, pairs, tipsDone, tipClock.shown) : null;
   if (tipClock.show(tip, now)) window.setTimeout(() => refreshUi(), TIP_MS - tipClock.seen(tip!, now) + 50);
@@ -268,6 +269,70 @@ function nextStep(s: ViewState, pairs: boolean): void {
   }
   coachShown = step;
 }
+
+// ── 다음 스프린트 미리 보기 (4.2.0. nextwave.ts) ──
+/** 열려 있는 카드의 스프린트와 맵 (닫혀 있으면 null) */
+let peek: { wave: number; map: MapId } | null = null;
+/** 카드를 열 수 있는 때: 웨이브 사이에, 고른 도구도 모드도 없을 때. 첫 판 안내 중에는 열지 않는다 */
+function canPeek(s: ViewState | null, paused: boolean): s is ViewState {
+  return !!s && playing && s.status === 'build' && ui.selected === null && ui.mode === 'none' && !paused && !netShown && !coachShown && $('screen-freeze').classList.contains('hidden');
+}
+function openPeek(s: ViewState): void {
+  const n = s.wave + 1;
+  peek = { wave: n, map: s.map };
+  $('next-title').textContent = `Sprint ${n} · ${waveAt(n).name}`;
+  $('next-list').replaceChildren(
+    ...nextRows(n, s.map).map((r) => {
+      const li = document.createElement('li');
+      li.className = `next-card__row${ENEMIES[r.kind].boss ? ' is-boss' : ''}`;
+      const src = spr.enemy[r.kind];
+      const art = document.createElement('canvas');
+      art.width = src.width;
+      art.height = src.height;
+      art.className = 'next-card__art';
+      art.setAttribute('aria-hidden', 'true');
+      art.getContext('2d')!.drawImage(src, 0, 0);
+      const title = document.createElement('b');
+      title.textContent = r.title;
+      const stats = document.createElement('span');
+      stats.textContent = r.stats;
+      li.append(art, title, stats);
+      if (r.trait) {
+        const trait = document.createElement('small');
+        trait.textContent = r.trait;
+        li.append(trait);
+      }
+      return li;
+    }),
+  );
+  $('next-list').scrollTop = 0;
+  $('next-note').textContent = hasArmor(n) ? ARMOR_NOTE : '';
+  $('next-card').classList.remove('hidden');
+  setAttr($('btn-next'), 'aria-expanded', 'true');
+}
+function closePeek(): void {
+  if (!peek) return;
+  // ✕ 를 두 번 톡톡 친 두 번째 누름이 밑의 빈칸에 도구를 깔지 않게 (안내의 ✕ 와 같다)
+  const now = performance.now();
+  ghost = { box: $('btn-next-close').getBoundingClientRect(), until: now + COACH_GHOST_MS, last: now + COACH_GHOST_MS * 2.5 };
+  peek = null;
+  $('next-card').classList.add('hidden');
+  setAttr($('btn-next'), 'aria-expanded', 'false');
+}
+$('btn-next').addEventListener('click', () => {
+  audio.unlock();
+  const s = current();
+  if (peek) closePeek();
+  else if (canPeek(s, pausedShown())) openPeek(s);
+  refreshUi();
+});
+$('btn-next-close').addEventListener('click', () => {
+  closePeek();
+  refreshUi();
+});
+$('btn-next-close').addEventListener('keydown', (ev) => {
+  if (ev.key === ' ') ev.stopPropagation();
+});
 
 // ── 타이틀 ──
 $('tagline').textContent = GAME_TAGLINE;
@@ -527,7 +592,7 @@ function refreshUi(): void {
   if (s?.status === 'build') {
     waveBtn.disabled = wantPaused.shown(s.paused, now);
     setText($('wave-main'), '▶ git push');
-    setText($('wave-sub'), `Sprint ${s.wave + 1}`);
+    setText($('wave-sub'), `Sprint ${s.wave + 1}${hasBoss(s.wave + 1) ? ' 👑' : ''}`);
     waveBtn.title = waveAt(s.wave + 1).name;
   } else {
     waveBtn.disabled = true;
@@ -540,9 +605,10 @@ function refreshUi(): void {
   const paused = s ? wantPaused.shown(s.paused, now) : false;
   $('btn-speed').textContent = `×${speed}`;
 
-  // 안내 줄: 모드 → 전설 준비 끝 → 고른 도구가 하는 일 → 한도 · 짝 → 처음 안내 (자리는 늘 차지한다: 독의 높이가 바뀌면 맵 크기가 흔들린다)
+  // 안내 줄: 모드 → 전설 준비 끝 → 고른 도구가 하는 일 → 다음이 보스 → 한도 · 짝 → 다음 스프린트 (처음에는 하는 법) (자리는 늘 차지한다: 독의 높이가 바뀌면 맵 크기가 흔들린다)
   const paired = s && !isOver(s) ? pairedIds(s) : new Set<number>();
   const ready = s ? octopusReady(s) : null;
+  const next = s?.status === 'build' && s.wave >= NEXT_FROM ? nextLine(s.wave + 1) : null;
   if (ui.mode === 'merge') setHint('⤵ 반짝이는 짝을 누르면 합쳐져요 · Esc 취소', '⤵ 반짝이는 짝을 누르세요', true);
   else if (ui.mode === 'move') setHint('git mv: 옮길 빈칸을 누르세요 · Esc 취소', '옮길 빈칸을 누르세요', true);
   else if (ready && (!t || (RECIPES[ready] as readonly TowerId[]).includes(t.kind))) {
@@ -555,9 +621,17 @@ function refreshUi(): void {
   } else if (t) {
     const d = TOWERS[t.kind];
     setHint(`${d.icon} ${d.desc}`, `${d.icon} ${SHORT_DESC[t.kind] ?? d.desc}`, true);
-  } else if (inst?.block === 'ulimit') setHint(`ulimit 이 찼어요 (${ULIMIT}개): 같은 도구 · 같은 ★ 둘을 합치세요`, 'ulimit 이 찼어요: 합치거나 지우세요', true);
+  } else if (next && hasBoss(s!.wave + 1)) setHint(next.full, next.short, true);
+  else if (inst?.block === 'ulimit') setHint(`ulimit 이 찼어요 (${ULIMIT}개): 같은 도구 · 같은 ★ 둘을 합치세요`, 'ulimit 이 찼어요: 합치거나 지우세요', true);
   else if (paired.size) setHint('✨ 합칠 수 있는 짝이 있어요: 도구를 누르고 git merge', '✨ 합칠 짝이 있어요', true);
+  else if (next) setHint(next.full, next.short, true);
   else setHint('빈칸을 누르면 📦 npm install · 도구를 누르면 합치기 · 옮기기', '빈칸을 누르면 도구가 깔려요', false);
+
+  // 카드는 볼 수 있는 동안만, 그 스프린트의 것만 (웨이브 시작 · 도구 고르기 · 멈춤 · 끊김 · 새 판이면 닫는다)
+  const peekable = canPeek(s, paused);
+  if (peek && (!peekable || peek.wave !== s.wave + 1 || peek.map !== s.map)) closePeek();
+  $('btn-next').classList.toggle('can-peek', peekable);
+  setAttr($('btn-next'), 'aria-label', peekable ? `${hintEl.textContent ?? ''}. 누르면 다음 스프린트 미리 보기` : (hintEl.textContent ?? ''));
 
   refreshCoach(s, paired.size > 0, paused);
 
@@ -722,6 +796,12 @@ canvas.addEventListener('pointerleave', () => (hover = null));
 canvas.addEventListener('pointerdown', (ev) => {
   audio.unlock();
   if (onGhost(ev)) return;
+  // 카드 밖의 맵을 누른 것은 카드를 닫기만 한다 (밑의 빈칸에 SP 를 쓰지 않게)
+  if (peek) {
+    closePeek();
+    refreshUi();
+    return;
+  }
   const s = current();
   const tile = pointerTile(ev);
   if (!s || !tile || !playing) {
@@ -964,7 +1044,10 @@ window.addEventListener('keydown', (ev) => {
   const isKey = (letter: string): boolean => k === letter || code === `Key${letter.toUpperCase()}`;
   const pausedScreen = !$('screen-pause').classList.contains('hidden');
   if (ev.key === 'Escape') {
-    if (pausedScreen) setPaused(false); // 멈춘 화면에서는 계속하기 (가려진 선택을 먼저 풀지 않는다)
+    if (peek) {
+      closePeek();
+      refreshUi();
+    } else if (pausedScreen) setPaused(false); // 멈춘 화면에서는 계속하기 (가려진 선택을 먼저 풀지 않는다)
     else if (ui.mode !== 'none') apply({ t: 'cancel' });
     else if (ui.selected !== null) apply({ t: 'deselect' });
     else setPaused(!pausedShown());
@@ -1028,7 +1111,9 @@ $('btn-version').addEventListener('click', () => openNews(RELEASES));
 $('btn-news-close').addEventListener('click', () => $('screen-news').classList.add('hidden'));
 {
   const unseen = unseenReleases(store('cf-seen-version'));
-  if (unseen.length) openNews(unseen);
+  // 처음 온 사람은 게임보다 바뀐 소식을 먼저 보지 않는다 (4.2.0). 다음 버전부터 보이게 지금 버전은 본 것으로 남긴다
+  if (coachOn && store('cf-seen-version') === null) store('cf-seen-version', APP_VERSION);
+  else if (unseen.length) openNews(unseen);
 }
 
 // ── 결과 ──
@@ -1073,13 +1158,23 @@ function showResult(r: RunResult): void {
   code.textContent = t.code;
   $('result-title').textContent = t.title;
   $('result-text').textContent = t.text;
+  // 장애 보고서 (4.2.0): 졌을 때만. 모양은 lossLines 가 확인한다
+  const lines = r.reason === 'retired' ? [] : lossLines(r.loss, r.map);
+  $('result-loss').hidden = lines.length === 0;
+  $('result-loss').replaceChildren(
+    ...lines.map((text) => {
+      const li = document.createElement('li');
+      li.textContent = text;
+      return li;
+    }),
+  );
   const best = typeof r.best === 'number' ? r.best : null;
   const rank = typeof r.rank === 'number' ? r.rank : null;
   // 순위는 그 판의 맵 순위표 기준 (서버가 알려 준 맵. 모양이 틀리면 화면이 그리던 맵)
   const map = isMapId(r.map) ? r.map : view.map;
   lastMap = map;
   board.setMine(best !== null || rank !== null ? { map, rank: best ?? rank ?? 1, name: myName, cleared: r.cleared, lives: r.lives, kills: r.kills } : null);
-  $('result-rank').textContent = rankText({ map, best, rank, cleared: r.cleared });
+  $('result-rank').textContent = rankText({ map, best, rank, cleared: r.cleared, prev: r.prev });
   // 다음 판의 맵: 기본은 방금 한 맵
   resultPicker.set(map);
   refreshRetry();

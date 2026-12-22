@@ -181,6 +181,11 @@ export class Leaderboard {
     return true;
   }
 
+  /** 이 맵에서 이 닉네임의 지금까지 최고 스프린트 (4.2.0. 없거나 아직 불러오지 못했으면 null). DB 에 묻지 않는다 */
+  topCleared(name: string, map: MapId): number | null {
+    return this.ready ? (this.board(map).bests.get(name)?.cleared ?? null) : null;
+  }
+
   private bestList(b: Board): RunRecord[] {
     return [...b.bests.values()].sort(compareRuns).slice(0, BOARD_SIZE);
   }

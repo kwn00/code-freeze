@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 import { APP_VERSION, DEFAULT_MAP, LEADERBOARD_SEASON, MAX_CLIENT_MSG_BYTES, PROTOCOL_VERSION, anonName, deckOfIndex, isMapId, isOver, parseClientMsg, type LeaderboardResponse, type ServerMsg } from '@code-freeze/shared';
-import { Game, GameManager } from './game';
+import { Game, GameManager, type Recorder } from './game';
 import { Leaderboard, MemoryStore, type LeaderboardStore } from './leaderboard';
 import { IpLimiter, SECURITY_HEADERS, TokenBucket, clientIp, issueSession, originAllowed, pathnameOf, queryOf, verifySession } from './security';
 import { sendFile } from './static';
@@ -221,6 +221,12 @@ function sendTo(ws: WebSocket, msg: ServerMsg): void {
   if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
 }
 
+/** 판을 남긴다. 내 최고는 이 판이 더해지기 전에 읽는다 (4.2.0) */
+const record: Recorder = async (r) => {
+  const prev = leaderboard.topCleared(r.name, r.map);
+  return { rank: null, best: null, ...leaderboard.record(r), prev };
+};
+
 function onConnection(ws: WebSocket, ip: string): void {
   bump(ip, 1);
   let game: Game | null = null;
@@ -273,7 +279,7 @@ function onConnection(ws: WebSocket, ip: string): void {
       if (games.count >= MAX_GAMES) return fail('server_full', '서버가 가득 찼어요. 잠시 뒤에 다시 와 주세요', 4013);
       // 닉네임을 비워 보냈으면(예전 화면 등) 서버가 익명 이름을 붙인다 ('anonymous' 하나로 뭉치지 않게)
       // 맵은 parseClientMsg 가 MAP_IDS 에 있는 것만 남겼다 (없으면 DEFAULT_MAP). package.json 도 모양을 확인했다 (없으면 DEFAULT_DECK)
-      const g = new Game(msg.name === 'anonymous' ? anonName(randomInt(10000)) : msg.name, send, async (r) => leaderboard.record(r), Date.now(), msg.map, msg.deck ? deckOfIndex(msg.deck) : undefined);
+      const g = new Game(msg.name === 'anonymous' ? anonName(randomInt(10000)) : msg.name, send, record, Date.now(), msg.map, msg.deck ? deckOfIndex(msg.deck) : undefined);
       game = g;
       sockets.set(g, ws);
       games.add(g);

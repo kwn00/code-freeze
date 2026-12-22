@@ -28,6 +28,7 @@ import {
   nextSpot,
   seededRng,
   uninstallValue,
+  isOver,
   updateCost,
   type Cell,
   type GameEvent,
@@ -493,6 +494,38 @@ test('3.0.0: 다시 시작하면 같은 package.json, 고르면 그것으로. �
   g.attach((m) => out2.push(m), 2000);
   assert.equal(JSON.stringify([g.state.deck, g.state.bag, g.state.ups, g.state.installs, g.state.towers]), before);
   assert.deepEqual(out2.find((m): m is Snapshot => m.t === 'state')!.kit, kitOf(g.state));
+});
+
+test('4.2.0: 진 판의 결과에만 장애 보고서를, 이전 최고가 있으면 prev 를 싣는다. 기록(RunReport)은 그대로', async () => {
+  const reports: RunReport[] = [];
+  const { g, out } = setup(async (r) => (reports.push(r), { rank: 2, best: null, prev: 9 }));
+  // 도구 없이: 첫 스프린트에 깎이고, 그다음에 진다
+  for (let w = 0; w < 5 && !isOver(g.state); w++) {
+    g.handle({ t: 'wave' });
+    for (let k = 0; k < 90_000 && g.state.status === 'wave'; k++) g.tick(0);
+  }
+  assert.equal(g.state.status, 'lost');
+  await settle();
+  const res = out.find((m) => m.t === 'result');
+  assert.ok(res && res.t === 'result');
+  assert.equal(res.result.prev, 9);
+  assert.ok(res.result.loss!.from < 20 && res.result.loss!.before, '앞 스프린트에서 이미 깎였다');
+  assert.ok(res.result.loss!.leaks.length >= 1);
+  assert.ok(!('loss' in reports[0]!) && !('prev' in reports[0]!), '저장되는 기록에는 없다');
+  assert.ok(out.every((m) => m.t !== 'state' || !('loss' in m)), '상태 메시지에도 없다');
+});
+
+test('4.2.0: 내 최고 스프린트는 불러온 뒤에만, 그 맵의 같은 닉네임 것만', async () => {
+  const lb = new Leaderboard(new MemoryStore(), 4);
+  const run = (name: string, map: 'main' | 'loop', cleared: number): void => void lb.record({ map, name, won: false, cleared, lives: 0, kills: 1, time: 10, simSeconds: 10, wallSeconds: 10, towers: [], deck: DECK_IX });
+  run('가', 'main', 12);
+  assert.equal(lb.topCleared('가', 'main'), null, '아직 불러오지 못했으면 말하지 않는다');
+  await lb.init();
+  assert.equal(lb.topCleared('가', 'main'), 12);
+  run('가', 'main', 9);
+  assert.equal(lb.topCleared('가', 'main'), 12);
+  assert.equal(lb.topCleared('가', 'loop'), null);
+  assert.equal(lb.topCleared('나', 'main'), null);
 });
 
 test('3.0.0: 기록(RunReport)에 그 판의 package.json 을 번호로(고른 순서대로) 남기고, 결과(RunResult)의 모양은 그대로', async () => {

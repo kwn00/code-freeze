@@ -7,7 +7,7 @@
  */
 import { SPEEDS, type Speed } from './constants';
 import { sanitizeName } from './names';
-import { COLS, ENEMY_IDS, ROWS, TOWERS, TOWER_IDS, isDeckIndex, isDeckTowerId, isMapId, type EnemyId, type MapId, type TowerId } from './content';
+import { COLS, ENEMIES, ENEMY_IDS, ROWS, TOWERS, TOWER_IDS, isDeckIndex, isDeckTowerId, isMapId, type EnemyId, type MapId, type TowerId } from './content';
 import { isPhased, type GameEvent, type State, type Status } from './sim';
 
 // ── 클라이언트 → 서버 ──
@@ -151,6 +151,23 @@ export interface Snapshot {
   events: GameEvent[];
 }
 
+/**
+ * 장애 보고서 (4.2.0): 졌을 때 무엇이 얼마나 뚫었는지. 결과 메시지에만 싣고 기록(DB)에는 남기지 않는다.
+ * 버그 종류는 번호(ENEMY_IDS), 체력은 % (1~100)
+ */
+export interface LossReport {
+  /** 마지막 스프린트를 시작할 때의 가용성 */
+  from: number;
+  /** 마지막 스프린트에서 많이 깎은 것부터 셋까지: [종류, 깎은 가용성, 횟수(고리 맵은 바퀴 수), 마지막 것이 남긴 체력 %] */
+  leaks: [number, number, number, number][];
+  /** 앞 스프린트들에서 가장 많이 깎은 것: [종류, 깎은 가용성] */
+  before?: [number, number];
+  /** 맵에 남아 있던 보스 (위에 적힌 것은 빼고): [종류, 가장 많이 남은 체력 %, 마릿수] */
+  boss?: [number, number, number];
+  /** OOM 으로 졌을 때 맵에 많이 쌓인 것부터 둘까지: [종류, 마릿수] */
+  crowd?: [number, number][];
+}
+
 export interface RunResult {
   /** 이 판의 맵 (순위는 이 맵의 순위표 기준. 2.1.0) */
   map: MapId;
@@ -166,6 +183,10 @@ export interface RunResult {
   rank: number | null;
   /** 내 최고 기록이 되었으면 사람별 순위표에서 몇 등인지 (최고 기록이 아니거나 순위 밖이면 null. 2.0.0) */
   best?: number | null;
+  /** 이 판 전까지 이 맵에서 내 최고 스프린트 (같은 닉네임. 없거나 아직 불러오지 못했으면 빠진다. 4.2.0) */
+  prev?: number;
+  /** 졌을 때만 (4.2.0) */
+  loss?: LossReport;
 }
 
 /** 판이 끝날 때 서 있던 타워 하나: [종류 번호(TOWER_IDS), 단계(0부터)] */
@@ -249,6 +270,33 @@ export type ServerMsg =
   | { t: 'result'; result: RunResult }
   | { t: 'error'; code: 'version_mismatch' | 'bad_token' | 'resume_failed' | 'replaced' | 'idle' | 'rate_limited' | 'server_full' | 'bad_message'; message: string }
   | { t: 'pong' };
+
+/** 진 판의 장애 보고서 (지지 않았으면 undefined). 4.2.0 */
+export function lossReportOf(s: State): LossReport | undefined {
+  if (s.status !== 'lost' || !s.loss) return undefined;
+  const pct = (v: number): number => Math.max(1, Math.min(100, Math.ceil(v * 100)));
+  const no = (k: EnemyId): number => ENEMY_IDS.indexOf(k);
+  const kinds = Object.keys(s.loss.wave) as EnemyId[];
+  const leaks = kinds
+    .map((k): [number, number, number, number] => [no(k), s.loss!.wave[k]!.amount, s.loss!.wave[k]!.count, pct(s.loss!.wave[k]!.hp)])
+    .sort((a, b) => b[1] - a[1] || a[0] - b[0])
+    .slice(0, 3);
+  const before = (Object.entries(s.loss.before) as [EnemyId, number][]).map(([k, v]): [number, number] => [no(k), v]).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
+  const alive = new Map<EnemyId, { n: number; hp: number }>();
+  for (const e of s.enemies) {
+    const a = alive.get(e.kind) ?? { n: 0, hp: 0 };
+    alive.set(e.kind, { n: a.n + 1, hp: Math.max(a.hp, e.hp / e.maxHp) });
+  }
+  const boss = [...alive].filter(([k]) => ENEMIES[k].boss && !leaks.some((l) => l[0] === no(k))).sort((a, b) => b[1].hp - a[1].hp)[0];
+  const crowd = [...alive].map(([k, a]): [number, number] => [no(k), a.n]).sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 2);
+  return {
+    from: s.loss.from,
+    leaks,
+    ...(before ? { before } : {}),
+    ...(boss ? { boss: [no(boss[0]), pct(boss[1].hp), boss[1].n] } : {}),
+    ...(s.oom ? { crowd } : {}),
+  };
+}
 
 /** 효과용 좌표는 소수 둘째 자리까지만 보낸다 (그리기에는 충분하고, 전송량이 크게 준다) */
 function roundEvent(e: GameEvent): GameEvent {

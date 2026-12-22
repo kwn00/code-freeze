@@ -188,6 +188,16 @@ interface Spawn {
   kind: EnemyId;
 }
 
+/** 장애 보고서(4.2.0)를 쓰려고 모아 두는 셈. 규칙은 이것을 읽지 않는다 */
+export interface LossLog {
+  /** 이 스프린트를 시작할 때의 가용성 */
+  from: number;
+  /** 이 스프린트에서 종류마다 깎은 가용성 · 횟수(고리 맵은 바퀴 수) · 마지막 것이 남긴 체력(0~1) */
+  wave: Partial<Record<EnemyId, { amount: number; count: number; hp: number }>>;
+  /** 앞 스프린트들에서 종류마다 깎은 가용성 */
+  before: Partial<Record<EnemyId, number>>;
+}
+
 export interface State {
   /** 이 판의 맵 (판을 만들 때 정하고 바뀌지 않는다) */
   map: MapId;
@@ -224,6 +234,8 @@ export interface State {
   nextId: number;
   /** 고리 맵에서 버그가 너무 많아져(OOM) 끝났다. 4.0.0 */
   oom?: boolean;
+  /** 장애 보고서용 셈 (첫 스프린트를 시작하면 생긴다. 상태 메시지에는 싣지 않는다). 4.2.0 */
+  loss?: LossLog;
 }
 
 // ── 길 ─────────────────────────────────────────
@@ -658,6 +670,9 @@ export function startWave(s: State): boolean {
   s.timeAtWaveStart = s.time;
   s.waveTime = 0;
   s.waveHpScale = normalHpScaleAt(s.wave);
+  const before = { ...s.loss?.before };
+  for (const [kind, w] of Object.entries(s.loss?.wave ?? {}) as [EnemyId, { amount: number }][]) before[kind] = (before[kind] ?? 0) + w.amount;
+  s.loss = { from: s.lives, wave: {}, before };
   const def = waveAt(s.wave);
   for (const g of def.groups) {
     for (let i = 0; i < g.count; i++) s.queue.push({ at: (g.delay ?? 0) + i * g.gap, kind: g.kind });
@@ -671,12 +686,30 @@ export function hpScale(wave: number): number {
   return hpScaleAt(wave);
 }
 
+/**
+ * 이 스프린트에 나오는 버그 한 마리의 체력. 판(spawn)과 다음 스프린트 미리 보기(4.2.0)가 같은 식을 쓴다.
+ * 보스는 체력이 절반 속도로 늘어난다 (늦은 막의 보스도 4단계를 다 올리지 않고 잡을 수 있게).
+ * 보스가 아닌 버그는 그 웨이브의 체력 예산에 맞춘 배수 (normalScale: startWave 가 정한 waveHpScale)
+ */
+export function enemyHpAt(kind: EnemyId, wave: number, normalScale = normalHpScaleAt(wave)): number {
+  const def = ENEMIES[kind];
+  return Math.max(1, Math.round(def.hp * (def.boss ? 1 + (hpScale(wave) - 1) * BOSS_HP_SHARE : normalScale)));
+}
+
+/** 가용성을 깎고, 장애 보고서에 무엇이 깎았는지 적어 둔다 (4.2.0). 0 아래로는 내려가지 않으므로 실제로 깎인 만큼만 적는다 */
+function loseLives(s: State, e: Enemy, leak: number): void {
+  const was = s.lives;
+  s.lives = Math.max(0, was - leak);
+  if (!s.loss || s.lives === was) return;
+  const w = (s.loss.wave[e.kind] ??= { amount: 0, count: 0, hp: 0 });
+  w.amount += was - s.lives;
+  w.count++;
+  w.hp = e.hp / e.maxHp;
+}
+
 function spawn(s: State, kind: EnemyId, dist = 0): Enemy | null {
   if (s.enemies.length >= MAX_ENEMIES) return null;
-  // 보스는 체력이 절반 속도로 늘어난다 (늦은 막의 보스도 4단계를 다 올리지 않고 잡을 수 있게)
-  // 보스가 아닌 버그: 이 웨이브의 체력 예산에 맞춘 배수 (startWave). 보스: 난이도 곡선의 절반 속도
-  const scale = hpScale(s.wave);
-  const hp = Math.max(1, Math.round(ENEMIES[kind].hp * (ENEMIES[kind].boss ? 1 + (scale - 1) * BOSS_HP_SHARE : s.waveHpScale || scale)));
+  const hp = enemyHpAt(kind, s.wave, s.waveHpScale || hpScale(s.wave));
   const e: Enemy = { id: s.nextId++, kind, hp, maxHp: hp, dist, slow: 1, burnDps: 0, burnLeft: 0, flash: 0, stunLeft: 0, stunImmune: 0, age: 0, knockImmune: 0 };
   // 고리 맵 (4.0.0): 돌던 버그에게서 나온 버그는 이미 지난 바퀴를 다시 깎지 않는다
   const g = mapGeo(s.map);
@@ -1073,7 +1106,7 @@ export function step(s: State): void {
     }
     e.dist += speed * dt;
     if (e.dist >= pathLen) {
-      s.lives = Math.max(0, s.lives - def.leak);
+      loseLives(s, e, def.leak);
       s.events.push({ t: 'leak', kind: e.kind, amount: def.leak });
       return false;
     }
@@ -1083,7 +1116,7 @@ export function step(s: State): void {
       if (laps > (e.laps ?? 0)) {
         const amount = def.leak * (laps - (e.laps ?? 0));
         e.laps = laps;
-        s.lives = Math.max(0, s.lives - amount);
+        loseLives(s, e, amount);
         s.events.push({ t: 'leak', kind: e.kind, amount });
       }
     }
