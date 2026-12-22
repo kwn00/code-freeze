@@ -115,6 +115,7 @@ body {
   border: 0;
   box-shadow: 0 0 0 var(--px) var(--line), inset 0 calc(var(--px) * -2) 0 rgba(0, 0, 0, 0.3);
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .stage {
@@ -195,6 +196,7 @@ body {
   background: none;
   border: 0;
   cursor: pointer;
+  touch-action: manipulation;
 }
 .coach__off:focus-visible {
   outline: var(--px) solid var(--yellow);
@@ -412,6 +414,8 @@ body {
   border: 0;
   box-shadow: 0 0 0 var(--px) var(--line), inset 0 calc(var(--px) * -2) 0 rgba(0, 0, 0, 0.3);
   cursor: pointer;
+  /* 같은 버튼을 이어서 눌러도 (깔기, '한 번 더!') 화면이 확대되지 않게 */
+  touch-action: manipulation;
 }
 .btn:active:not(:disabled) {
   transform: translateY(1px);
@@ -661,6 +665,7 @@ body {
   border: 0;
   text-decoration: underline;
   cursor: pointer;
+  touch-action: manipulation;
 }
 .panel--list {
   display: flex;
@@ -1460,8 +1465,16 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 나올 수 있는 글을 모두 보이지 않게 겹쳐 두어, 어느 도구를 가리켜도 높이가 같다 (deckpick.ts, 4.1.0) */
 .deck-info {
-  min-height: 3em;
+  display: grid;
+}
+.deck-info > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.deck-info__size {
+  visibility: hidden;
 }
 .deck-info b {
   display: inline;

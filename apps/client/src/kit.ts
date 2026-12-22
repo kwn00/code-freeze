@@ -121,18 +121,23 @@ export interface AuditInfo {
   /** 붙을 확률 % (도박할 수 없는 ★ 이면 null) */
   chance: number | null;
   block: AuditBlock | null;
+  /** 한 번 더 눌러야 거는가 (4.1.0): 높은 ★ 은 값이 크고 안 붙을 때가 더 많다 */
+  confirm: boolean;
 }
+
+/** 이 단계(★-1)부터 도박을 한 번 더 묻는다 (★4 부터) */
+export const AUDIT_CONFIRM_LEVEL = 3;
 
 /** 고른 도구의 npm audit fix --force 버튼 (sim.ts canAudit 과 같은 조건에서 까닭을 나눈다) */
 export function auditInfo(s: Pick<State, 'status' | 'money' | 'installs' | 'audits'>, t: Pick<Tower, 'level'> & { kind?: TowerId }): AuditInfo {
-  if (t.kind && isLegend(t.kind)) return { cost: null, chance: null, block: 'legend' };
+  if (t.kind && isLegend(t.kind)) return { cost: null, chance: null, block: 'legend', confirm: false };
   const chance = auditChance(t.level);
   const cost = chance === null ? null : auditCostOf(s, t);
   let block: AuditBlock | null = null;
   if (isOver(s as State)) block = 'over';
   else if (cost === null) block = 'auditmax';
   else if (s.money < cost) block = 'money';
-  return { cost, chance, block };
+  return { cost, chance, block, confirm: block === null && t.level >= AUDIT_CONFIRM_LEVEL };
 }
 
 /** 이 단계(★-1)부터 지우기를 한 번 더 묻는다 (★3 부터: 높은 ★ 을 실수로 지우지 않게) */
@@ -151,7 +156,8 @@ export function uninstallInfo(t: Pick<Tower, 'kind' | 'level'>): UninstallInfo {
 }
 
 /** git merge --octopus 를 못 하는 까닭 (할 수 있으면 null). 4.0.0 */
-export type OctopusBlock = 'over' | 'legendlimit' | 'materials';
+/** lowstar: 재료 셋은 ★4 이상으로 다 서 있는데 고른 것이 같은 종류의 낮은 ★ 이다 (4.1.0) */
+export type OctopusBlock = 'over' | 'legendlimit' | 'materials' | 'lowstar';
 
 export interface OctopusInfo {
   /** 이 도구로 만들 수 있는 전설 (고른 도구가 이 판 package.json 의 조합법 재료가 아니면 null: 버튼을 숨긴다) */
@@ -173,8 +179,15 @@ export function octopusInfo(s: Pick<State, 'status' | 'towers' | 'deck' | 'lives
   let block: OctopusBlock | null = null;
   if (isOver(s as State)) block = 'over';
   else if (legendCount(s) >= LEGEND_LIMIT) block = 'legendlimit';
-  else if (!set) block = 'materials';
+  else if (!set) block = missing.length ? 'materials' : 'lowstar';
   return { legend, with: set ? [set[1].id, set[2].id] : null, missing, block };
+}
+
+/** 지금 전설 도구를 만들 수 있는가 (4.1.0): 이 판의 조합법 재료 셋이 모두 ★4 이상으로 서 있다. 만들 수 없으면 null */
+export function octopusReady(s: Pick<State, 'status' | 'towers' | 'deck'>): LegendId | null {
+  const legend = recipeOf(s.deck);
+  if (!legend || isOver(s as State) || legendCount(s) >= LEGEND_LIMIT) return null;
+  return s.towers.some((t) => octopusSet(s, t) !== null) ? legend : null;
 }
 
 /** 이번 바퀴에 아직 나오지 않은 도구 (주머니가 비었으면 다음 설치 때 다시 채우므로 덱 전체) */

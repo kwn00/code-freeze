@@ -162,6 +162,8 @@ export function reasonText(r: Reason): string {
       return '전설 도구는 한 판에 하나만 둘 수 있어요';
     case 'materials':
       return `조합법 재료 셋이 모두 ★${OCTOPUS_MIN_LEVEL + 1} 이상이어야 해요`;
+    case 'lowstar':
+      return `이 도구는 아직 ★${OCTOPUS_MIN_LEVEL + 1} 가 아니에요\n★${OCTOPUS_MIN_LEVEL + 1} 이상인 재료를 골라 합치세요`;
     case 'norecipe':
       return '이 도구는 이 package.json 의 조합법 재료가 아니에요';
   }

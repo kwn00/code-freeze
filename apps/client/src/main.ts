@@ -11,6 +11,7 @@ import {
   GAME_TAGLINE,
   MAX_STAR,
   OCTOPUS_MIN_LEVEL,
+  RECIPES,
   NAME_MAX_LEN,
   RELEASES,
   START_LIVES,
@@ -38,6 +39,7 @@ import {
   unseenReleases,
   type Cell,
   type ClientMsg,
+  type GameEvent,
   type MapId,
   type ReleaseNote,
   type RunResult,
@@ -50,8 +52,8 @@ import {
 import { towerColor } from './art';
 import { Audio } from './audio';
 import { DeckPicker } from './deckpick';
-import { DECK_KEY, auditInfo, buffedBy, deckHint, installInfo, octopusInfo, slotInfos, sortDeck, storedDeck, uninstallInfo, type InstallBlock } from './kit';
-import { COACH_KEY, COACH_STEPS, COACH_TEXT, STAR_MS, coachStep, coachWanted, finishedSteps, type CoachStep } from './coach';
+import { AUDIT_CONFIRM_LEVEL, DECK_KEY, auditInfo, buffedBy, deckHint, installInfo, octopusInfo, octopusReady, slotInfos, sortDeck, storedDeck, uninstallInfo, type InstallBlock } from './kit';
+import { COACH_KEY, COACH_STEPS, COACH_TEXT, COACH_GHOST_MS, STAR_MS, TIPS_KEY, TIP_MS, TIP_REST_MS, TipClock, coachStep, coachWanted, finishedSteps, finishedTips, storedTips, tipFor, tipText, type CoachStep, type Tip } from './coach';
 import { Leaderboard } from './leaderboard';
 import { mapName, storedMap } from './maps';
 import { MapPicker } from './picker';
@@ -97,9 +99,40 @@ audio.setMuted(muted);
 let connecting = false;
 /** 결과 화면에서 package.json 을 고치러 타이틀을 다시 연 상태 (연결은 그대로, 시작하면 새 판) */
 let titleAgain = false;
-/** npm uninstall 을 한 번 더 눌러야 지워지는 도구 (kit.ts uninstallInfo: ★3 부터와 전설) */
-let armed: { id: number; until: number } | null = null;
+/** 한 번 더 눌러야 하는 버튼을 처음 누른 것: 지우기(kit.ts uninstallInfo: ★3 부터와 전설)와 도박(auditInfo: ★4 부터. 4.1.0) */
+let armed: { act: 'uninstall' | 'audit'; id: number; at: number; until: number } | null = null;
+const ARM_BTN = { uninstall: 'tp-uninstall', audit: 'tp-audit' } as const;
 const ARM_MS = 2500;
+/** 앞의 누름에서 이만큼 지나야 확인으로 친다: 두 번 톡톡 친 것은 '한 번 더!' 를 읽고 누른 것이 아니다 (4.1.0) */
+const ARM_GAP_MS = 350;
+/**
+ * 합치기 · 도박을 부탁하고 결과를 기다리는 도구 (id → 기다리는 수 n. 4.1.0).
+ * 결과가 오기 전에는 화면이 지금 ★ 을 모른다: ★3 을 빠르게 두 번 눌러, 방금 ★4 가 된 도구에 확인 없이 거는 일이 없게
+ * 다 붙으면 확인이 필요한 ★ 이 될 수 있는 동안은 그 도구의 도박을 받지 않는다. 낮은 ★ 은 막지 않는다 (이어서 눌러도 다 걸린다)
+ */
+const asked = new Map<number, { n: number; until: number }>();
+/** 이만큼 답이 없으면 서버가 받지 않은 것으로 친다 */
+const ASK_MS = 5000;
+function ask(id: number): void {
+  asked.set(id, { n: (asked.get(id)?.n ?? 0) + 1, until: performance.now() + ASK_MS });
+}
+/** 결과가 왔다: 일 하나에 하나씩 뺀다 (한 번에 여럿이 올 수 있어서, 도구의 ★ 이 달라졌는지로는 몇 개가 왔는지 알 수 없다) */
+function settleAsked(evs: readonly GameEvent[]): void {
+  for (const e of evs) {
+    if (e.t !== 'audit' && e.t !== 'merge') continue;
+    const t = current()?.towers.find((x) => x.col === e.col && x.row === e.row);
+    const a = t && asked.get(t.id);
+    if (a && --a.n <= 0) asked.delete(t.id);
+  }
+}
+/** 아직 모르는 결과 때문에 확인 없이 높은 ★ 에 걸릴 수 있는가 */
+function unsettled(t: Tower): boolean {
+  const a = asked.get(t.id);
+  if (!a) return false;
+  if (performance.now() < a.until) return t.level + a.n >= AUDIT_CONFIRM_LEVEL;
+  asked.delete(t.id);
+  return false;
+}
 
 /** 누르고 서버의 확인을 기다리는 값 (빠르기, 멈춤) */
 const wantSpeed = new Pending<Speed>();
@@ -163,16 +196,66 @@ function endCoach(): void {
   coachOn = false;
   coachShown = null;
   store(COACH_KEY, 'done');
-  $('coach').classList.add('hidden');
 }
-$('btn-coach-off').addEventListener('click', () => endCoach());
-/** 상태가 올 때마다: 끝난 안내를 지우고, 지금 할 안내 하나를 무대 위에 */
-function refreshCoach(s: ViewState | null, pairs: boolean): void {
-  if (!coachOn) return;
-  if (!s || !playing) {
-    $('coach').classList.add('hidden');
-    return;
-  }
+// 도박 · 전설 도구 안내 (4.1.0): 첫 판 안내와 같은 자리에, 쓸모가 생기는 순간에 한 번씩
+const tipsDone = storedTips(store(TIPS_KEY));
+const tipClock = new TipClock();
+/** 이때까지는 다음 안내를 꺼내지 않는다 */
+let tipRest = 0;
+function restTips(): void {
+  tipRest = performance.now() + TIP_REST_MS;
+  window.setTimeout(() => refreshUi(), TIP_REST_MS + 50);
+}
+function endTip(tip: Tip): void {
+  if (tipsDone.has(tip)) return;
+  // 다른 탭이 그사이에 끝낸 것을 지우지 않게 함께 남긴다
+  for (const k of storedTips(store(TIPS_KEY))) tipsDone.add(k);
+  tipsDone.add(tip);
+  store(TIPS_KEY, [...tipsDone].join(','));
+  restTips();
+}
+/** ✕: 지금 보이는 안내만 끈다 (첫 판 안내는 남은 줄도 모두) */
+$('btn-coach-off').addEventListener('click', () => {
+  if (coachShown) endCoach();
+  else if (tipClock.shown) endTip(tipClock.shown);
+  restTips();
+  refreshUi();
+});
+// 여기서 누른 Space 는 웨이브 시작이 아니라 이 버튼을 누른 것이다 (다른 단축키는 그대로)
+$('btn-coach-off').addEventListener('keydown', (ev) => {
+  if (ev.key === ' ') ev.stopPropagation();
+});
+/** 방금 사라진 ✕ 의 자리 (COACH_GHOST_MS 동안 그 자리의 누름을 맵으로 넘기지 않는다. 이어서 치면 늘어나되 last 까지만) */
+let ghost: { box: DOMRect; until: number; last: number } | null = null;
+function onGhost(ev: PointerEvent): boolean {
+  if (!ghost || performance.now() >= ghost.until) return false;
+  const pad = 8;
+  const { left, right, top, bottom } = ghost.box;
+  if (ev.clientX < left - pad || ev.clientX > right + pad || ev.clientY < top - pad || ev.clientY > bottom + pad) return false;
+  ghost.until = Math.min(ghost.last, performance.now() + COACH_GHOST_MS);
+  return true;
+}
+/** 상태가 올 때마다: 지금 할 안내 하나를 무대 위에 (첫 판 안내가 먼저) */
+function refreshCoach(s: ViewState | null, pairs: boolean, paused: boolean): void {
+  if (coachOn && s && playing) nextStep(s, pairs);
+  // 끊긴 동안은 끊김 글이 같은 자리에 뜬다
+  const step = playing && !netShown ? coachShown : null;
+  const now = performance.now();
+  if (s && playing) for (const k of finishedTips(s)) endTip(k);
+  if (tipClock.shown && tipClock.seen(tipClock.shown, now) >= TIP_MS) endTip(tipClock.shown);
+  // 가려졌거나(멈춤 · 축하 화면, 다른 탭) 연결이 끊긴 동안은 꺼내지 않고, 보인 시간으로도 치지 않는다
+  const covered = paused || document.hidden || !$('screen-freeze').classList.contains('hidden');
+  const rested = now >= tipRest || (tipClock.shown !== null && !tipsDone.has(tipClock.shown)); // 보이던 것은 쉬지 않는다
+  const tip = s && playing && !step && !covered && !netShown && rested ? tipFor(s, pairs, tipsDone, tipClock.shown) : null;
+  if (tipClock.show(tip, now)) window.setTimeout(() => refreshUi(), TIP_MS - tipClock.seen(tip!, now) + 50);
+  const box = $('coach');
+  if (!step && !tip && !box.classList.contains('hidden')) ghost = { box: $('btn-coach-off').getBoundingClientRect(), until: now + COACH_GHOST_MS, last: now + COACH_GHOST_MS * 2.5 };
+  box.classList.toggle('hidden', !step && !tip);
+  if (step) setText($('coach-text'), COACH_TEXT[step]);
+  else if (tip && s) setText($('coach-text'), tipText(tip, s.deck));
+}
+/** 첫 판 안내: 끝난 줄을 지우고 지금 할 줄을 coachShown 에 */
+function nextStep(s: ViewState, pairs: boolean): void {
   for (const k of finishedSteps(s)) coachDone.add(k);
   // ★ 안내는 할 일이 없으니 잠깐 보여 주고 끝낸다
   if (coachShown === 'star' && performance.now() - coachStarAt >= STAR_MS) coachDone.add('star');
@@ -184,8 +267,6 @@ function refreshCoach(s: ViewState | null, pairs: boolean): void {
     window.setTimeout(() => refreshUi(), STAR_MS + 50);
   }
   coachShown = step;
-  $('coach').classList.toggle('hidden', !step);
-  if (step) setText($('coach-text'), COACH_TEXT[step]);
 }
 
 // ── 타이틀 ──
@@ -281,8 +362,24 @@ for (let i = 0; i < DECK_SIZE; i++) {
   slots.push({ btn, art, up, name, cost, kind: null });
 }
 
+/**
+ * 도구 패널이 닫히면 같은 자리에 이 칸들이 드러난다. 패널의 ✕ 나 지우기를 두 번 톡톡 친 두 번째 누름에
+ * npm update(100 SP 부터)가 걸리지 않게, 방금 누른 버튼과 겹치는 칸은 잠깐 받지 않는다 (4.1.0)
+ */
+let slotRest: { box: DOMRect; until: number } | null = null;
+/** 패널이 닫히기 전에 부른다 */
+function restSlots(id: 'tp-close' | 'tp-uninstall'): void {
+  slotRest = { box: $(id).getBoundingClientRect(), until: performance.now() + COACH_GHOST_MS };
+}
+function slotResting(btn: HTMLElement): boolean {
+  if (!slotRest || performance.now() >= slotRest.until) return false;
+  const a = btn.getBoundingClientRect();
+  const b = slotRest.box;
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
 function onSlot(i: number): void {
   audio.unlock();
+  if (slotResting(slots[i]!.btn)) return;
   const s = current();
   const info = s ? slotInfos(s)[i] : undefined;
   if (!s || !info || !playing) return;
@@ -377,12 +474,20 @@ function setStats(full: string, short: string, beside: string): void {
   if (statsEl.scrollWidth > statsEl.clientWidth) statsEl.textContent = short;
   statsEl.title = full;
 }
+// 글꼴이 늦게 오면 다른 글꼴의 폭으로 잰 것이 남는다: 오고 나서 다시 잰다
+void document.fonts.ready.then(() => {
+  hintKey = statsKey = '';
+  refreshUi();
+});
 new ResizeObserver(() => {
   if (hintEl.clientWidth === hintW && panelEl.clientWidth === panelW) return;
   hintW = hintEl.clientWidth;
   panelW = panelEl.clientWidth;
   refreshUi();
 }).observe(document.querySelector('.dock')!);
+
+/** 좁은 폰에서 한 줄에 들지 않는 도구 설명의 짧은 글 */
+const SHORT_DESC: Partial<Record<TowerId, string>> = { observ: '모든 버그가 받는 피해 +20%, 사라진 버그도 보인다' };
 
 const INSTALL_SUB: Record<InstallBlock, string> = { over: '—', ulimit: 'ulimit 꽉 참', money: 'SP 부족', nospot: '빈칸 없음' };
 
@@ -406,6 +511,7 @@ function refreshUi(): void {
   if (s && isOver(s)) ui = { selected: null, mode: 'none' };
   t = selectedTower(s);
   if (armed && (now >= armed.until || armed.id !== t?.id)) armed = null;
+  for (const act of ['uninstall', 'audit'] as const) if (armed?.act !== act && $(ARM_BTN[act]).style.minWidth) $(ARM_BTN[act]).style.minWidth = '';
 
   paintSlots(s);
 
@@ -434,18 +540,26 @@ function refreshUi(): void {
   const paused = s ? wantPaused.shown(s.paused, now) : false;
   $('btn-speed').textContent = `×${speed}`;
 
-  // 안내 줄: 모드 → 고른 도구가 하는 일 → 한도 · 짝 → 처음 안내 (자리는 늘 차지한다: 독의 높이가 바뀌면 맵 크기가 흔들린다)
+  // 안내 줄: 모드 → 전설 준비 끝 → 고른 도구가 하는 일 → 한도 · 짝 → 처음 안내 (자리는 늘 차지한다: 독의 높이가 바뀌면 맵 크기가 흔들린다)
   const paired = s && !isOver(s) ? pairedIds(s) : new Set<number>();
+  const ready = s ? octopusReady(s) : null;
   if (ui.mode === 'merge') setHint('⤵ 반짝이는 짝을 누르면 합쳐져요 · Esc 취소', '⤵ 반짝이는 짝을 누르세요', true);
   else if (ui.mode === 'move') setHint('git mv: 옮길 빈칸을 누르세요 · Esc 취소', '옮길 빈칸을 누르세요', true);
-  else if (t) {
+  else if (ready && (!t || (RECIPES[ready] as readonly TowerId[]).includes(t.kind))) {
+    // 전설 재료가 다 모였다 (4.1.0): 모르고 지나치거나 재료를 합쳐 버리지 않게. 자리도 둘이 비므로 ulimit 보다 먼저.
+    // 마지막 재료는 합치기 · 도박으로 생기고 그 도구는 고른 채로 남으므로, 재료를 고른 동안에도 보인다
+    const star = `★${OCTOPUS_MIN_LEVEL + 1}`;
+    const icons = RECIPES[ready].map((k) => TOWERS[k].icon).join('');
+    const text = t && t.level >= OCTOPUS_MIN_LEVEL ? '✨ 전설 준비 끝: 🐙 버튼을 누르면 합쳐져요' : `✨ 전설 준비 끝: ${star} ${icons} 하나를 누르고 🐙 버튼`;
+    setHint(text, text, true);
+  } else if (t) {
     const d = TOWERS[t.kind];
-    setHint(`${d.icon} ${d.desc}`, `${d.icon} ${d.desc}`, true);
+    setHint(`${d.icon} ${d.desc}`, `${d.icon} ${SHORT_DESC[t.kind] ?? d.desc}`, true);
   } else if (inst?.block === 'ulimit') setHint(`ulimit 이 찼어요 (${ULIMIT}개): 같은 도구 · 같은 ★ 둘을 합치세요`, 'ulimit 이 찼어요: 합치거나 지우세요', true);
   else if (paired.size) setHint('✨ 합칠 수 있는 짝이 있어요: 도구를 누르고 git merge', '✨ 합칠 짝이 있어요', true);
   else setHint('빈칸을 누르면 📦 npm install · 도구를 누르면 합치기 · 옮기기', '빈칸을 누르면 도구가 깔려요', false);
 
-  refreshCoach(s, paired.size > 0);
+  refreshCoach(s, paired.size > 0, paused);
 
   // 둘은 같은 칸에 겹쳐 있다: 보이지만 않게 해서 독의 높이가 바뀌지 않게 한다 (맵 크기가 흔들리지 않게)
   $('tower-panel').classList.toggle('is-away', !t);
@@ -482,7 +596,10 @@ function refreshUi(): void {
     setAttr(mb, 'aria-label', ui.mode === 'merge' ? '합치기 취소' : `git merge: 같은 도구 · 같은 ★ 짝 ${partners}개`);
     const ab = $('tp-audit');
     const au = auditInfo(s, t);
-    setCmd($('tp-audit-main'), '🎲', 'npm ', 'audit');
+    const auArmed = armed?.act === 'audit' && armed.id === t.id && au.confirm;
+    if (auArmed) setCmd($('tp-audit-main'), '', '', '한 번 더!');
+    else setCmd($('tp-audit-main'), '🎲', 'npm ', 'audit');
+    ab.classList.toggle('is-armed', auArmed);
     setText($('tp-audit-sub'), au.block === 'legend' ? '전설' : au.block === 'auditmax' ? `★${MAX_STAR} 끝` : `${au.cost} SP ${au.chance}%`);
     setOff(ab, au.block !== null);
     setAttr(
@@ -492,7 +609,7 @@ function refreshUi(): void {
         ? 'npm audit fix --force: 전설 도구는 할 수 없어요'
         : au.cost === null
         ? `npm audit fix --force: ★${MAX_STAR} 은 할 수 없어요`
-        : `npm audit fix --force: ${au.cost} SP. ${au.chance}% 확률로 같은 도구 ★${t.level + 2}, 아니면 ★${t.level + 1} 그대로 다른 도구로 바뀌어요`,
+        : `${auArmed ? '정말 걸까요? 한 번 더 누르면 ' : ''}npm audit fix --force: ${au.cost} SP. ${au.chance}% 확률로 같은 도구 ★${t.level + 2}, 아니면 ★${t.level + 1} 그대로 다른 도구로 바뀌어요`,
     );
     // git merge --octopus (4.0.0): 이 판 package.json 의 조합법 재료일 때만 보인다
     const ob = $('tp-octopus');
@@ -501,7 +618,7 @@ function refreshUi(): void {
     if (ob.hidden !== !lg) ob.hidden = !lg;
     if (lg) {
       const need = oc.missing.map((k) => TOWERS[k].icon).join('');
-      setText($('tp-oc-sub'), oc.block === null ? `→ ${lg.icon} 전설` : oc.block === 'legendlimit' ? '전설은 하나만' : `★${OCTOPUS_MIN_LEVEL + 1} 필요 ${need}`);
+      setText($('tp-oc-sub'), oc.block === null ? `→ ${lg.icon} 전설` : oc.block === 'legendlimit' ? '전설은 하나만' : oc.block === 'lowstar' ? `★${OCTOPUS_MIN_LEVEL + 1} 를 골라요` : `★${OCTOPUS_MIN_LEVEL + 1} 필요 ${need}`);
       setOff(ob, oc.block !== null);
       setAttr(
         ob,
@@ -510,6 +627,8 @@ function refreshUi(): void {
           ? `git merge --octopus: 재료 셋을 합쳐 전설 도구 ${lg.name} 하나를 만들어요`
           : oc.block === 'legendlimit'
           ? 'git merge --octopus: 전설 도구는 한 판에 하나만 둘 수 있어요'
+          : oc.block === 'lowstar'
+          ? `git merge --octopus: 재료는 다 모였어요. ★${OCTOPUS_MIN_LEVEL + 1} 이상인 재료를 고르면 전설 도구를 만들 수 있어요 (${lg.name})`
           : `git merge --octopus: ${lg.name} 을 만들려면 ${oc.missing.map((k) => TOWERS[k].name).join(', ')} 이 ★${OCTOPUS_MIN_LEVEL + 1} 이상이어야 해요`,
       );
     }
@@ -522,7 +641,7 @@ function refreshUi(): void {
     setOff(vb, ui.mode !== 'move' && s.status !== 'build');
     const ub = $('tp-uninstall');
     const { refund } = uninstallInfo(t);
-    const isArmed = armed?.id === t.id;
+    const isArmed = armed?.act === 'uninstall' && armed.id === t.id;
     if (isArmed) setCmd($('tp-un-main'), '', '', '한 번 더!');
     else setCmd($('tp-un-main'), '', 'npm ', 'uninstall');
     setText($('tp-un-sub'), refund > 0 ? `+${refund} SP` : '0 SP');
@@ -546,12 +665,14 @@ function apply(a: Action): void {
       send({ t: 'install', col: a.col, row: a.row });
       break;
     case 'merge':
+      ask(a.id);
       send({ t: 'merge', id: a.id, other: a.other });
       // 합친 결과는 먼저 고른 도구의 칸에 선다: 무엇이 됐는지 바로 보이게 계속 고른 채로
       ui = { selected: a.id, mode: 'none' };
       break;
     case 'audit':
       // 서버가 뽑는다. 붙었는지는 다음 상태(audit 일)에서 보이고 소리가 난다. 결과를 보게 계속 고른 채로
+      ask(a.id);
       send({ t: 'audit', id: a.id });
       ui = { selected: a.id, mode: 'none' };
       break;
@@ -600,6 +721,7 @@ canvas.addEventListener('pointermove', (ev) => {
 canvas.addEventListener('pointerleave', () => (hover = null));
 canvas.addEventListener('pointerdown', (ev) => {
   audio.unlock();
+  if (onGhost(ev)) return;
   const s = current();
   const tile = pointerTile(ev);
   if (!s || !tile || !playing) {
@@ -619,19 +741,46 @@ function tryInstall(): void {
   // 칸 없이: 서버가 다음 자리(점선으로 보이는 칸)에 깐다
   send({ t: 'install' });
 }
+/**
+ * 한 번 더 눌러야 하는 버튼: 아직 확인이 아니면 true (버튼이 "한 번 더!" 로 바뀌고 ARM_MS 동안 기다린다).
+ * 바로 앞의 누름에서 ARM_GAP_MS 가 지나지 않았으면 확인으로 치지 않고 다시 기다린다. 고르던 짝 · 칸은 그만둔다
+ */
+function firstPress(act: 'uninstall' | 'audit', id: number): boolean {
+  const now = performance.now();
+  if (armed && armed.act === act && armed.id === id && now < armed.until) {
+    if (now - armed.at >= ARM_GAP_MS) {
+      armed = null;
+      return false;
+    }
+    showBanner('조금 천천히 한 번 더 눌러 주세요', '', 1500);
+  } else {
+    // 글이 "한 번 더!" 로 짧아져도 버튼이 손가락 밑에서 비켜나지 않게 폭을 그대로 둔다 (refreshUi 가 푼다)
+    const b = $(ARM_BTN[act]);
+    b.style.minWidth = `${b.offsetWidth}px`;
+  }
+  armed = { act, id, at: now, until: now + ARM_MS };
+  ui = { ...ui, mode: 'none' };
+  refreshUi();
+  window.setTimeout(refreshUi, ARM_MS + 50);
+  return true;
+}
+function tryAudit(): void {
+  const s = current();
+  if (!s) return;
+  const a = auditAction(s, ui);
+  const t = selectedTower(s);
+  if (a.t !== 'deny' && t && unsettled(t)) return;
+  if (a.t === 'audit' && t && auditInfo(s, t).confirm && firstPress('audit', t.id)) return;
+  apply(a);
+}
 function tryUninstall(): void {
   audio.unlock();
   const s = current();
   const t = selectedTower(s);
   if (!s || !t) return;
-  const now = performance.now();
-  if (uninstallInfo(t).confirm && !(armed && armed.id === t.id && now < armed.until)) {
-    armed = { id: t.id, until: now + ARM_MS };
-    refreshUi();
-    window.setTimeout(refreshUi, ARM_MS + 50);
-    return;
-  }
+  if (uninstallInfo(t).confirm && firstPress('uninstall', t.id)) return;
   armed = null;
+  restSlots('tp-uninstall');
   send({ t: 'uninstall', id: t.id });
   audio.play('uninstall');
   apply({ t: 'deselect' });
@@ -641,10 +790,7 @@ $('tp-merge').addEventListener('click', () => {
   const s = current();
   if (s) apply(mergeAction(s, ui));
 });
-$('tp-audit').addEventListener('click', () => {
-  const s = current();
-  if (s) apply(auditAction(s, ui));
-});
+$('tp-audit').addEventListener('click', () => tryAudit());
 $('tp-octopus').addEventListener('click', () => {
   const s = current();
   if (s) apply(octopusAction(s, ui));
@@ -654,7 +800,14 @@ $('tp-move').addEventListener('click', () => {
   if (s) apply(moveAction(s, ui));
 });
 $('tp-uninstall').addEventListener('click', () => tryUninstall());
-$('tp-close').addEventListener('click', () => apply({ t: 'deselect' }));
+// 초점 둔 버튼에서 Enter 를 누르고 있으면 브라우저가 click 을 되풀이한다: 도구 버튼은 한 번 누른 것으로만 (4.1.0)
+$('tower-panel').addEventListener('keydown', (ev) => {
+  if (ev.repeat && ev.key === 'Enter') ev.preventDefault();
+});
+$('tp-close').addEventListener('click', () => {
+  restSlots('tp-close');
+  apply({ t: 'deselect' });
+});
 $('btn-wave').addEventListener('click', () => tryStartWave());
 $('btn-speed').addEventListener('click', () => toggleSpeed());
 $('btn-pause').addEventListener('click', () => setPaused(true));
@@ -667,6 +820,7 @@ $('btn-freeze-retire').addEventListener('click', () => {
 });
 $('btn-freeze-continue').addEventListener('click', () => {
   $('screen-freeze').classList.add('hidden');
+  refreshUi(); // 가려져 있던 안내를 잇는다
   if (celebrated === 'freeze') showBanner(`🚀 4막 시작! ${DEPLOY_WAVE} 스프린트까지 막으면 새해 배포 성공이에요`, 'good', 3000);
   else showBanner('🌙 야근 시작! 버틸 만큼 버티고 Ⅱ 메뉴에서 퇴근하세요', 'good', 3000);
 });
@@ -688,6 +842,7 @@ function showCelebration(kind: 'freeze' | 'deploy'): void {
   $('btn-freeze-retire').replaceChildren(c.retire[0], small(c.retire[1]));
   $('btn-freeze-continue').replaceChildren(c.next[0], small(c.next[1]));
   $('screen-freeze').classList.remove('hidden');
+  refreshUi(); // 덮인 동안은 안내를 멈춘다
 }
 $('btn-retire').addEventListener('click', () => {
   send({ t: 'retire' });
@@ -782,6 +937,7 @@ function setPaused(p: boolean): void {
 /** 새 판: 맵과 package.json 을 함께 보낸다 */
 function restart(map: MapId, deck: readonly TowerId[]): void {
   net.restart(map, deck);
+  asked.clear();
   rememberMap(map);
   titlePicker.set(map);
   showBanner(`🗺️ ${mapName(map)}`, '', 1800);
@@ -823,8 +979,7 @@ window.addEventListener('keydown', (ev) => {
     const s = current();
     if (s && ui.selected !== null) apply(mergeAction(s, ui));
   } else if (isKey('a')) {
-    const s = current();
-    if (s && ui.selected !== null) apply(auditAction(s, ui));
+    if (ui.selected !== null) tryAudit();
   } else if (isKey('o')) {
     const s = current();
     if (s && ui.selected !== null) apply(octopusAction(s, ui));
@@ -839,6 +994,7 @@ document.addEventListener('visibilitychange', () => {
     if (current()?.status === 'wave') setPaused(true);
     audio.suspend();
   }
+  refreshUi(); // 안내가 보인 시간을 멈추고 잇는다
 });
 
 // ── 순위표 ──
@@ -956,10 +1112,12 @@ net.onStatus = (st, why) => {
     connecting = false;
     refreshStart();
     el.classList.add('hidden');
+    refreshUi();
     return;
   }
   netShown = { st, why };
   paintNet();
+  refreshUi(); // 끊긴 동안은 안내를 멈춘다 (끊김 글이 같은 자리에 뜬다)
   if (!playing) {
     connecting = st === 'connecting';
     refreshStart();
@@ -979,7 +1137,8 @@ window.addEventListener('online', () => {
 /** 서버가 알려 준 지금 판의 package.json 을 고르는 칸에도 (이어 하기로 다른 덱의 판을 이어 가는 때 등. 고치는 중에는 건드리지 않는다) */
 function syncDeck(deck: readonly TowerId[]): void {
   net.useDeck(deck);
-  if (titleAgain || !isDeck(deck)) return;
+  // 결과 화면에서는 다음 판에 쓰려고 고친 것을 둔다: 끊겼다 붙으면 서버는 끝난 판 대신 새 판을 옛 덱으로 만든다
+  if (titleAgain || !isDeck(deck) || !$('screen-result').classList.contains('hidden')) return;
   const a = sortDeck(deck).join(',');
   if (a === deckPick.value.join(',')) return;
   deckPick.set(deck);
@@ -991,7 +1150,11 @@ net.onMessage = (m: ServerMsg) => {
   const now = performance.now();
   switch (m.t) {
     case 'welcome':
-      if (!m.resumed) view = new View();
+      if (!m.resumed) {
+        view = new View();
+        tipClock.show(null, now); // 새 판: 옛 판에서 보이던 안내를 잇지 않는다
+      }
+      asked.clear(); // 끊긴 동안 누른 것은 보내지지 않았다
       if (isCleanName(m.name)) myName = m.name;
       if (!playing) {
         playing = true;
@@ -1005,7 +1168,9 @@ net.onMessage = (m: ServerMsg) => {
     case 'state': {
       const snap = checkSnapshot(m);
       if (!snap) return;
+      const had = view.events.length;
       view.push(snap, now);
+      settleAsked(view.events.slice(had));
       warmSpots(view.map);
       // 이어 하기에 실패해 새 판을 만들게 되면 하던 판의 맵 · package.json 으로 (타이틀에서 고른 값이 아니라)
       if (snap.map) net.useMap(snap.map);

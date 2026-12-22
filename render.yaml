@@ -22,6 +22,8 @@ services:
         - "**/*.md"
         - "docs/**"
         - "**/*.test.ts"
+        - "apps/client/browser/**"
+        - "apps/client/tsconfig.test.json"
         - ".github/**"
         - ".claude/**"
         - ".env.example"

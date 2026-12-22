@@ -23,7 +23,7 @@ import {
   MAX_STAR,
   uninstall,
 } from '@code-freeze/shared';
-import { auditInfo, buffedBy, deckHint, octopusInfo, recipeLine, recipeNote, installInfo, nextKinds, payoutOf, slotInfos, sortDeck, storedDeck, toggleDeck, uninstallInfo } from './kit';
+import { auditInfo, buffedBy, deckHint, octopusInfo, octopusReady, recipeLine, recipeNote, installInfo, nextKinds, payoutOf, slotInfos, sortDeck, storedDeck, toggleDeck, uninstallInfo } from './kit';
 
 /** 놓을 수 있는 칸에 도구를 세운다 (서버의 install 처럼 돈은 쓰지 않는다: 화면 판단만 본다) */
 function place(s: State, kind: TowerId, level = 0, at?: [number, number]): number {
@@ -191,11 +191,14 @@ test('npm audit fix --force 버튼 (4.0.0): 값 · 확률 · 못 하는 까닭 (
   s.installs = 7;
   s.audits = 2;
   s.money = 1e6;
-  assert.deepEqual(auditInfo(s, { level: 0 }), { cost: auditCost(7, 0, 2), chance: 40, block: null });
-  assert.deepEqual(auditInfo(s, { level: 4 }), { cost: auditCost(7, 4, 2), chance: 20, block: null });
-  assert.deepEqual(auditInfo(s, { level: 5 }), { cost: null, chance: null, block: 'auditmax' });
+  assert.deepEqual(auditInfo(s, { level: 0 }), { cost: auditCost(7, 0, 2), chance: 40, block: null, confirm: false });
+  assert.deepEqual(auditInfo(s, { level: 4 }), { cost: auditCost(7, 4, 2), chance: 20, block: null, confirm: true });
+  assert.deepEqual(auditInfo(s, { level: 5 }), { cost: null, chance: null, block: 'auditmax', confirm: false });
+  // 한 번 더 묻기 (4.1.0): ★4 · ★5 만. 할 수 없을 때는 묻지 않고 바로 까닭을 말한다
+  assert.deepEqual([0, 1, 2, 3, 4].map((level) => auditInfo(s, { level }).confirm), [false, false, false, true, true]);
   s.money = auditCost(7, 3, 2) - 1;
   assert.equal(auditInfo(s, { level: 3 }).block, 'money');
+  assert.equal(auditInfo(s, { level: 3 }).confirm, false);
   s.money++;
   assert.equal(auditInfo(s, { level: 3 }).block, null);
   retire(s);
@@ -219,10 +222,18 @@ test('조합법 안내 (4.0.0): 덱 고르기의 한 줄, 도구 하나의 재�
   const a = put('test', 3);
   put('ai', 1);
   assert.deepEqual(octopusInfo(s, a), { legend: 'cicd', with: null, missing: ['ai', 'revert'], block: 'materials' });
+  assert.equal(octopusReady(s), null);
   assert.deepEqual(octopusInfo(s, put('log', 5)), { legend: null, with: null, missing: [], block: null });
   const b = put('ai', 4);
   const c = put('revert', 3);
   assert.deepEqual(octopusInfo(s, a), { legend: 'cicd', with: [b.id, c.id], missing: [], block: null });
+  // 재료가 다 모였다는 안내 줄 (4.1.0): 전설이 이미 서 있거나 판이 끝났으면 말하지 않는다
+  assert.equal(octopusReady(s), 'cicd');
+  const legend = put('cicd', 0);
+  assert.equal(octopusReady(s), null);
+  s.towers.splice(s.towers.indexOf(legend), 1);
+  retire(s);
+  assert.equal(octopusReady(s), null);
 });
 
 test('npm uninstall 버튼 (4.0.1): 보이는 SP 는 서버가 실제로 돌려주는 값과 같고, ★3 부터와 전설은 한 번 더 묻는다', () => {
