@@ -114,13 +114,13 @@ export function tipFor(s: TipState, pairs: boolean, done: ReadonlySet<Tip>, show
   return null;
 }
 
-/** 안내 글 (쉬운 말, 한 줄에 하나). 전설은 이 판의 package.json 에 든 조합법으로 */
+/** 안내 글 (쉬운 말, 한 줄에 하나). 전설은 이 판의 package.json 에 든 조합법으로. '--octopus' 는 좁은 화면에서 '--' 뒤로 갈라져서 쓰지 않는다 */
 export function tipText(tip: Tip, deck: readonly TowerId[]): string {
   if (tip === 'audit') return '🎲 짝 없는 도구를 누르고 npm audit: 운이 좋으면 ★ +1, 아니면 ★ 은 그대로 다른 도구가 돼요';
   const legend = recipeOf(deck);
   if (!legend) return '';
   const icons = RECIPES[legend].map((k) => TOWERS[k].icon).join(' ');
-  return `🐙 ${icons} 를 모두 ★${OCTOPUS_MIN_LEVEL + 1} 로 모아 --octopus 하면 전설 ${TOWERS[legend].icon} ${TOWERS[legend].name}`;
+  return `🐙 조합법: ${icons} 를 모두 ★${OCTOPUS_MIN_LEVEL + 1} 로 모아 합치면 전설 ${TOWERS[legend].icon} ${TOWERS[legend].name}`;
 }
 
 /** 안내마다 실제로 보인 시간을 잰다 (가려진 동안은 세지 않는다) */

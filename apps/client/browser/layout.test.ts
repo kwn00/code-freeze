@@ -347,7 +347,7 @@ test('도박 · 전설 안내: 쓸모가 생기면 한 번 나오고, 끝난 것
     ['revert', 3],
   ]);
   await sync();
-  assert.match((await page.textContent('#build-hint'))!, /--octopus/);
+  assert.match((await page.textContent('#build-hint'))!, /🐙 버튼/);
   for (const [width, height] of SIZES) {
     await page.setViewportSize({ width, height });
     assert.deepEqual(await broken(page), [], `${width}x${height}`);

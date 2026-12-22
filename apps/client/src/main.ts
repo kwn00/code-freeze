@@ -465,7 +465,7 @@ function refreshUi(): void {
   } else if (ready) {
     // 전설 재료가 다 모였다 (4.1.0): 모르고 지나치거나 재료를 합쳐 버리지 않게. 자리도 둘이 비므로 ulimit 보다 먼저
     const icons = RECIPES[ready].map((k) => TOWERS[k].icon).join('');
-    setHint(`🐙 전설 재료가 다 모였어요: ${icons} 중 하나를 누르고 --octopus`, `🐙 ${icons} 를 누르고 --octopus`, true);
+    setHint(`✨ 전설 재료가 다 모였어요: ${icons} 중 하나를 누르고 🐙 버튼`, `✨ ${icons} 를 누르고 🐙 버튼`, true);
   } else if (inst?.block === 'ulimit') setHint(`ulimit 이 찼어요 (${ULIMIT}개): 같은 도구 · 같은 ★ 둘을 합치세요`, 'ulimit 이 찼어요: 합치거나 지우세요', true);
   else if (paired.size) setHint('✨ 합칠 수 있는 짝이 있어요: 도구를 누르고 git merge', '✨ 합칠 짝이 있어요', true);
   else setHint('빈칸을 누르면 📦 npm install · 도구를 누르면 합치기 · 옮기기', '빈칸을 누르면 도구가 깔려요', false);
