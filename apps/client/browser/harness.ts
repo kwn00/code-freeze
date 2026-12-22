@@ -132,7 +132,7 @@ export async function open(size: Size, opts: Options = {}): Promise<Omit<Session
         } else if (m.resume) {
           // 서버(index.ts)처럼: 알리고 닫는다. 화면은 새 판으로 다시 붙는다
           send({ t: 'error', code: 'resume_failed', message: '이어 할 판이 없어요' });
-          void ws.close({ code: 4012 });
+          later(() => void ws.close({ code: 4012 }));
         } else {
           game = new Game(m.name, send, async () => null, Date.now(), m.map, m.deck ? deckOfIndex(m.deck) : undefined);
           send({ t: 'welcome', version: APP_VERSION, name: m.name, resumed: false, resume: game.resumeKey });

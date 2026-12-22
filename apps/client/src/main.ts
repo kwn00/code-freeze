@@ -51,7 +51,7 @@ import {
 import { towerColor } from './art';
 import { Audio } from './audio';
 import { DeckPicker } from './deckpick';
-import { DECK_KEY, auditInfo, buffedBy, deckHint, installInfo, octopusInfo, octopusReady, slotInfos, sortDeck, storedDeck, uninstallInfo, type InstallBlock } from './kit';
+import { AUDIT_CONFIRM_LEVEL, DECK_KEY, auditInfo, buffedBy, deckHint, installInfo, octopusInfo, octopusReady, slotInfos, sortDeck, storedDeck, uninstallInfo, type InstallBlock } from './kit';
 import { COACH_KEY, COACH_STEPS, COACH_TEXT, COACH_GHOST_MS, STAR_MS, TIPS_KEY, TIP_MS, TIP_REST_MS, TipClock, coachStep, coachWanted, finishedSteps, finishedTips, storedTips, tipFor, tipText, type CoachStep, type Tip } from './coach';
 import { Leaderboard } from './leaderboard';
 import { mapName, storedMap } from './maps';
@@ -59,7 +59,7 @@ import { MapPicker } from './picker';
 import { celebrationOf, rankText, resultTexts, waveLabel } from './result';
 import { Net } from './net';
 import { connectingText } from './netmsg';
-import { PENDING_TTL_MS, Pending } from './pending';
+import { Pending } from './pending';
 import { Renderer, type Preview } from './render';
 import { shoveSpotRows, shoveTargets, type ShoveHint } from './shove';
 import { makeSprites } from './sprites';
@@ -100,25 +100,38 @@ let connecting = false;
 let titleAgain = false;
 /** 한 번 더 눌러야 하는 버튼을 처음 누른 것: 지우기(kit.ts uninstallInfo: ★3 부터와 전설)와 도박(auditInfo: ★4 부터. 4.1.0) */
 let armed: { act: 'uninstall' | 'audit'; id: number; at: number; until: number } | null = null;
+const ARM_BTN = { uninstall: 'tp-uninstall', audit: 'tp-audit' } as const;
 const ARM_MS = 2500;
 /** 앞의 누름에서 이만큼 지나야 확인으로 친다: 두 번 톡톡 친 것은 '한 번 더!' 를 읽고 누른 것이 아니다 (4.1.0) */
 const ARM_GAP_MS = 350;
 /**
- * 합치기 · 도박을 부탁하고 결과를 기다리는 도구 (id → 부탁할 때의 종류와 ★. 4.1.0).
- * 결과가 오기 전에는 화면이 지금 ★ 을 모르므로 그 도구의 도박을 받지 않는다: ★3 을 빠르게 두 번 눌러, 방금 ★4 가 된 도구에 확인 없이 거는 일이 없게
+ * 합치기 · 도박을 부탁하고 결과를 기다리는 도구 (id → 마지막으로 본 종류와 ★, 기다리는 수 n. 4.1.0).
+ * 결과가 오기 전에는 화면이 지금 ★ 을 모른다: ★3 을 빠르게 두 번 눌러, 방금 ★4 가 된 도구에 확인 없이 거는 일이 없게
+ * 다 붙으면 확인이 필요한 ★ 이 될 수 있는 동안은 그 도구의 도박을 받지 않는다. 낮은 ★ 은 막지 않는다 (이어서 눌러도 다 걸린다)
  */
-const asked = new Map<number, { kind: TowerId; level: number; until: number }>();
+const asked = new Map<number, { kind: TowerId; level: number; n: number; until: number }>();
+/** 이만큼 답이 없으면 서버가 받지 않은 것으로 친다 */
+const ASK_MS = 5000;
 function ask(id: number): void {
   const t = current()?.towers.find((x) => x.id === id);
-  if (t) asked.set(id, { kind: t.kind, level: t.level, until: performance.now() + PENDING_TTL_MS });
+  if (!t) return;
+  unsettled(t); // 이미 온 결과를 먼저 뺀다
+  asked.set(id, { kind: t.kind, level: t.level, n: (asked.get(id)?.n ?? 0) + 1, until: performance.now() + ASK_MS });
 }
-/** 아직 결과를 모르는가. 도박은 늘 종류나 ★ 을, 합치기는 늘 ★ 을 바꾼다 */
-function waitingFor(t: Tower): boolean {
+/** 아직 모르는 결과 때문에 확인 없이 높은 ★ 에 걸릴 수 있는가. 도박은 늘 종류나 ★ 을, 합치기는 늘 ★ 을 바꾼다 */
+function unsettled(t: Tower): boolean {
   const a = asked.get(t.id);
   if (!a) return false;
-  if (a.kind === t.kind && a.level === t.level && performance.now() < a.until) return true;
-  asked.delete(t.id);
-  return false;
+  if (a.kind !== t.kind || a.level !== t.level) {
+    a.kind = t.kind;
+    a.level = t.level;
+    a.n--;
+  }
+  if (a.n <= 0 || performance.now() >= a.until) {
+    asked.delete(t.id);
+    return false;
+  }
+  return a.level + a.n >= AUDIT_CONFIRM_LEVEL;
 }
 
 /** 누르고 서버의 확인을 기다리는 값 (빠르기, 멈춤) */
@@ -208,29 +221,35 @@ $('btn-coach-off').addEventListener('click', () => {
   restTips();
   refreshUi();
 });
-// 여기서 누른 Space 는 웨이브 시작이 아니라 이 버튼을 누른 것이다
-$('btn-coach-off').addEventListener('keydown', (ev) => ev.stopPropagation());
-/** 방금 사라진 ✕ 의 자리 (COACH_GHOST_MS 동안 그 자리의 누름을 맵으로 넘기지 않는다) */
-let ghost: { box: DOMRect; until: number } | null = null;
+// 여기서 누른 Space 는 웨이브 시작이 아니라 이 버튼을 누른 것이다 (다른 단축키는 그대로)
+$('btn-coach-off').addEventListener('keydown', (ev) => {
+  if (ev.key === ' ') ev.stopPropagation();
+});
+/** 방금 사라진 ✕ 의 자리 (COACH_GHOST_MS 동안 그 자리의 누름을 맵으로 넘기지 않는다. 이어서 치면 늘어나되 last 까지만) */
+let ghost: { box: DOMRect; until: number; last: number } | null = null;
 function onGhost(ev: PointerEvent): boolean {
   if (!ghost || performance.now() >= ghost.until) return false;
   const pad = 8;
   const { left, right, top, bottom } = ghost.box;
-  return ev.clientX >= left - pad && ev.clientX <= right + pad && ev.clientY >= top - pad && ev.clientY <= bottom + pad;
+  if (ev.clientX < left - pad || ev.clientX > right + pad || ev.clientY < top - pad || ev.clientY > bottom + pad) return false;
+  ghost.until = Math.min(ghost.last, performance.now() + COACH_GHOST_MS);
+  return true;
 }
 /** 상태가 올 때마다: 지금 할 안내 하나를 무대 위에 (첫 판 안내가 먼저) */
 function refreshCoach(s: ViewState | null, pairs: boolean, paused: boolean): void {
   if (coachOn && s && playing) nextStep(s, pairs);
-  const step = playing ? coachShown : null;
+  // 끊긴 동안은 끊김 글이 같은 자리에 뜬다
+  const step = playing && !netShown ? coachShown : null;
   const now = performance.now();
   if (s && playing) for (const k of finishedTips(s)) endTip(k);
   if (tipClock.shown && tipClock.seen(tipClock.shown, now) >= TIP_MS) endTip(tipClock.shown);
   // 가려졌거나(멈춤 · 축하 화면, 다른 탭) 연결이 끊긴 동안은 꺼내지 않고, 보인 시간으로도 치지 않는다
   const covered = paused || document.hidden || !$('screen-freeze').classList.contains('hidden');
-  const tip = s && playing && !step && !covered && !netShown && now >= tipRest ? tipFor(s, pairs, tipsDone, tipClock.shown) : null;
+  const rested = now >= tipRest || (tipClock.shown !== null && !tipsDone.has(tipClock.shown)); // 보이던 것은 쉬지 않는다
+  const tip = s && playing && !step && !covered && !netShown && rested ? tipFor(s, pairs, tipsDone, tipClock.shown) : null;
   if (tipClock.show(tip, now)) window.setTimeout(() => refreshUi(), TIP_MS - tipClock.seen(tip!, now) + 50);
   const box = $('coach');
-  if (!step && !tip && !box.classList.contains('hidden')) ghost = { box: $('btn-coach-off').getBoundingClientRect(), until: now + COACH_GHOST_MS };
+  if (!step && !tip && !box.classList.contains('hidden')) ghost = { box: $('btn-coach-off').getBoundingClientRect(), until: now + COACH_GHOST_MS, last: now + COACH_GHOST_MS * 2.5 };
   box.classList.toggle('hidden', !step && !tip);
   if (step) setText($('coach-text'), COACH_TEXT[step]);
   else if (tip && s) setText($('coach-text'), tipText(tip, s.deck));
@@ -343,8 +362,17 @@ for (let i = 0; i < DECK_SIZE; i++) {
   slots.push({ btn, art, up, name, cost, kind: null });
 }
 
+/**
+ * 도구 패널이 닫히면 같은 자리에 이 칸들이 드러난다. 패널의 ✕ 나 지우기를 두 번 톡톡 친 두 번째 누름에
+ * npm update(100 SP 부터)가 걸리지 않게, 닫은 뒤 잠깐은 받지 않는다 (4.1.0)
+ */
+let slotRest = 0;
+function restSlots(): void {
+  slotRest = performance.now() + COACH_GHOST_MS;
+}
 function onSlot(i: number): void {
   audio.unlock();
+  if (performance.now() < slotRest) return;
   const s = current();
   const info = s ? slotInfos(s)[i] : undefined;
   if (!s || !info || !playing) return;
@@ -439,12 +467,20 @@ function setStats(full: string, short: string, beside: string): void {
   if (statsEl.scrollWidth > statsEl.clientWidth) statsEl.textContent = short;
   statsEl.title = full;
 }
+// 글꼴이 늦게 오면 다른 글꼴의 폭으로 잰 것이 남는다: 오고 나서 다시 잰다
+void document.fonts.ready.then(() => {
+  hintKey = statsKey = '';
+  refreshUi();
+});
 new ResizeObserver(() => {
   if (hintEl.clientWidth === hintW && panelEl.clientWidth === panelW) return;
   hintW = hintEl.clientWidth;
   panelW = panelEl.clientWidth;
   refreshUi();
 }).observe(document.querySelector('.dock')!);
+
+/** 좁은 폰에서 한 줄에 들지 않는 도구 설명의 짧은 글 */
+const SHORT_DESC: Partial<Record<TowerId, string>> = { observ: '모든 버그가 받는 피해 +20%, 사라진 버그도 보인다' };
 
 const INSTALL_SUB: Record<InstallBlock, string> = { over: '—', ulimit: 'ulimit 꽉 참', money: 'SP 부족', nospot: '빈칸 없음' };
 
@@ -468,6 +504,7 @@ function refreshUi(): void {
   if (s && isOver(s)) ui = { selected: null, mode: 'none' };
   t = selectedTower(s);
   if (armed && (now >= armed.until || armed.id !== t?.id)) armed = null;
+  for (const act of ['uninstall', 'audit'] as const) if (armed?.act !== act && $(ARM_BTN[act]).style.minWidth) $(ARM_BTN[act]).style.minWidth = '';
 
   paintSlots(s);
 
@@ -510,7 +547,7 @@ function refreshUi(): void {
     setHint(text, text, true);
   } else if (t) {
     const d = TOWERS[t.kind];
-    setHint(`${d.icon} ${d.desc}`, `${d.icon} ${d.desc}`, true);
+    setHint(`${d.icon} ${d.desc}`, `${d.icon} ${SHORT_DESC[t.kind] ?? d.desc}`, true);
   } else if (inst?.block === 'ulimit') setHint(`ulimit 이 찼어요 (${ULIMIT}개): 같은 도구 · 같은 ★ 둘을 합치세요`, 'ulimit 이 찼어요: 합치거나 지우세요', true);
   else if (paired.size) setHint('✨ 합칠 수 있는 짝이 있어요: 도구를 누르고 git merge', '✨ 합칠 짝이 있어요', true);
   else setHint('빈칸을 누르면 📦 npm install · 도구를 누르면 합치기 · 옮기기', '빈칸을 누르면 도구가 깔려요', false);
@@ -584,7 +621,7 @@ function refreshUi(): void {
           : oc.block === 'legendlimit'
           ? 'git merge --octopus: 전설 도구는 한 판에 하나만 둘 수 있어요'
           : oc.block === 'lowstar'
-          ? `git merge --octopus: 재료는 다 모였어요. ★${OCTOPUS_MIN_LEVEL + 1} 이상인 재료를 고르면 ${lg.name} 을 만들 수 있어요`
+          ? `git merge --octopus: 재료는 다 모였어요. ★${OCTOPUS_MIN_LEVEL + 1} 이상인 재료를 고르면 전설 도구를 만들 수 있어요 (${lg.name})`
           : `git merge --octopus: ${lg.name} 을 만들려면 ${oc.missing.map((k) => TOWERS[k].name).join(', ')} 이 ★${OCTOPUS_MIN_LEVEL + 1} 이상이어야 해요`,
       );
     }
@@ -703,9 +740,16 @@ function tryInstall(): void {
  */
 function firstPress(act: 'uninstall' | 'audit', id: number): boolean {
   const now = performance.now();
-  if (armed && armed.act === act && armed.id === id && now < armed.until && now - armed.at >= ARM_GAP_MS) {
-    armed = null;
-    return false;
+  if (armed && armed.act === act && armed.id === id && now < armed.until) {
+    if (now - armed.at >= ARM_GAP_MS) {
+      armed = null;
+      return false;
+    }
+    showBanner('조금 천천히 한 번 더 눌러 주세요', '', 1500);
+  } else {
+    // 글이 "한 번 더!" 로 짧아져도 버튼이 손가락 밑에서 비켜나지 않게 폭을 그대로 둔다 (refreshUi 가 푼다)
+    const b = $(ARM_BTN[act]);
+    b.style.minWidth = `${b.offsetWidth}px`;
   }
   armed = { act, id, at: now, until: now + ARM_MS };
   ui = { ...ui, mode: 'none' };
@@ -718,7 +762,7 @@ function tryAudit(): void {
   if (!s) return;
   const a = auditAction(s, ui);
   const t = selectedTower(s);
-  if (t && waitingFor(t)) return;
+  if (a.t !== 'deny' && t && unsettled(t)) return;
   if (a.t === 'audit' && t && auditInfo(s, t).confirm && firstPress('audit', t.id)) return;
   apply(a);
 }
@@ -729,6 +773,7 @@ function tryUninstall(): void {
   if (!s || !t) return;
   if (uninstallInfo(t).confirm && firstPress('uninstall', t.id)) return;
   armed = null;
+  restSlots();
   send({ t: 'uninstall', id: t.id });
   audio.play('uninstall');
   apply({ t: 'deselect' });
@@ -752,7 +797,10 @@ $('tp-uninstall').addEventListener('click', () => tryUninstall());
 $('tower-panel').addEventListener('keydown', (ev) => {
   if (ev.repeat && ev.key === 'Enter') ev.preventDefault();
 });
-$('tp-close').addEventListener('click', () => apply({ t: 'deselect' }));
+$('tp-close').addEventListener('click', () => {
+  restSlots();
+  apply({ t: 'deselect' });
+});
 $('btn-wave').addEventListener('click', () => tryStartWave());
 $('btn-speed').addEventListener('click', () => toggleSpeed());
 $('btn-pause').addEventListener('click', () => setPaused(true));
@@ -1097,8 +1145,8 @@ net.onMessage = (m: ServerMsg) => {
       if (!m.resumed) {
         view = new View();
         tipClock.show(null, now); // 새 판: 옛 판에서 보이던 안내를 잇지 않는다
-        asked.clear();
       }
+      asked.clear(); // 끊긴 동안 누른 것은 보내지지 않았다
       if (isCleanName(m.name)) myName = m.name;
       if (!playing) {
         playing = true;

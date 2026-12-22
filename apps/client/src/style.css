@@ -665,6 +665,7 @@ body {
   border: 0;
   text-decoration: underline;
   cursor: pointer;
+  touch-action: manipulation;
 }
 .panel--list {
   display: flex;
@@ -1464,7 +1465,7 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 가장 긴 글(조합법 안내 넷)을 보이지 않게 겹쳐 두어 높이가 늘 같다 (deckpick.ts, 4.1.0) */
+/* 나올 수 있는 글을 모두 보이지 않게 겹쳐 두어, 어느 도구를 가리켜도 높이가 같다 (deckpick.ts, 4.1.0) */
 .deck-info {
   display: grid;
 }

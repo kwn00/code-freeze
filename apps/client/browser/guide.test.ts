@@ -18,6 +18,7 @@ async function auditTip(p: Session): Promise<void> {
   p.game.state.money = 1000;
   await p.sync();
   await shows(p, /npm audit/);
+  await settle(300); // 커지며 나타나는 동안(0.25초)은 ✕ 가 움직인다
 }
 
 describe('안내', { concurrency: 3 }, () => {
@@ -43,12 +44,28 @@ describe('안내', { concurrency: 3 }, () => {
     await p.close();
     assert.deepEqual(p.errors, []);
 
-    const q = await play([320, 568], { storage: { 'cf-coach': 'todo' } });
+    const q = await play([320, 568], { storage: { 'cf-coach': 'todo' }, clock: true });
     put(q.game.state, [['log', 0], ['duck', 0]]);
     await q.sync();
     await shows(q, /git push/);
-    await q.page.click('#btn-wave');
+    // 첫 판 안내에 가려진 동안 도박 · 전설 안내의 시간이 흐르지 않는다
+    q.game.state.money = 1000;
+    put(q.game.state, LONE.map(([k]) => [k, 0] as const));
+    q.game.state.towers.push({ ...q.game.state.towers[1]!, id: 999, col: 7, level: 3 });
+    await q.sync();
+    for (let i = 0; i < 2; i++) {
+      await q.page.clock.fastForward(20_000);
+      await q.sync();
+    }
+    assert.equal(await tips(q), null);
+    // 끊긴 동안은 끊김 글에 자리를 내주고, 다시 붙으면 이어서
+    const shown = await text(q);
+    assert.ok(shown);
+    await q.drop();
     await gone(q);
+    q.reconnect();
+    await q.page.clock.fastForward(12_000);
+    await q.page.waitForFunction((t) => !document.getElementById('coach')!.classList.contains('hidden') && document.getElementById('coach-text')!.textContent === t, shown);
     await q.close();
     assert.deepEqual(q.errors, []);
   });
@@ -112,7 +129,7 @@ describe('안내', { concurrency: 3 }, () => {
     assert.deepEqual(again.errors, []);
   });
 
-  test('모두 합쳐 12초 보이면 끝난다. 멈춤 · 축하 화면 · 끊김에 가려진 동안은 세지 않는다', async () => {
+  test('모두 합쳐 12초 보이면 끝난다. 멈춤 · 다른 탭 · 축하 화면 · 끊김에 가려진 동안은 세지 않는다', async () => {
     const p = await play([390, 844], { clock: true });
     const s = p.game.state;
     const clock = p.page.clock;
@@ -124,7 +141,19 @@ describe('안내', { concurrency: 3 }, () => {
     await clock.fastForward(30_000);
     await p.page.keyboard.press('p');
     await shows(p, /npm audit/);
-    await clock.fastForward(2000);
+    await clock.fastForward(1000);
+    // 다른 탭
+    const hide = (on: boolean): Promise<void> =>
+      p.page.evaluate((v) => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => v });
+        document.dispatchEvent(new Event('visibilitychange'));
+      }, on);
+    await hide(true);
+    await clock.fastForward(30_000);
+    assert.equal(await tips(p), null);
+    await hide(false);
+    await shows(p, /npm audit/);
+    await clock.fastForward(1000);
     // 30 스프린트 축하 화면
     s.events.push({ t: 'freeze_done', wave: 30 });
     await p.sync();
@@ -160,20 +189,55 @@ describe('안내', { concurrency: 3 }, () => {
       await p.sync();
       await shows(p, /조합법/);
       await settle(300);
-      await p.page.dblclick('#btn-coach-off');
-      await settle(400);
+      const r = (await p.page.locator('#btn-coach-off').boundingBox())!;
+      for (let i = 0; i < 3; i++) {
+        await p.page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
+        if (i < 2) await settle(i ? 300 : 120);
+      }
+      await settle(200);
       assert.equal(s.towers.length, 7, `${size.join('x')}: 깔리지 않는다`);
       assert.equal(await tips(p), 'octopus', `${size.join('x')}: 하나만 끝난다`);
+      // 막는 것은 ✕ 가 있던 자리뿐이다: 다른 칸은 바로 눌린다
       await shows(p, /npm audit/);
+      await settle(300);
+      await p.page.click('#btn-coach-off');
+      await pick(p.page, 0);
       await p.close();
       assert.deepEqual(p.errors, []);
     }
+  });
+
+  test('전설 안내를 읽는 중에 도박을 해도 안내가 깜빡이지 않는다', async () => {
+    const p = await play([390, 844]);
+    const s = p.game.state;
+    put(s, [['test', 3], ['log', 0]]);
+    s.money = 1000;
+    await p.sync();
+    await shows(p, /조합법/);
+    await pick(p.page, 1);
+    await p.page.evaluate(() => {
+      const box = document.getElementById('coach')!;
+      const w = window as unknown as { hid: number };
+      w.hid = 0;
+      new MutationObserver(() => void (box.classList.contains('hidden') && w.hid++)).observe(box, { attributes: true });
+    });
+    await p.page.click('#tp-audit');
+    await until('도박', () => s.audits === 1);
+    await settle(1300);
+    assert.equal(await p.page.evaluate(() => (window as unknown as { hid: number }).hid), 0);
+    assert.match(await text(p), /조합법/);
+    assert.equal(await tips(p), 'audit');
+    await p.close();
+    assert.deepEqual(p.errors, []);
   });
 
   test('✕ 에 초점을 두고 Space 를 누르면 웨이브가 아니라 안내가 꺼진다', async () => {
     const p = await play([1280, 800]);
     await auditTip(p);
     await p.page.focus('#btn-coach-off');
+    // 다른 단축키는 그대로 듣는다
+    await p.page.keyboard.press('f');
+    await until('빠르기', () => p.game.speed === 2);
     await p.page.keyboard.press('Space');
     await gone(p);
     await settle();

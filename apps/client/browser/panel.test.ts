@@ -32,7 +32,8 @@ describe('도구 패널', { concurrency: 3 }, () => {
     const money = s.money;
     await page.click('#tp-uninstall');
     await page.waitForSelector('#tp-uninstall.is-armed');
-    await settle(400);
+    assert.equal(await page.textContent('#tp-un-main'), '한 번 더!');
+    await settle(1800);
     assert.ok(s.towers.some((t) => isLegend(t.kind)), '한 번으로는 지워지지 않는다');
     await page.click('#tp-uninstall');
     await until('두 번째에 지워진다', () => !s.towers.some((t) => isLegend(t.kind)));
@@ -148,12 +149,98 @@ describe('도구 패널', { concurrency: 3 }, () => {
     await settle(700);
     assert.deepEqual([s.towers.length, s.towers[0]!.level, s.audits], [1, 3, 1], '합치기만 됐다');
     // 결과가 온 뒤에는 다시 된다
+    await page.waitForSelector('#tp-audit:not(.is-armed)');
     await page.keyboard.press('a');
     await page.waitForSelector('#tp-audit.is-armed');
     await settle(400);
     await page.keyboard.press('a');
     await until('확인하면 걸린다', () => s.audits === 2);
     await close();
+  });
+
+  test('낮은 ★ 의 도박은 답이 늦어도 이어서 다 걸리고, 서버가 받지 않은 도박은 조금 뒤 다시 걸 수 있다 (4.1.0)', async () => {
+    const { page, game, sync, close } = await play([390, 844], { rtt: 400 });
+    const s = game.state;
+    // 늘 안 붙는다: ★ 은 그대로 다른 도구로
+    let n = 0;
+    (game as unknown as { rng: (k: number) => number }).rng = (k) => (k === 100 ? 99 : n++ % k);
+    s.money = 50_000;
+    put(s, [['log', 0]]);
+    await sync();
+    await pick(page, 0);
+    for (let i = 0; i < 6; i++) {
+      await page.keyboard.press('a');
+      await settle(150);
+    }
+    await until('★1 도박 여섯 번', () => s.audits === 6);
+    // 서버가 첫 도박을 받지 않은 것처럼 (그사이 SP 를 다른 데 쓴 때 등)
+    put(s, [['log', 2]]);
+    await sync();
+    await page.waitForFunction(() => document.getElementById('tower-panel')!.classList.contains('is-away'));
+    await pick(page, 0);
+    const handle = game.handle.bind(game);
+    let lost = 0;
+    game.handle = (m) => void (m.t === 'audit' && lost++ === 0 ? 0 : handle(m));
+    await page.keyboard.press('a');
+    await settle(800);
+    await page.keyboard.press('a');
+    await settle(800);
+    assert.deepEqual([lost, s.audits], [1, 6], '답을 기다리는 동안은 보내지 않는다');
+    await settle(3800);
+    await page.keyboard.press('a');
+    await until('다시 걸린다', () => s.audits === 7);
+    // SP 가 모자라면 기다리는 중이어도 까닭을 말한다
+    s.money = 0;
+    await sync();
+    await page.keyboard.press('a');
+    await page.waitForFunction(() => /SP 가 모자라요/.test(document.getElementById('banner')!.textContent!));
+    await close();
+  });
+
+  test('패널의 ✕ 나 지우기를 두 번 톡톡 쳐도 밑에 드러난 칸의 npm update 가 걸리지 않는다 (4.1.0)', async () => {
+    for (const size of [[320, 568], [390, 844], [844, 390], [1280, 800]] as const)
+      for (const id of ['#tp-close', '#tp-uninstall']) {
+        const { page, game, sync, close } = await play(size);
+        const s = game.state;
+        put(s, [['log', 0]]);
+        s.money = 1000;
+        await sync();
+        await pick(page, 0);
+        const r = (await page.locator(id).boundingBox())!;
+        const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+        await page.mouse.click(x, y);
+        await settle(150);
+        await page.mouse.click(x, y);
+        await page.waitForSelector('#tower-panel.is-away', { state: 'attached' });
+        await settle(500);
+        assert.deepEqual(s.ups, [0, 0, 0, 0, 0], `${size.join('x')} ${id}`);
+        // 잠깐 뒤에는 눌린다
+        await page.click('.slot');
+        await until('npm update', () => s.ups[0] === 1);
+        await close();
+      }
+  });
+
+  test('"한 번 더!" 로 바뀌어도 버튼이 비켜나지 않아 같은 자리를 두 번 누르면 된다. 너무 빠르면 알려 준다 (4.1.0)', async () => {
+    for (const size of [[360, 740], [412, 915], [1280, 800]] as const) {
+      const { page, game, sync, close } = await play(size);
+      const s = game.state;
+      put(s, [['log', 3]]);
+      s.money = 5000;
+      await sync();
+      await pick(page, 0);
+      const r = (await page.locator('#tp-uninstall').boundingBox())!;
+      const press = (): Promise<void> => page.mouse.click(r.x + 4, r.y + r.height / 2);
+      await press();
+      await settle(100);
+      await press();
+      await page.waitForFunction(() => /조금 천천히/.test(document.getElementById('banner')!.textContent!));
+      await settle(450);
+      assert.equal(s.towers.length, 1);
+      await press();
+      await until(`${size.join('x')}: 지워진다`, () => s.towers.length === 0);
+      await close();
+    }
   });
 
   test('도박을 한 번 누르면 옮기기 모드는 끝난다: 그만두려고 누른 빈칸으로 도구가 옮겨지지 않는다 (4.1.0)', async () => {
@@ -196,9 +283,9 @@ describe('도구 패널', { concurrency: 3 }, () => {
     await pick(page, 4);
     assert.match((await hint())!, /★4 .*하나를 누르고 🐙 버튼/);
     assert.equal(await page.textContent('#tp-oc-sub'), '★4 를 골라요');
-    assert.match((await page.getAttribute('#tp-octopus', 'aria-label'))!, /★4 이상인 재료를 고르면 CI\/CD/);
+    assert.match((await page.getAttribute('#tp-octopus', 'aria-label'))!, /★4 이상인 재료를 고르면 전설 도구를 만들 수 있어요 \(CI\/CD/);
     await page.keyboard.press('o');
-    assert.match((await page.textContent('#banner'))!, /아직 ★4 이 아니에요/);
+    assert.match((await page.textContent('#banner'))!, /아직 ★4 가 아니에요/);
     for (const [w, h] of SIZES) {
       await page.setViewportSize({ width: w, height: h });
       assert.deepEqual(await broken(page), [], `${w}x${h}`);

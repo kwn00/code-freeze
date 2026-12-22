@@ -3,7 +3,7 @@
  * 도구 목록 · 이름 · 설명은 shared 의 DECK_TOWER_IDS / TOWERS 에서 읽는다 (전설 도구는 고를 수 없다). 글자는 textContent 로만 넣는다.
  * 고르는 규칙(넣기 · 빼기 · 다 찼을 때)은 kit.ts 의 toggleDeck 이 정한다 (단위 테스트).
  */
-import { DECK_SIZE, DECK_TOWER_IDS, LEGEND_IDS, RECIPES, TOWERS, isDeck, type TowerId } from '@code-freeze/shared';
+import { DECK_SIZE, DECK_TOWER_IDS, TOWERS, isDeck, type TowerId } from '@code-freeze/shared';
 import { deckHint, recipeLine, recipeNote, sortDeck, toggleDeck } from './kit';
 
 /** 아무것도 가리키지 않을 때의 설명: 뽑기가 어떻게 되는지 (확률을 숨기지 않는다) */
@@ -17,6 +17,32 @@ function recipeEl(text: string): HTMLElement {
   return r;
 }
 
+/** 도구 하나의 설명: 이름 · 하는 일, 드는 조합법 */
+function towerInfo(kind: TowerId): (string | Node)[] {
+  const def = TOWERS[kind];
+  const name = document.createElement('b');
+  name.textContent = `${def.icon} ${def.name}`;
+  const desc = document.createElement('span');
+  desc.textContent = def.desc;
+  const note = recipeNote(kind);
+  return [name, ' ', desc, ...(note ? [recipeEl(note)] : [])];
+}
+
+/** 아무것도 가리키지 않을 때: 뽑기가 어떻게 되는지와, 이 덱에 든 조합법 (4.0.0) */
+function deckInfo(deck: readonly TowerId[]): (string | Node)[] {
+  const recipe = recipeLine(deck);
+  return [DRAW_TEXT, ...(recipe ? [recipeEl(recipe)] : [])];
+}
+
+/** 자리만 잡는 보이지 않는 글 */
+function sizer(...text: (string | Node)[]): HTMLElement {
+  const el = document.createElement('span');
+  el.className = 'deck-info__size';
+  el.setAttribute('aria-hidden', 'true');
+  el.append(...text);
+  return el;
+}
+
 export class DeckPicker {
   private readonly btns = new Map<TowerId, HTMLButtonElement>();
   private cur: TowerId[];
@@ -28,6 +54,8 @@ export class DeckPicker {
   onChange: (deck: TowerId[]) => void = () => {};
   /** 설명 글이 들어가는 곳 (info 안) */
   private readonly text = document.createElement('span');
+  /** 지금 덱의 쉬는 글만큼 자리를 잡는다 */
+  private readonly rest = sizer();
 
   /**
    * root: 칸이 들어갈 곳. count: "n/5" 를 쓸 곳. info: 고른 · 가리킨 도구의 설명이나 안내.
@@ -42,20 +70,11 @@ export class DeckPicker {
   ) {
     this.cur = sortDeck(deck);
     root.setAttribute('role', 'group');
-    // 설명 칸의 높이를 가장 긴 글(조합법 안내)에 맞춰 늘 같게 한다 (4.1.0). 글에 따라 높이가 바뀌면,
-    // 시작 버튼을 누르는 순간 도구 칸이 초점을 잃어 글이 길어지고 버튼이 손가락 밑에서 내려가 첫 누름이 먹지 않는다 (세로 폰)
+    // 설명 칸의 높이를 나올 수 있는 가장 긴 글(도구 설명 모두와 지금 덱의 안내)에 맞춰, 도구를 가리키거나 놓아도 늘 같게 한다 (4.1.0).
+    // 글에 따라 높이가 바뀌면, 시작 버튼을 누르는 순간 도구 칸이 초점을 잃어 글이 길어지고
+    // 버튼이 손가락 밑에서 내려가 첫 누름이 먹지 않는다 (세로 폰). 덱을 바꿀 때는 바뀌어도 된다: 그때 누르고 있는 것은 도구다
     this.text.className = 'deck-info__text';
-    info.replaceChildren(
-      ...LEGEND_IDS.map((id) => {
-        const size = document.createElement('span');
-        size.className = 'deck-info__size';
-        size.setAttribute('aria-hidden', 'true');
-        const rest = DECK_TOWER_IDS.filter((k) => !(RECIPES[id] as readonly TowerId[]).includes(k)).slice(0, DECK_SIZE - RECIPES[id].length);
-        size.append(DRAW_TEXT, recipeEl(recipeLine([...RECIPES[id], ...rest])));
-        return size;
-      }),
-      this.text,
-    );
+    info.replaceChildren(...DECK_TOWER_IDS.map((id) => sizer(...towerInfo(id))), this.rest, this.text);
     for (const id of DECK_TOWER_IDS) {
       const def = TOWERS[id];
       const b = document.createElement('button');
@@ -133,6 +152,7 @@ export class DeckPicker {
     }
     this.count.textContent = `${this.cur.length}/${DECK_SIZE}`;
     this.count.classList.toggle('is-bad', !this.ok);
+    this.rest.replaceChildren(...deckInfo(this.cur));
     this.paintInfo();
   }
 
@@ -146,22 +166,14 @@ export class DeckPicker {
       return;
     }
     if (this.shown) {
-      const def = TOWERS[this.shown];
-      const name = document.createElement('b');
-      name.textContent = `${def.icon} ${def.name}`;
-      const desc = document.createElement('span');
-      desc.textContent = def.desc;
-      const note = recipeNote(this.shown);
-      if (note) box.replaceChildren(name, ' ', desc, recipeEl(note));
-      else box.replaceChildren(name, ' ', desc);
+      box.replaceChildren(...towerInfo(this.shown));
       return;
     }
-    // 아무것도 가리키지 않을 때: 덜 골랐으면 안내, 다 골랐으면 뽑기가 어떻게 되는지와 조합법 (4.0.0)
+    // 아무것도 가리키지 않을 때: 덜 골랐으면 안내, 다 골랐으면 deckInfo
     if (hint) {
       box.replaceChildren(hint);
       return;
     }
-    const recipe = recipeLine(this.cur);
-    box.replaceChildren(DRAW_TEXT, ...(recipe ? [recipeEl(recipe)] : []));
+    box.replaceChildren(...deckInfo(this.cur));
   }
 }

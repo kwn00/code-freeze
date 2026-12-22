@@ -7,21 +7,29 @@ import { SIZES, open, play } from './harness';
 const PHONES = [[320, 568], [360, 740], [390, 844], [412, 915], [844, 390]] as const;
 
 describe('타이틀', { concurrency: 3 }, () => {
-  test('어떤 도구를 가리키고 고르든 시작 버튼의 자리가 그대로다', async () => {
-    const { page, errors, close } = await open([390, 844]);
-    const y = (): Promise<number> => page.evaluate(() => Math.round(document.getElementById('btn-start')!.getBoundingClientRect().top + document.querySelector('#screen-title')!.scrollTop));
-    for (const [width, height] of SIZES) {
-      await page.setViewportSize({ width, height });
-      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-      const was = await y();
-      for (const id of DECK_TOWER_IDS) {
-        await page.evaluate((name) => (document.querySelector(`#deck-pick [aria-label="${name}"]`) as HTMLElement).focus({ preventScroll: true }), TOWERS[id].name);
-        assert.equal(await y(), was, `${width}x${height} ${id}`);
+  for (const deck of [undefined, ['log', 'test', 'duck', 'ai', 'firewall'] as const])
+    test(`어떤 도구를 가리키고 고르든 시작 버튼의 자리가 그대로다 (${deck ? '조합법 없는 덱' : '기본 덱'})`, async () => {
+      const { page, errors, close } = await open([390, 844], { deck });
+      const y = (): Promise<number> => page.evaluate(() => Math.round(document.getElementById('btn-start')!.getBoundingClientRect().top + document.querySelector('#screen-title')!.scrollTop));
+      for (const [width, height] of SIZES) {
+        await page.setViewportSize({ width, height });
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        const was = await y();
+        for (const id of DECK_TOWER_IDS) {
+          await page.evaluate((name) => (document.querySelector(`#deck-pick [aria-label="${name}"]`) as HTMLElement).focus({ preventScroll: true }), TOWERS[id].name);
+          assert.equal(await y(), was, `${width}x${height} ${id}`);
+        }
       }
-    }
-    await close();
-    assert.deepEqual(errors, []);
-  });
+      // 자주 쓰는 폰 크기에서는 첫 화면에 다 보인다 (4.0.1 처럼)
+      if (deck)
+        for (const [width, height] of [[344, 740], [375, 667], [390, 844], [412, 915]] as const) {
+          await page.setViewportSize({ width, height });
+          const bottom = await page.evaluate(() => document.getElementById('btn-start')!.getBoundingClientRect().bottom);
+          assert.ok(bottom <= height, `${width}x${height}: 시작 버튼 아래 끝 ${bottom}`);
+        }
+      await close();
+      assert.deepEqual(errors, []);
+    });
 
   for (const touch of [false, true])
     test(`도구를 뺐다 넣은 뒤 시작을 한 번 누르면 시작된다 (${touch ? '터치' : '마우스'})`, async () => {
