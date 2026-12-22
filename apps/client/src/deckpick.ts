@@ -3,8 +3,19 @@
  * 도구 목록 · 이름 · 설명은 shared 의 DECK_TOWER_IDS / TOWERS 에서 읽는다 (전설 도구는 고를 수 없다). 글자는 textContent 로만 넣는다.
  * 고르는 규칙(넣기 · 빼기 · 다 찼을 때)은 kit.ts 의 toggleDeck 이 정한다 (단위 테스트).
  */
-import { DECK_SIZE, DECK_TOWER_IDS, TOWERS, isDeck, type TowerId } from '@code-freeze/shared';
+import { DECK_SIZE, DECK_TOWER_IDS, LEGEND_IDS, RECIPES, TOWERS, isDeck, type TowerId } from '@code-freeze/shared';
 import { deckHint, recipeLine, recipeNote, sortDeck, toggleDeck } from './kit';
+
+/** 아무것도 가리키지 않을 때의 설명: 뽑기가 어떻게 되는지 (확률을 숨기지 않는다) */
+const DRAW_TEXT = `npm install 을 하면 고른 ${DECK_SIZE}개가 한 바퀴에 한 번씩, 순서만 무작위로 깔려요`;
+
+/** 조합법 한 줄 (전설 색) */
+function recipeEl(text: string): HTMLElement {
+  const r = document.createElement('small');
+  r.className = 'deck-info__recipe';
+  r.textContent = text;
+  return r;
+}
 
 export class DeckPicker {
   private readonly btns = new Map<TowerId, HTMLButtonElement>();
@@ -15,6 +26,8 @@ export class DeckPicker {
   private fullAt = 0;
   /** 사람이 고른 것이 바뀌었을 때 (set 으로 바꾼 것은 알리지 않는다) */
   onChange: (deck: TowerId[]) => void = () => {};
+  /** 설명 글이 들어가는 곳 (info 안) */
+  private readonly text = document.createElement('span');
 
   /**
    * root: 칸이 들어갈 곳. count: "n/5" 를 쓸 곳. info: 고른 · 가리킨 도구의 설명이나 안내.
@@ -29,6 +42,20 @@ export class DeckPicker {
   ) {
     this.cur = sortDeck(deck);
     root.setAttribute('role', 'group');
+    // 설명 칸의 높이를 가장 긴 글(조합법 안내)에 맞춰 늘 같게 한다 (4.1.0). 글에 따라 높이가 바뀌면,
+    // 시작 버튼을 누르는 순간 도구 칸이 초점을 잃어 글이 길어지고 버튼이 손가락 밑에서 내려가 첫 누름이 먹지 않는다 (세로 폰)
+    this.text.className = 'deck-info__text';
+    info.replaceChildren(
+      ...LEGEND_IDS.map((id) => {
+        const size = document.createElement('span');
+        size.className = 'deck-info__size';
+        size.setAttribute('aria-hidden', 'true');
+        const rest = DECK_TOWER_IDS.filter((k) => !(RECIPES[id] as readonly TowerId[]).includes(k)).slice(0, DECK_SIZE - RECIPES[id].length);
+        size.append(DRAW_TEXT, recipeEl(recipeLine([...RECIPES[id], ...rest])));
+        return size;
+      }),
+      this.text,
+    );
     for (const id of DECK_TOWER_IDS) {
       const def = TOWERS[id];
       const b = document.createElement('button');
@@ -112,8 +139,8 @@ export class DeckPicker {
   private paintInfo(): void {
     const full = this.fullAt > 0 && performance.now() - this.fullAt < 4000;
     const hint = deckHint(this.cur);
-    const box = this.info;
-    box.classList.toggle('is-warn', full || (!!hint && this.shown === null));
+    const box = this.text;
+    this.info.classList.toggle('is-warn', full || (!!hint && this.shown === null));
     if (full) {
       box.replaceChildren(`${DECK_SIZE}개를 다 골랐어요. 하나를 빼고 넣어 주세요`);
       return;
@@ -125,26 +152,16 @@ export class DeckPicker {
       const desc = document.createElement('span');
       desc.textContent = def.desc;
       const note = recipeNote(this.shown);
-      if (note) {
-        const r = document.createElement('small');
-        r.className = 'deck-info__recipe';
-        r.textContent = note;
-        box.replaceChildren(name, ' ', desc, r);
-      } else box.replaceChildren(name, ' ', desc);
+      if (note) box.replaceChildren(name, ' ', desc, recipeEl(note));
+      else box.replaceChildren(name, ' ', desc);
       return;
     }
-    // 아무것도 가리키지 않을 때: 덜 골랐으면 안내, 다 골랐으면 뽑기가 어떻게 되는지 (확률을 숨기지 않는다)와 조합법 (4.0.0)
+    // 아무것도 가리키지 않을 때: 덜 골랐으면 안내, 다 골랐으면 뽑기가 어떻게 되는지와 조합법 (4.0.0)
     if (hint) {
       box.replaceChildren(hint);
       return;
     }
     const recipe = recipeLine(this.cur);
-    const draw = `npm install 을 하면 고른 ${DECK_SIZE}개가 한 바퀴에 한 번씩, 순서만 무작위로 깔려요`;
-    if (recipe) {
-      const r = document.createElement('small');
-      r.className = 'deck-info__recipe';
-      r.textContent = recipe;
-      box.replaceChildren(draw, r);
-    } else box.replaceChildren(draw);
+    box.replaceChildren(DRAW_TEXT, ...(recipe ? [recipeEl(recipe)] : []));
   }
 }

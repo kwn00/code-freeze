@@ -73,9 +73,14 @@ export const TIPS_KEY = 'cf-tips';
 /** 안내 하나를 모두 합쳐 이만큼 보여 준다 (웨이브를 시작해 가려지면 멈췄다가 다음에 이어서) */
 export const TIP_MS = 12_000;
 
+/** 안내 하나가 끝나면 이만큼 쉬고 다음 것을 꺼낸다: 같은 자리에 바로 뜨면 ✕ 를 두 번 톡톡 친 사람이 다음 안내까지 꺼 버린다 */
+export const TIP_REST_MS = 1000;
+/** 안내가 사라진 뒤 이만큼은 ✕ 가 있던 자리의 누름을 맵으로 넘기지 않는다: 늦은 누름에 밑의 빈칸에 도구가 깔리지 않게 */
+export const COACH_GHOST_MS = 400;
+
 /**
  * 도박 안내를 꺼낼 도구 수: 짝 없는 도구가 쌓이기 시작하는 때.
- * 봇(합치기 · 깔기만, 세 맵 × 시드 10)으로 재면 이 조건은 5~7 스프린트에, 전설 안내의 조건(★4 재료)은 7~15 스프린트에 처음 맞는다
+ * 봇(합치기 · 깔기만, 시드 10)으로 재면 이 조건은 5~7 스프린트에, 전설 안내의 조건(★4 재료)은 4~15 스프린트(중앙값 9)에 처음 맞는다
  */
 export const TIP_TOWERS = 6;
 
@@ -116,7 +121,7 @@ export function tipFor(s: TipState, pairs: boolean, done: ReadonlySet<Tip>, show
 
 /** 안내 글 (쉬운 말, 한 줄에 하나). 전설은 이 판의 package.json 에 든 조합법으로. '--octopus' 는 좁은 화면에서 '--' 뒤로 갈라져서 쓰지 않는다 */
 export function tipText(tip: Tip, deck: readonly TowerId[]): string {
-  if (tip === 'audit') return '🎲 짝 없는 도구를 누르고 npm audit: 운이 좋으면 ★ +1, 아니면 ★ 은 그대로 다른 도구가 돼요';
+  if (tip === 'audit') return '🎲 짝 없는 도구에 SP 를 걸고 npm audit: 붙으면 ★+1, 아니면 같은 ★ 의 다른 도구';
   const legend = recipeOf(deck);
   if (!legend) return '';
   const icons = RECIPES[legend].map((k) => TOWERS[k].icon).join(' ');

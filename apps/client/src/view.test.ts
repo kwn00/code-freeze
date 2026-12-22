@@ -109,7 +109,7 @@ test('상태에 kit 이 빠지면 지난번 것을 그대로, 틀린 kit 은 버
   v.push(snap(s, { kit: undefined, towers: undefined }), 10);
   assert.deepEqual(v.state(10)!.deck, s.deck, '빠지면 그대로');
   assert.equal(v.state(10)!.towers.length, 2, '도구도 빠지면 그대로');
-  v.push(snap(s, { kit: { deck: [0, 0, 0, 0, 0], ups: [], bag: [], installs: 0 } }), 20);
+  v.push(snap(s, { kit: { deck: [0, 0, 0, 0, 0], ups: [], bag: [], installs: 0, audits: 0 } }), 20);
   assert.deepEqual(v.state(20)!.deck, s.deck, '틀리면 지난번 것');
   // 바뀌면 새 값
   s.ups[1] = 1;

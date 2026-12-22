@@ -136,7 +136,7 @@ test('짝이 있는 도구 표시: 같은 종류 · 같은 ★ 이 둘 이상인
 });
 
 test('안내 글: 까닭마다 있고, 한도 · ★ 끝 숫자는 데이터에서', () => {
-  const all: Reason[] = ['over', 'ulimit', 'money', 'nospot', 'path', 'pit', 'spike', 'wave', 'nopair', 'maxstar', 'maxup', 'auditmax', 'legend', 'legendlimit', 'materials', 'norecipe'];
+  const all: Reason[] = ['over', 'ulimit', 'money', 'nospot', 'path', 'pit', 'spike', 'wave', 'nopair', 'maxstar', 'maxup', 'auditmax', 'legend', 'legendlimit', 'materials', 'lowstar', 'norecipe'];
   for (const r of all) assert.ok(reasonText(r).length > 0, r);
   assert.equal(new Set(all.map(reasonText)).size, all.length, '까닭마다 다른 글');
   assert.ok(reasonText('ulimit').includes(String(ULIMIT)));
@@ -173,6 +173,10 @@ test('git merge --octopus (4.0.0): 재료가 모이면 셋을 부탁, 아니면 
   assert.deepEqual(octopusAction(s, NONE), { t: 'deselect' });
   s.towers.find((t) => t.id === c)!.level = 3;
   assert.deepEqual(octopusAction(s, ui(b)), { t: 'octopus', id: b, a, b: c });
+  // 셋은 모였는데 같은 종류의 낮은 ★ 을 골랐다 (4.1.0): '재료가 모자라다' 가 아니라 ★4 를 고르라고
+  const low = place(s, 'test', 0);
+  assert.deepEqual(octopusAction(s, ui(low)), { t: 'deny', reason: 'lowstar' });
+  s.towers.splice(s.towers.findIndex((t) => t.id === low), 1);
   // 전설이 서면: 둘째는 한도, 전설 자신은 합치기 · 도박 거절
   const l = place(s, 'cicd', 0);
   assert.deepEqual(octopusAction(s, ui(a)), { t: 'deny', reason: 'legendlimit' });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_DECK, LEGEND_IDS, MAX_STAR, RECIPES, TOWERS, auditCostOf, isDeckTowerId, newGame, spotOrder, type State, type TowerId } from '@code-freeze/shared';
+import { DEFAULT_DECK, LEGEND_IDS, MAX_STAR, OCTOPUS_MIN_LEVEL, RECIPES, TOWERS, auditCostOf, isDeckTowerId, newGame, spotOrder, type State, type TowerId } from '@code-freeze/shared';
 import { COACH_STEPS, COACH_TEXT, TIPS, TIP_MS, TIP_TOWERS, TipClock, coachStep, coachWanted, finishedSteps, finishedTips, storedTips, tipFor, tipText, type CoachStep, type Tip } from './coach';
 
 function place(s: State, level = 0): void {
@@ -78,10 +78,13 @@ test('도박 안내: 짝이 없고, 도구가 쌓였고, ★2 이상에 걸 SP �
   const s = newGame();
   lone(s, TIP_TOWERS - 1);
   s.money = 1e6;
-  assert.equal(tipFor(s, false, noTips, null), null, '아직 도구가 적다');
-  lone(s, 0);
-  s.towers.push({ ...s.towers[0]!, id: s.nextId++, level: 1 });
-  assert.equal(tipFor(s, false, noTips, null), 'audit');
+  s.towers[0]!.level = 1;
+  assert.equal(tipFor(s, false, noTips, null), null, `도구 ${TIP_TOWERS - 1}개: 아직 적다`);
+  s.towers.push({ ...s.towers[1]!, id: s.nextId++ });
+  assert.equal(tipFor(s, false, noTips, null), 'audit', `도구 ${TIP_TOWERS}개`);
+  s.towers[0]!.level = 0;
+  assert.equal(tipFor(s, false, noTips, null), null, '★2 이상이 없다');
+  s.towers[0]!.level = 1;
   assert.equal(tipFor(s, true, noTips, null), null, '짝이 있으면 합치기가 먼저');
   s.money = auditCostOf(s, { level: 1 }) - 1;
   assert.equal(tipFor(s, false, noTips, null), null, 'SP 가 모자란다');
@@ -104,6 +107,14 @@ test('전설 안내: 이 판 조합법의 재료가 처음 ★4 가 됐을 때. 
   at('test', 3);
   assert.equal(tipFor(s, false, noTips, null), 'octopus');
   assert.equal(tipFor(s, true, noTips, null), 'octopus', '짝이 있어도 (합쳐 버리기 전에 알게)');
+  at('ai', 4);
+  assert.equal(tipFor(s, false, noTips, null), 'octopus', '★5 가 먼저 생겨도');
+  // 도박 안내의 조건까지 함께 맞으면 전설이 먼저, 그것이 끝나면 도박
+  lone(s, TIP_TOWERS);
+  s.money = 1e6;
+  assert.equal(tipFor(s, false, noTips, null), 'octopus');
+  assert.equal(tipFor(s, false, new Set<Tip>(['octopus']), null), 'audit');
+  at('test', 3);
   assert.equal(tipFor(s, false, new Set<Tip>(['octopus']), null), null);
   s.deck = ['test', 'ai', 'log', 'duck', 'firewall'];
   assert.equal(tipFor(s, false, noTips, null), null, '조합법이 없는 덱');
@@ -139,7 +150,7 @@ test('안내 기록: 모르는 값은 버리고, 글은 짧고 이 판의 재료
   for (const id of LEGEND_IDS) {
     const deck = [...RECIPES[id], ...DEFAULT_DECK, ...(['firewall', 'regex'] as const)].filter((k, i, a) => isDeckTowerId(k) && a.indexOf(k) === i).slice(0, 5);
     const text = tipText('octopus', deck);
-    assert.ok(text.includes(TOWERS[id].name) && RECIPES[id].every((k) => text.includes(TOWERS[k].icon)), text);
+    assert.ok(text.includes(TOWERS[id].name) && text.includes(`★${OCTOPUS_MIN_LEVEL + 1}`) && RECIPES[id].every((k) => text.includes(TOWERS[k].icon)), text);
     for (const t of TIPS) assert.ok(tipText(t, deck).length <= 64 && !tipText(t, deck).includes('\n'), `${t}: ${tipText(t, deck).length}자`);
   }
 });

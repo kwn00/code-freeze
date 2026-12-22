@@ -156,7 +156,8 @@ export function uninstallInfo(t: Pick<Tower, 'kind' | 'level'>): UninstallInfo {
 }
 
 /** git merge --octopus 를 못 하는 까닭 (할 수 있으면 null). 4.0.0 */
-export type OctopusBlock = 'over' | 'legendlimit' | 'materials';
+/** lowstar: 재료 셋은 ★4 이상으로 다 서 있는데 고른 것이 같은 종류의 낮은 ★ 이다 (4.1.0) */
+export type OctopusBlock = 'over' | 'legendlimit' | 'materials' | 'lowstar';
 
 export interface OctopusInfo {
   /** 이 도구로 만들 수 있는 전설 (고른 도구가 이 판 package.json 의 조합법 재료가 아니면 null: 버튼을 숨긴다) */
@@ -178,7 +179,7 @@ export function octopusInfo(s: Pick<State, 'status' | 'towers' | 'deck' | 'lives
   let block: OctopusBlock | null = null;
   if (isOver(s as State)) block = 'over';
   else if (legendCount(s) >= LEGEND_LIMIT) block = 'legendlimit';
-  else if (!set) block = 'materials';
+  else if (!set) block = missing.length ? 'materials' : 'lowstar';
   return { legend, with: set ? [set[1].id, set[2].id] : null, missing, block };
 }
 
