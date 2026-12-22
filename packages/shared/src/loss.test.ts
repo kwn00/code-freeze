@@ -66,7 +66,9 @@ test('장애 보고서: 깎인 가용성의 합이 맞고, 앞 스프린트의 �
     assert.equal(Object.values(s.loss!.before).reduce((a, n) => a + n, 0), before, `${map}: 앞에서 깎인 합`);
     const r = lossReportOf(s)!;
     assert.equal(r.from, from);
-    assert.ok(r.leaks.length <= 3 && r.leaks.every((l, i, a) => i === 0 || a[i - 1]![1] >= l[1]), '많이 깎은 것부터');
+    assert.ok(r.leaks.length <= 2);
+    const most = Math.max(...Object.values(s.loss!.wave).map((w) => w.amount));
+    assert.equal(r.leaks[0]![1], most, '가장 많이 깎은 것이 먼저');
     assert.ok(r.leaks.every(([k, amount, count, hp]) => ENEMY_IDS[k] && amount >= 1 && count >= 1 && hp >= 1 && hp <= 100));
     assert.equal(r.before !== undefined, before > 0);
     assert.ok(JSON.stringify(r).length < 200, '작다');
@@ -95,6 +97,21 @@ test('장애 보고서: 뚫은 보스와 남은 보스. 고리 맵에서는 같�
   const laps = lossReportOf(lose('loop', [enemy(1, 'boss_bug', 50, far)], 1))!;
   assert.equal(laps.leaks[0]![0], no('boss_bug'));
   assert.equal(laps.boss, undefined);
+  // 같은 종류의 다른 보스는 적는다: 하나가 닿고(한 바퀴 돌고) 하나가 80% 로 남았으면 '조금 모자랐다' 가 아니다
+  const two = lossReportOf(lose('main', [enemy(1, 'boss_bug', 8, far), enemy(2, 'boss_bug', 80, 5)], 5))!;
+  assert.deepEqual([two.leaks[0]![3], two.boss], [8, [no('boss_bug'), 80, 1]]);
+  const loop = lossReportOf(lose('loop', [enemy(1, 'boss_bug', 8, far), enemy(2, 'boss_bug', 80, 1)], 1))!;
+  assert.deepEqual([loop.leaks[0]![3], loop.boss], [8, [no('boss_bug'), 80, 1]]);
+});
+
+test('장애 보고서: 판을 끝낸 보스는 깎은 양이 적어도 둘 안에 든다 (남은 가용성만큼만 세므로 뒤로 밀리기 쉽다)', () => {
+  const s = newGame();
+  s.status = 'lost';
+  const w = (amount: number, hp = 0.5): { amount: number; count: number; hp: number } => ({ amount, count: 1, hp });
+  s.loss = { from: 20, before: {}, wave: { typo: w(12), bug: w(7), legacy_code: w(1, 0.07) } };
+  assert.deepEqual(lossReportOf(s)!.leaks, [[no('typo'), 12, 1, 50], [no('legacy_code'), 1, 1, 7]]);
+  s.loss.wave = { typo: w(1), legacy_code: w(1, 0.07) };
+  assert.equal(lossReportOf(s)!.leaks[0]![0], no('legacy_code'), '같으면 보스 먼저');
 });
 
 test('장애 보고서: OOM 이면 많이 쌓인 버그 둘을 적는다', () => {

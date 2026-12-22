@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ENEMIES, ENEMY_IDS, START_LIVES, waveAt } from '@code-freeze/shared';
+import { ENEMIES, ENEMY_IDS, START_LIVES, enemyHpAt, waveAt } from '@code-freeze/shared';
 import { bugTraits, bugsAt, hasArmor, hasBoss, leakText, nextLine, nextRows } from './nextwave';
 
 test('다음 스프린트: 마릿수가 웨이브와 같고, 같은 종류는 한 줄, 보스가 먼저 (1~80)', () => {
@@ -13,6 +13,8 @@ test('다음 스프린트: 마릿수가 웨이브와 같고, 같은 종류는 �
     assert.equal(boss.lastIndexOf(true) < boss.filter(Boolean).length, true, `${n}: 보스가 앞에`);
     assert.equal(hasBoss(n), boss[0]);
     assert.equal(nextRows(n, 'main').length, bugs.length);
+    // enemyHpAt 이 판에 나온 버그의 체력과 같은지는 shared 의 loss.test.ts 가 본다
+    for (const b of bugs) assert.equal(b.hp, enemyHpAt(b.kind, n), `${n} ${b.kind}`);
   }
 });
 

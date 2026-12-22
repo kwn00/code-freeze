@@ -4,6 +4,7 @@ import { describe, test } from 'node:test';
 import type { Page } from 'playwright-core';
 import { APP_VERSION, ENEMY_IDS, type EnemyId, type State } from '@code-freeze/shared';
 import { SIZES, broken, clickCell, open, pick, play, put, settle, stageSize, until, type Session } from './harness';
+import { nextLine } from '../src/nextwave';
 
 const DONE = { 'cf-tips': 'audit,octopus' };
 const isOpen = (page: Page): Promise<boolean> => page.locator('#next-card').isVisible();
@@ -36,8 +37,12 @@ describe('다음 스프린트 미리 보기', { concurrency: 3 }, () => {
       await settle(100);
       assert.equal(p.game.paused, false, 'Esc 는 카드를 먼저 닫는다');
       await page.click('#btn-next');
-      await clickCell(page, 0, 0);
+      for (let i = 0; i < 2; i++) {
+        await clickCell(page, 0, 0);
+        await settle(120);
+      }
       assert.equal(await isOpen(page), false, '맵 누르기');
+      assert.equal(s.towers.length, 0, '두 번 톡톡 쳐도 깔리지 않는다');
       await page.click('#btn-next');
       const r = (await page.locator('#btn-next-close').boundingBox())!;
       for (let i = 0; i < 2; i++) {
@@ -47,13 +52,23 @@ describe('다음 스프린트 미리 보기', { concurrency: 3 }, () => {
       assert.equal(await isOpen(page), false, '✕');
       await settle(200);
       assert.equal(s.towers.length, 0, `${size.join('x')}: 깔리지 않았다`);
-      // ✕ 에 초점을 두고 Space: 웨이브가 아니라 닫기
-      await page.click('#btn-next');
+      // 자판으로: 안내 줄에서 Space 로 열고 ✕ 에서 Space 로 닫으면 초점이 안내 줄로 돌아온다. 웨이브는 시작하지 않는다
+      await page.focus('#btn-next');
+      await page.keyboard.press('Space');
+      assert.ok(await isOpen(page), 'Space 로 열기');
       await page.focus('#btn-next-close');
       await page.keyboard.press('Space');
-      assert.equal(await isOpen(page), false, 'Space');
+      assert.equal(await isOpen(page), false, 'Space 로 닫기');
+      await page.keyboard.press('Space');
+      assert.ok(await isOpen(page), '초점이 안내 줄에 있다');
+      await page.keyboard.press('Escape');
       await settle(100);
       assert.equal(s.status, 'build');
+      // 손으로 눌러 열고 닫았으면 Space 는 그대로 git push
+      await page.click('#btn-next');
+      await page.click('#btn-next-close');
+      await page.keyboard.press('Space');
+      await until('웨이브', () => s.status === 'wave');
       await p.close();
       assert.deepEqual(p.errors, []);
     }
@@ -66,6 +81,9 @@ describe('다음 스프린트 미리 보기', { concurrency: 3 }, () => {
     put(s, [['log', 0], ['log', 0]]);
     await p.sync();
     assert.match((await hint(page))!, /합칠/, '보스가 아니면 짝이 먼저');
+    await after(p, 19);
+    assert.match((await hint(page))!, /👑 레거시 코드/, '보스면 짝보다 먼저');
+    await after(p, 11);
     await page.click('#btn-next');
     assert.ok(await isOpen(page), '글이 달라도 열린다');
     await page.keyboard.press('p');
@@ -115,6 +133,67 @@ describe('다음 스프린트 미리 보기', { concurrency: 3 }, () => {
     assert.deepEqual(p.errors, []);
   });
 
+  test('첫 판 안내가 떠 있는 동안에는 안내 줄이 다음 스프린트를 말하지 않고(카드를 열 수 없다), 안내가 뜨면 열린 카드는 닫힌다', async () => {
+    const p = await play([390, 844], { storage: { 'cf-coach': 'todo' } });
+    const { page } = p;
+    const s = await after(p, 4);
+    put(s, [['log', 0]]);
+    await p.sync();
+    await page.waitForSelector('#coach', { state: 'hidden' });
+    assert.match((await hint(page))!, /👑 왕버그/);
+    await page.click('#btn-next');
+    assert.ok(await isOpen(page));
+    put(s, [['log', 0], ['log', 0]]);
+    await p.sync();
+    await page.waitForSelector('#coach:not(.hidden)');
+    assert.equal(await isOpen(page), false);
+    assert.match((await hint(page))!, /합칠/);
+    await p.close();
+    assert.deepEqual(p.errors, []);
+  });
+
+  test('좁은 가로 폰: ✕ 를 두 번 톡톡 쳐도 같은 자리에 돌아오는 도박 안내를 끄지 않는다', async () => {
+    const p = await play([568, 320], { touch: true });
+    const { page } = p;
+    const s = await after(p, 9);
+    put(s, [['log', 0], ['test', 0], ['duck', 0], ['ai', 0], ['revert', 0], ['log', 1]]);
+    await p.sync();
+    await page.waitForSelector('#coach:not(.hidden)');
+    await page.tap('#btn-next');
+    assert.ok(await isOpen(page));
+    const r = (await page.locator('#btn-next-close').boundingBox())!;
+    for (let i = 0; i < 2; i++) {
+      await page.touchscreen.tap(r.x + r.width / 2, r.y + r.height / 2);
+      await settle(150);
+    }
+    assert.equal(await page.evaluate(() => localStorage.getItem('cf-tips')), null);
+    await page.waitForSelector('#coach:not(.hidden)');
+    await p.close();
+    assert.deepEqual(p.errors, []);
+  });
+
+  test('버그가 많은 카드는 그림 위에서 밀어도 굴러가고, 끝 줄까지 보이고, 다시 열면 맨 위부터 보인다', async () => {
+    const p = await play([320, 568], { storage: DONE, touch: true });
+    const { page } = p;
+    await after(p, 38);
+    const list = (f: string): Promise<number> => page.evaluate((k) => Number(document.getElementById('next-list')![k as 'scrollTop']), f);
+    await page.tap('#btn-next');
+    assert.equal(await list('scrollTop'), 0);
+    const art = (await page.locator('.next-card__art').nth(3).boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    const at = (y: number): { x: number; y: number }[] => [{ x: art.x + 14, y }];
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(art.y + 14) });
+    for (let i = 1; i <= 8; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(art.y + 14 - i * 12) });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await settle(200);
+    assert.ok((await list('scrollTop')) > 20, '그림에서 시작한 밀기');
+    await page.tap('#btn-next-close');
+    await page.tap('#btn-next');
+    assert.equal(await list('scrollTop'), 0, '다시 열면 맨 위');
+    await p.close();
+    assert.deepEqual(p.errors, []);
+  });
+
   test('모든 크기에서: 카드가 무대 안에 들고, 그림이 줄마다 제자리에 있고, 맵 크기는 그대로다 (버그가 가장 많은 39 와 보스 스프린트)', async () => {
     const p = await play([390, 844], { storage: DONE });
     const { page } = p;
@@ -137,6 +216,10 @@ describe('다음 스프린트 미리 보기', { concurrency: 3 }, () => {
             if (a.top < r.top - 1 || a.bottom > r.bottom + 1 || a.right > b.left + 1) out.push(`그림 자리: ${li.textContent}`);
             if (li.scrollWidth > li.clientWidth + 1) out.push(`글이 넘침: ${li.textContent}`);
           }
+          const rows = document.querySelectorAll('.next-card__row');
+          rows[rows.length - 1]!.scrollIntoView({ block: 'nearest' });
+          const last = rows[rows.length - 1]!.getBoundingClientRect();
+          if (last.bottom > card.bottom || last.top < card.top) out.push('끝 줄이 카드 밖');
           const x = document.getElementById('btn-next-close')!.getBoundingClientRect();
           if (document.elementFromPoint(x.left + x.width / 2, x.top + x.height / 2)?.id !== 'btn-next-close') out.push('✕ 가 가려짐');
           return out;
@@ -150,19 +233,21 @@ describe('다음 스프린트 미리 보기', { concurrency: 3 }, () => {
     assert.deepEqual(p.errors, []);
   });
 
-  test('보스 스프린트의 안내 줄이 어느 크기에서도 잘리지 않는다', async () => {
+  test('다음 스프린트 안내 줄이 어느 크기에서도, 어느 스프린트에서도 잘리지 않는다 (3~45)', async () => {
     const p = await play([320, 568], { storage: DONE });
-    for (const n of [5, 9, 10, 15, 18, 20, 24, 25, 28, 29, 30, 35, 40]) {
-      await after(p, n - 1);
-      assert.match((await hint(p.page))!, /👑/, `${n}`);
-      for (const [width, height] of SIZES) {
-        await p.page.setViewportSize({ width, height });
-        await broken(p.page);
-        const cut = await p.page.evaluate(() => {
+    for (const [width, height] of SIZES) {
+      await p.page.setViewportSize({ width, height });
+      await broken(p.page);
+      for (let n = 3; n <= 45; n++) {
+        p.game.state.wave = n - 1;
+        await p.sync();
+        const r = await p.page.evaluate(() => {
           const e = document.getElementById('build-hint')!;
-          return e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 4;
+          return { text: e.textContent!, cut: e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight + 4 };
         });
-        assert.equal(cut, false, `${n} 스프린트 ${width}x${height}: ${await hint(p.page)}`);
+        const { full, short } = nextLine(n);
+        assert.ok(r.text === full || r.text === short, `${n}: ${r.text}`);
+        assert.equal(r.cut, false, `${n} 스프린트 ${width}x${height}: ${r.text}`);
       }
     }
     await p.close();
@@ -173,19 +258,22 @@ describe('결과와 타이틀', { concurrency: 3 }, () => {
   const enemy = (id: number, kind: EnemyId, hp: number, dist: number): State['enemies'][number] => ({ id, kind, hp, maxHp: 100, dist, slow: 1, burnDps: 0, burnLeft: 0, flash: 0, stunLeft: 0, stunImmune: 0, age: 0, knockImmune: 0 });
 
   test('지면 장애 보고서가 나오고, 흔한 폰 크기에서 다시 하기가 첫 화면에 있다. 퇴근하면 나오지 않는다', async () => {
-    const p = await play([390, 844], { storage: DONE });
+    // 순위 줄이 가장 길 때: 새 최고이고 프리즈가 가깝다
+    const p = await play([390, 844], { storage: DONE, record: async (r) => (r.cleared < 1 ? null : { rank: 12, best: 12, prev: 9 }) });
     const { page } = p;
-    await after(p, 19);
+    await after(p, 27);
     await page.click('#btn-wave');
     await until('웨이브', () => p.game.state.status === 'wave');
     const s = p.game.state;
     s.queue = [];
     s.lives = 7;
     s.loss = { from: 7, wave: {}, before: { null_ptr: 13 } };
-    s.enemies = [enemy(1, 'legacy_code', 37.5, 1e4), enemy(2, 'god_class', 90, 3)];
+    s.loss.wave = { typo: { amount: 9, count: 9, hp: 0.5 } };
+    s.enemies = [enemy(1, 'legacy_code', 37.5, 1e4), enemy(2, 'god_class', 90, 3), enemy(3, 'god_class', 80, 2)];
     p.game.tick();
     await page.waitForSelector('#screen-result:not(.hidden)');
-    assert.deepEqual(await page.locator('#result-loss li').allTextContents(), ['⛔ 👑 레거시 코드 −7 · 체력 38% 남기고 닿음', '⛔ 👑 God Class · 체력 90% 로 남아 있었어요', '🖥️ 시작할 때 이미 가용성 7 · 앞에서 NullPointerException −13']);
+    assert.deepEqual(await page.locator('#result-loss li').allTextContents(), ['⛔ 오타 ×9 −9', '⛔ 👑 레거시 코드 −7 · 체력 38% 남기고 닿음', '⛔ 남은 👑 God Class ×2 · 체력 90%', '🖥️ 시작할 때 이미 가용성 7 · 앞에서 NullPointerException −13']);
+    assert.equal(await page.textContent('#result-rank'), '🏆 내 최고 기록! 9 → 27 스프린트, main 브랜치 순위표 12등이에요. 프리즈 성공까지 3 스프린트!');
     assert.ok(ENEMY_IDS.includes('god_class'));
     for (const [width, height] of [[320, 568], [344, 740], [360, 740], [375, 667], [390, 844], [412, 915], [568, 320], [667, 375], [844, 390], [1280, 800]] as const) {
       await page.setViewportSize({ width, height });

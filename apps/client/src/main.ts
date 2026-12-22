@@ -238,7 +238,6 @@ function onGhost(ev: PointerEvent): boolean {
 }
 /** 상태가 올 때마다: 지금 할 안내 하나를 무대 위에 (첫 판 안내가 먼저) */
 function refreshCoach(s: ViewState | null, pairs: boolean, paused: boolean): void {
-  if (coachOn && s && playing) nextStep(s, pairs);
   // 끊긴 동안은 끊김 글이 같은 자리에 뜬다
   const step = playing && !netShown ? coachShown : null;
   const now = performance.now();
@@ -255,7 +254,7 @@ function refreshCoach(s: ViewState | null, pairs: boolean, paused: boolean): voi
   if (step) setText($('coach-text'), COACH_TEXT[step]);
   else if (tip && s) setText($('coach-text'), tipText(tip, s.deck));
 }
-/** 첫 판 안내: 끝난 줄을 지우고 지금 할 줄을 coachShown 에 */
+/** 첫 판 안내: 끝난 줄을 지우고 지금 할 줄을 coachShown 에 (안내 줄과 카드도 이것을 본다: refreshUi 가 먼저 부른다) */
 function nextStep(s: ViewState, pairs: boolean): void {
   for (const k of finishedSteps(s)) coachDone.add(k);
   // ★ 안내는 할 일이 없으니 잠깐 보여 주고 끝낸다
@@ -305,33 +304,47 @@ function openPeek(s: ViewState): void {
       return li;
     }),
   );
-  $('next-list').scrollTop = 0;
   $('next-note').textContent = hasArmor(n) ? ARMOR_NOTE : '';
   $('next-card').classList.remove('hidden');
+  $('next-list').scrollTop = 0; // 보인 뒤에: 숨은 동안에는 바뀌지 않고, 다시 보이면 전에 굴린 자리로 돌아간다
   setAttr($('btn-next'), 'aria-expanded', 'true');
 }
-function closePeek(): void {
+/** at: 맵을 눌러 닫았으면 그 자리 */
+function closePeek(at?: PointerEvent): void {
   if (!peek) return;
-  // ✕ 를 두 번 톡톡 친 두 번째 누름이 밑의 빈칸에 도구를 깔지 않게 (안내의 ✕ 와 같다)
+  // 두 번 톡톡 친 두 번째 누름이 밑의 빈칸에 도구를 깔지 않게 (안내의 ✕ 와 같다)
   const now = performance.now();
-  ghost = { box: $('btn-next-close').getBoundingClientRect(), until: now + COACH_GHOST_MS, last: now + COACH_GHOST_MS * 2.5 };
+  const box = at ? new DOMRect(at.clientX, at.clientY, 0, 0) : $('btn-next-close').getBoundingClientRect();
+  ghost = { box, until: now + COACH_GHOST_MS, last: now + COACH_GHOST_MS * 2.5 };
+  // 가려 두었던 도박 · 전설 안내는 조금 뒤에: 그 ✕ 가 같은 자리에 바로 뜨면 두 번째 누름이 안내를 영영 끈다
+  restTips();
+  const inside = $('next-card').contains(document.activeElement);
   peek = null;
   $('next-card').classList.add('hidden');
   setAttr($('btn-next'), 'aria-expanded', 'false');
+  // 자판으로 닫았으면 초점을 연 곳으로 (잃어버리면 다음 Space 가 웨이브를 시작한다)
+  if (inside) $('btn-next').focus();
 }
-$('btn-next').addEventListener('click', () => {
+$('btn-next').addEventListener('click', (ev) => {
+  // 손 · 마우스로 눌렀으면 초점을 남기지 않는다: 그다음 Space 는 git push
+  if (ev.detail > 0) $('btn-next').blur();
   audio.unlock();
   const s = current();
   if (peek) closePeek();
   else if (canPeek(s, pausedShown())) openPeek(s);
   refreshUi();
 });
-$('btn-next-close').addEventListener('click', () => {
+$('btn-next-close').addEventListener('click', (ev) => {
+  if (ev.detail > 0) $('btn-next-close').blur();
   closePeek();
   refreshUi();
 });
+// 여기서 누른 Space 는 웨이브 시작이 아니라 이 버튼을 누른 것이다. 안내 줄은 카드를 열고 닫을 수 있을 때만
 $('btn-next-close').addEventListener('keydown', (ev) => {
   if (ev.key === ' ') ev.stopPropagation();
+});
+$('btn-next').addEventListener('keydown', (ev) => {
+  if (ev.key === ' ' && (peek || canPeek(current(), pausedShown()))) ev.stopPropagation();
 });
 
 // ── 타이틀 ──
@@ -521,7 +534,7 @@ function setHint(full: string, short: string, on: boolean): void {
   hintEl.classList.toggle('is-off', !on);
   hintEl.textContent = full;
   // 넓은 화면은 여러 줄로 꺾이므로 높이도 본다 (한 줄 높이는 글꼴에 따라 1~2px 넘칠 수 있어 여유를 둔다)
-  if (short !== full && (hintEl.scrollWidth > hintEl.clientWidth + 1 || hintEl.scrollHeight > hintEl.clientHeight + 4)) hintEl.textContent = short;
+  if (short !== full && (hintEl.scrollWidth > hintEl.clientWidth || hintEl.scrollHeight > hintEl.clientHeight + 4)) hintEl.textContent = short;
 }
 /**
  * 도구 패널의 능력치 (4.0.1): 한 줄에 다 들어가지 않으면(좁은 폰에서 옆에 조합 버튼이 설 때) 짧은 글로.
@@ -608,7 +621,9 @@ function refreshUi(): void {
   // 안내 줄: 모드 → 전설 준비 끝 → 고른 도구가 하는 일 → 다음이 보스 → 한도 · 짝 → 다음 스프린트 (처음에는 하는 법) (자리는 늘 차지한다: 독의 높이가 바뀌면 맵 크기가 흔들린다)
   const paired = s && !isOver(s) ? pairedIds(s) : new Set<number>();
   const ready = s ? octopusReady(s) : null;
-  const next = s?.status === 'build' && s.wave >= NEXT_FROM ? nextLine(s.wave + 1) : null;
+  if (coachOn && s && playing) nextStep(s, paired.size > 0);
+  // 첫 판 안내가 떠 있는 동안은 카드를 열 수 없으므로 안내 줄도 하는 법을 말한다
+  const next = s?.status === 'build' && s.wave >= NEXT_FROM && !coachShown ? nextLine(s.wave + 1) : null;
   if (ui.mode === 'merge') setHint('⤵ 반짝이는 짝을 누르면 합쳐져요 · Esc 취소', '⤵ 반짝이는 짝을 누르세요', true);
   else if (ui.mode === 'move') setHint('git mv: 옮길 빈칸을 누르세요 · Esc 취소', '옮길 빈칸을 누르세요', true);
   else if (ready && (!t || (RECIPES[ready] as readonly TowerId[]).includes(t.kind))) {
@@ -798,7 +813,7 @@ canvas.addEventListener('pointerdown', (ev) => {
   if (onGhost(ev)) return;
   // 카드 밖의 맵을 누른 것은 카드를 닫기만 한다 (밑의 빈칸에 SP 를 쓰지 않게)
   if (peek) {
-    closePeek();
+    closePeek(ev);
     refreshUi();
     return;
   }

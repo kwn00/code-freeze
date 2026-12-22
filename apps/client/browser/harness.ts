@@ -14,7 +14,7 @@ import { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page, type WebSocketRoute } from 'playwright-core';
 import { APP_VERSION, COLS, PROTOCOL_VERSION, ROWS, SNAPSHOT_HZ, TICK_HZ, TILE, deckOfIndex, parseClientMsg, type ServerMsg, type State, type TowerId } from '@code-freeze/shared';
-import { Game } from '../../server/src/game';
+import { Game, type Recorder } from '../../server/src/game';
 import { issueSession } from '../../server/src/security';
 
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
@@ -73,6 +73,8 @@ export interface Options {
   rtt?: number;
   /** 페이지의 시계를 손으로 돌린다 (page.clock) */
   clock?: boolean;
+  /** 판이 끝나면 돌려줄 순위 (기본: 순위표에 오르지 못한 판) */
+  record?: Recorder;
 }
 
 export interface Session {
@@ -134,7 +136,7 @@ export async function open(size: Size, opts: Options = {}): Promise<Omit<Session
           send({ t: 'error', code: 'resume_failed', message: '이어 할 판이 없어요' });
           later(() => void ws.close({ code: 4012 }));
         } else {
-          game = new Game(m.name, send, async () => null, Date.now(), m.map, m.deck ? deckOfIndex(m.deck) : undefined);
+          game = new Game(m.name, send, opts.record ?? (async () => null), Date.now(), m.map, m.deck ? deckOfIndex(m.deck) : undefined);
           send({ t: 'welcome', version: APP_VERSION, name: m.name, resumed: false, resume: game.resumeKey });
         }
         if (game) flush(game);

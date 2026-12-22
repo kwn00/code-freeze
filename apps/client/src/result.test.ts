@@ -60,23 +60,28 @@ test('순위 줄: 내 최고가 얼마나 늘었는지, 얼마나 남았는지 (
   assert.equal(rankText({ map, best: 1, rank: 1, cleared: 39, prev: 39 }), '🏆 내 최고 기록! main 브랜치 순위표 1등이에요. 새해 배포까지 1 스프린트!', '같은 스프린트에서 가용성 · 시간으로 이겼다');
   assert.equal(rankText({ map, best: null, rank: 2, cleared: 19, prev: 24 }), 'main 브랜치 모든 판 순위 2등 · 내 최고 24 까지 5 스프린트 남았어요.');
   assert.equal(rankText({ map, best: null, rank: 2, cleared: 24, prev: 24 }), 'main 브랜치 모든 판 순위 2등 · 내 최고와 같은 24 스프린트예요.');
-  assert.match(rankText({ map, best: null, rank: 2, cleared: 3, prev: 28 }), /프리즈 성공까지 2 스프린트!$/);
+  // 이정표는 이 판에서 센다: 3 에서 진 판에 '프리즈 성공까지 2' 라고 하지 않는다
+  assert.equal(rankText({ map, best: null, rank: 2, cleared: 3, prev: 28 }), 'main 브랜치 모든 판 순위 2등 · 내 최고 28 까지 25 스프린트 남았어요.');
+  assert.match(rankText({ map, best: null, rank: 2, cleared: 26, prev: 28 }), /2 스프린트 남았어요\. 프리즈 성공까지 4 스프린트!$/);
+  // 순위표(50등) 밖의 새 최고: best 도 rank 도 없다
+  assert.equal(rankText({ map, best: null, rank: null, cleared: 8, prev: 5 }), '🏆 내 최고 기록! 5 → 8 스프린트예요.');
   assert.equal(rankText({ map, best: null, rank: null, cleared: 3, prev: 45 }), '내 최고 45 까지 42 스프린트 남았어요.', '순위 밖이어도');
   for (const prev of [0, -1, 1.5, '9' as unknown as number]) assert.equal(rankText({ map, best: null, rank: 5, cleared: 4, prev }), 'main 브랜치 모든 판 순위 5등 · 내 최고 기록은 그대로예요.', String(prev));
 });
 
 const no = (k: EnemyId): number => ENEMY_IDS.indexOf(k);
 test('장애 보고서의 글 (4.2.0): 뚫은 것, 남은 보스, 이미 깎인 채로 시작했는지', () => {
-  const r: LossReport = { from: 7, leaks: [[no('legacy_code'), 5, 1, 38], [no('race_condition'), 2, 2, 10], [no('bug'), 1, 1, 5]], before: [no('null_ptr'), 9], boss: [no('boss_bug'), 80, 2] };
+  const r: LossReport = { from: 7, leaks: [[no('legacy_code'), 5, 1, 38], [no('race_condition'), 2, 2, 10]], before: [no('null_ptr'), 9], boss: [no('boss_bug'), 80, 2] };
   assert.deepEqual(lossLines(r, 'main'), [
     '⛔ 👑 레거시 코드 −5 · 체력 38% 남기고 닿음',
     '⛔ 레이스 컨디션 ×2 −2',
-    '⛔ 👑 왕버그 ×2 · 체력 80% 로 남아 있었어요',
+    '⛔ 남은 👑 왕버그 ×2 · 체력 80%',
     '🖥️ 시작할 때 이미 가용성 7 · 앞에서 NullPointerException −9',
   ]);
   // 고리 맵: 닿는 곳이 없다
-  assert.deepEqual(lossLines({ from: 20, leaks: [[no('legacy_code'), 20, 2, 38], [no('typo'), 3, 3, 10]] }, 'loop'), ['⛔ 👑 레거시 코드 −20 · 체력 38% 남기고 한 바퀴 돎', '⛔ 오타 −3 · 3바퀴']);
-  assert.deepEqual(lossLines({ from: 20, leaks: [], crowd: [[no('typo'), 50], [no('bug'), 28]] }, 'loop'), ['🐛 맵에 오타 50마리 · 버그 28마리 쌓였어요']);
+  assert.deepEqual(lossLines({ from: 20, leaks: [[no('legacy_code'), 20, 2, 38], [no('typo'), 3, 3, 10]] }, 'loop'), ['⛔ 👑 레거시 코드 −20 · 체력 38% 남기고 2바퀴 돎', '⛔ 오타 −3 · 3바퀴']);
+  assert.match(lossLines({ from: 20, leaks: [[no('legacy_code'), 10, 1, 38]] }, 'loop')[0]!, /남기고 한 바퀴 돎$/);
+  assert.deepEqual(lossLines({ from: 5, leaks: [], before: [no('typo'), 15], crowd: [[no('typo'), 50], [no('bug'), 28]] }, 'loop'), ['🐛 맵에 오타 50마리 · 버그 28마리 쌓였어요'], 'OOM 은 가용성 때문에 진 것이 아니다');
 });
 
 test('장애 보고서: 서버에서 온 값이 이상하면 그 줄만, 통째로 이상하면 모두 뺀다', () => {

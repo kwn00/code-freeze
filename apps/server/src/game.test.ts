@@ -528,6 +528,19 @@ test('4.2.0: 내 최고 스프린트는 불러온 뒤에만, 그 맵의 같은 �
   assert.equal(lb.topCleared('나', 'main'), null);
 });
 
+test('4.2.0: prev 는 이 판을 더하기 전의 최고다 (새 최고를 세워도 옛 최고를 돌려준다). 남기지 않은 판이면 없다', async () => {
+  const lb = new Leaderboard(new MemoryStore(), 4);
+  await lb.init();
+  const run = (name: string, cleared: number): ReturnType<Leaderboard['recordWithPrev']> => lb.recordWithPrev({ map: 'main', name, won: false, cleared, lives: 0, kills: 1, time: 10, simSeconds: 10, wallSeconds: 10, towers: [], deck: DECK_IX });
+  assert.deepEqual(run('가', 5), { rank: 1, best: 1, prev: null });
+  assert.deepEqual(run('가', 12), { rank: 1, best: 1, prev: 5 });
+  assert.deepEqual(run('가', 9), { rank: 2, best: null, prev: 12 });
+  assert.equal(run('가', 0), null);
+  // 순위표(50등) 밖의 새 최고: 순위는 없어도 옛 최고는 있다
+  for (let i = 0; i < 50; i++) run(`고수${i}`, 25);
+  assert.deepEqual(run('가', 14), { rank: null, best: null, prev: 12 });
+});
+
 test('3.0.0: 기록(RunReport)에 그 판의 package.json 을 번호로(고른 순서대로) 남기고, 결과(RunResult)의 모양은 그대로', async () => {
   const deck = deckOfIndex([...TOP_IX].reverse());
   const reports: RunReport[] = [];

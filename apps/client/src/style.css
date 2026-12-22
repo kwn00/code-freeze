@@ -123,7 +123,7 @@ body {
   flex: 1;
   min-height: 0;
 }
-.stage canvas {
+.stage > canvas {
   position: absolute;
   inset: 0;
   display: block;
@@ -250,9 +250,7 @@ body {
   font-size: 11px;
   line-height: 1.4;
 }
-/* .stage canvas (맵) 의 자리 규칙을 되돌린다 */
-.next-card .next-card__art {
-  position: static;
+.next-card__art {
   grid-row: 1 / 4;
   width: 28px;
   height: 28px;
@@ -689,7 +687,6 @@ body {
 .loss[hidden] {
   display: none;
 }
-
 
 /*
  * 안내 줄은 버튼 안에 있다 (4.2.0): 웨이브 사이에 누르면 다음 스프린트 카드. 높이는 글 한 줄(16px) 그대로 두고,
@@ -1385,6 +1382,9 @@ body {
   transform: translateY(1px);
 }
 .map-pick__opt.is-on {
+  /* 사이가 좁은 곳에서도 옆 칸이 테두리를 덮지 않게 */
+  position: relative;
+  z-index: 1;
   color: var(--text);
   background: #3d4a3f;
   box-shadow: 0 0 0 var(--px) var(--line), 0 0 0 calc(var(--px) * 2) var(--green);
@@ -1452,6 +1452,23 @@ body {
 .field--next .map-info b::after {
   content: ' · ';
   color: var(--muted);
+}
+/* 가장 작은 폰 (320×568): 장애 보고서 네 줄에 긴 순위 줄이 겹쳐도 다시 하기가 첫 화면에 들게 여백을 줄인다 (4.2.0) */
+@media (max-width: 340px) {
+  .panel.panel--result {
+    padding-top: 10px;
+    padding-bottom: 12px;
+  }
+  .panel--result .result-code,
+  .panel--result .loss,
+  .panel--result .rank,
+  .panel--result .field--next {
+    margin-bottom: 7px;
+  }
+  .panel--result .rank {
+    font-size: 12px;
+    line-height: 1.4;
+  }
 }
 /* 멈춤 화면: 지금 하는 판의 맵 */
 .map-now {

@@ -5,11 +5,11 @@ import { DEPLOY_WAVE, ENEMIES, MAPS, START_LIVES, WIN_WAVE, enemyKindAt, isMapId
 import { mapName } from './maps';
 import { bugTitle } from './nextwave';
 
-/** 다음 이정표까지 얼마 남지 않았으면 (프리즈 성공 30, 새해 배포 40) */
+/** 이 판이 다음 이정표(프리즈 성공 30, 새해 배포 40)에 가까웠으면. 옛 최고가 아니라 이 판에서 센다: 앞의 글도 이 판에서 센 수다 */
 const NEAR = 5;
-function nearGoal(top: number): string {
-  const [goal, name] = top < WIN_WAVE ? [WIN_WAVE, '프리즈 성공'] : [DEPLOY_WAVE, '새해 배포'];
-  const left = goal - top;
+function nearGoal(cleared: number): string {
+  const [goal, name] = cleared < WIN_WAVE ? [WIN_WAVE, '프리즈 성공'] : [DEPLOY_WAVE, '새해 배포'];
+  const left = goal - cleared;
   return left > 0 && left <= NEAR ? ` ${name}까지 ${left} 스프린트!` : '';
 }
 
@@ -26,7 +26,11 @@ export function rankText(r: Pick<RunResult, 'map' | 'rank' | 'best' | 'cleared' 
     const step = prev !== null && prev < r.cleared ? ` ${prev} → ${r.cleared} 스프린트,` : '';
     return `🏆 내 최고 기록!${step} ${map} 순위표 ${best}등이에요.${nearGoal(r.cleared)}`;
   }
-  const mine = prev === null ? '' : prev > r.cleared ? `내 최고 ${prev} 까지 ${prev - r.cleared} 스프린트 남았어요.${nearGoal(prev)}` : `내 최고와 같은 ${prev} 스프린트예요.${nearGoal(prev)}`;
+  let mine = '';
+  if (prev !== null && prev > r.cleared) mine = `내 최고 ${prev} 까지 ${prev - r.cleared} 스프린트 남았어요.${nearGoal(r.cleared)}`;
+  else if (prev === r.cleared) mine = `내 최고와 같은 ${prev} 스프린트예요.${nearGoal(r.cleared)}`;
+  // 최고를 넘었는데 순위표(50등) 밖이면 best 가 없다
+  else if (prev !== null) mine = `🏆 내 최고 기록! ${prev} → ${r.cleared} 스프린트예요.${nearGoal(r.cleared)}`;
   if (rank !== null) return `${map} 모든 판 순위 ${rank}등 · ${mine || '내 최고 기록은 그대로예요.'}`;
   if (!(r.cleared >= 1)) return '스프린트를 하나 이상 막으면 순위표에 올라요.';
   return mine;
@@ -43,7 +47,7 @@ export function checkLoss(v: unknown): LossReport | null {
     Array.isArray(x) && x.length === max.length && enemyKindAt(x[0] as number) !== undefined && x.every((n, i) => int(n, i ? 1 : 0, max[i]!));
   return {
     from: r.from,
-    leaks: r.leaks.filter((x): x is [number, number, number, number] => row(x, [999, 1e6, 1e6, 100])).slice(0, 3),
+    leaks: r.leaks.filter((x): x is [number, number, number, number] => row(x, [999, 1e6, 1e6, 100])).slice(0, 2),
     ...(row<[number, number]>(r.before, [999, 1e6]) ? { before: r.before } : {}),
     ...(row<[number, number, number]>(r.boss, [999, 100, 2000]) ? { boss: r.boss } : {}),
     ...(Array.isArray(r.crowd) ? { crowd: r.crowd.filter((x): x is [number, number] => row(x, [999, 2000])).slice(0, 2) } : {}),
@@ -52,7 +56,7 @@ export function checkLoss(v: unknown): LossReport | null {
 
 /**
  * 장애 보고서의 줄들 (4.2.0): 무엇이 얼마나 뚫었는지, 보스가 얼마나 남았는지, 이미 깎인 채로 시작했는지.
- * 마지막 스프린트만 말하면 까닭을 잘못 짚는다: 진 판의 대부분은 앞에서 깎인 채로 마지막을 시작한다
+ * 마지막 스프린트만 말하면 까닭을 잘못 짚는다: 봇으로 돌리면 진 판의 절반 넘게가 앞에서 깎인 채로 마지막을 시작한다
  */
 export function lossLines(v: unknown, map: unknown): string[] {
   const r = checkLoss(v);
@@ -60,13 +64,14 @@ export function lossLines(v: unknown, map: unknown): string[] {
   const loop = isMapId(map) && MAPS[map].loop !== undefined;
   const out: string[] = [];
   if (r.crowd?.length) out.push(`🐛 맵에 ${r.crowd.map(([k, n]) => `${bugTitle(enemyKindAt(k)!)} ${n}마리`).join(' · ')} 쌓였어요`);
-  for (const [k, amount, count, hp] of r.leaks.slice(0, 2)) {
+  for (const [k, amount, count, hp] of r.leaks) {
     const kind = enemyKindAt(k)!;
-    const left = ENEMIES[kind].boss ? ` · 체력 ${hp}% 남기고 ${loop ? '한 바퀴 돎' : '닿음'}` : loop ? ` · ${count}바퀴` : '';
+    const left = ENEMIES[kind].boss ? ` · 체력 ${hp}% 남기고 ${loop ? `${count > 1 ? count : '한 '}바퀴 돎` : '닿음'}` : loop ? ` · ${count}바퀴` : '';
     out.push(`⛔ ${bugTitle(kind, loop ? 1 : count)} −${amount}${left}`);
   }
-  if (r.boss) out.push(`⛔ ${bugTitle(enemyKindAt(r.boss[0])!, r.boss[2])} · 체력 ${r.boss[1]}% 로 남아 있었어요`);
-  if (r.from < START_LIVES) out.push(`🖥️ 시작할 때 이미 가용성 ${r.from}${r.before ? ` · 앞에서 ${bugTitle(enemyKindAt(r.before[0])!)} −${r.before[1]}` : ''}`);
+  if (r.boss) out.push(`⛔ 남은 ${bugTitle(enemyKindAt(r.boss[0])!, r.boss[2])} · 체력 ${r.boss[1]}%`);
+  // OOM 은 가용성과 상관없이 끝난 것이라 적지 않는다
+  if (r.from < START_LIVES && !r.crowd?.length) out.push(`🖥️ 시작할 때 이미 가용성 ${r.from}${r.before ? ` · 앞에서 ${bugTitle(enemyKindAt(r.before[0])!)} −${r.before[1]}` : ''}`);
   return out;
 }
 

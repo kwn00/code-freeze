@@ -8,7 +8,7 @@
 import { SPEEDS, type Speed } from './constants';
 import { sanitizeName } from './names';
 import { COLS, ENEMIES, ENEMY_IDS, ROWS, TOWERS, TOWER_IDS, isDeckIndex, isDeckTowerId, isMapId, type EnemyId, type MapId, type TowerId } from './content';
-import { isPhased, type GameEvent, type State, type Status } from './sim';
+import { isPhased, type Enemy, type GameEvent, type State, type Status } from './sim';
 
 // ── 클라이언트 → 서버 ──
 
@@ -158,11 +158,14 @@ export interface Snapshot {
 export interface LossReport {
   /** 마지막 스프린트를 시작할 때의 가용성 */
   from: number;
-  /** 마지막 스프린트에서 많이 깎은 것부터 셋까지: [종류, 깎은 가용성, 횟수(고리 맵은 바퀴 수), 마지막 것이 남긴 체력 %] */
+  /**
+   * 마지막 스프린트에서 많이 깎은 것부터 둘까지: [종류, 깎은 가용성, 횟수(고리 맵은 바퀴 수), 마지막 것이 남긴 체력 %].
+   * 보스가 깎았으면 순서와 상관없이 하나는 든다 (남은 가용성만큼만 깎인 것으로 세므로, 판을 끝낸 보스가 뒤로 밀리기 쉽다)
+   */
   leaks: [number, number, number, number][];
   /** 앞 스프린트들에서 가장 많이 깎은 것: [종류, 깎은 가용성] */
   before?: [number, number];
-  /** 맵에 남아 있던 보스 (위에 적힌 것은 빼고): [종류, 가장 많이 남은 체력 %, 마릿수] */
+  /** 맵에 남아 있던 보스 (고리 맵에서 바퀴를 돌아 위에 적힌 것은 빼고): [종류, 가장 많이 남은 체력 %, 마릿수] */
   boss?: [number, number, number];
   /** OOM 으로 졌을 때 맵에 많이 쌓인 것부터 둘까지: [종류, 마릿수] */
   crowd?: [number, number][];
@@ -274,20 +277,29 @@ export type ServerMsg =
 /** 진 판의 장애 보고서 (지지 않았으면 undefined). 4.2.0 */
 export function lossReportOf(s: State): LossReport | undefined {
   if (s.status !== 'lost' || !s.loss) return undefined;
-  const pct = (v: number): number => Math.max(1, Math.min(100, Math.ceil(v * 100)));
+  const pct = (v: number): number => Math.max(1, Math.min(100, Math.ceil(v * 100 - 1e-9)));
   const no = (k: EnemyId): number => ENEMY_IDS.indexOf(k);
+  const isBoss = (l: readonly number[]): boolean => !!ENEMIES[ENEMY_IDS[l[0]!]!].boss;
   const kinds = Object.keys(s.loss.wave) as EnemyId[];
-  const leaks = kinds
+  const all = kinds
     .map((k): [number, number, number, number] => [no(k), s.loss!.wave[k]!.amount, s.loss!.wave[k]!.count, pct(s.loss!.wave[k]!.hp)])
-    .sort((a, b) => b[1] - a[1] || a[0] - b[0])
-    .slice(0, 3);
+    .sort((a, b) => b[1] - a[1] || Number(isBoss(b)) - Number(isBoss(a)) || a[0] - b[0]);
+  const leaks = all.slice(0, 2);
+  const late = all.slice(2).find(isBoss);
+  if (late && !leaks.some(isBoss)) leaks[1] = late;
   const before = (Object.entries(s.loss.before) as [EnemyId, number][]).map(([k, v]): [number, number] => [no(k), v]).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
   const alive = new Map<EnemyId, { n: number; hp: number }>();
+  const bosses: typeof alive = new Map();
+  const add = (to: typeof alive, e: Enemy): void => {
+    const a = to.get(e.kind) ?? { n: 0, hp: 0 };
+    to.set(e.kind, { n: a.n + 1, hp: Math.max(a.hp, e.hp / e.maxHp) });
+  };
   for (const e of s.enemies) {
-    const a = alive.get(e.kind) ?? { n: 0, hp: 0 };
-    alive.set(e.kind, { n: a.n + 1, hp: Math.max(a.hp, e.hp / e.maxHp) });
+    add(alive, e);
+    // 닿은 보스는 맵에서 사라지지만, 바퀴를 돈 보스는 맵에 그대로 있다: 위에 적었으면 두 번 적지 않는다
+    if (ENEMIES[e.kind].boss && !(e.laps && leaks.some((l) => l[0] === no(e.kind)))) add(bosses, e);
   }
-  const boss = [...alive].filter(([k]) => ENEMIES[k].boss && !leaks.some((l) => l[0] === no(k))).sort((a, b) => b[1].hp - a[1].hp)[0];
+  const boss = [...bosses].sort((a, b) => b[1].hp - a[1].hp)[0];
   const crowd = [...alive].map(([k, a]): [number, number] => [no(k), a.n]).sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 2);
   return {
     from: s.loss.from,
