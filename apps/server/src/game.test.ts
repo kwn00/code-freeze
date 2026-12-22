@@ -44,7 +44,7 @@ import {
 import { Game, GameManager, secureRng, type RunReport } from './game';
 import { Leaderboard, MemoryStore, compareRuns, isValidEntry } from './leaderboard';
 
-type Ranked = { rank: number | null; best: number | null } | null;
+type Ranked = { rank: number | null; best: number | null; prev: number | null } | null;
 /** 기본 package.json 의 도구 번호 */
 const DECK_IX = deckIndexOf(DEFAULT_DECK);
 /** 가장 큰 번호 DECK_SIZE 개 (새 도구 coffee·bounty 가 들어 있다) */
@@ -544,7 +544,7 @@ test('4.2.0: prev 는 이 판을 더하기 전의 최고다 (새 최고를 세�
 test('3.0.0: 기록(RunReport)에 그 판의 package.json 을 번호로(고른 순서대로) 남기고, 결과(RunResult)의 모양은 그대로', async () => {
   const deck = deckOfIndex([...TOP_IX].reverse());
   const reports: RunReport[] = [];
-  const { g, out } = setup(async (r) => (reports.push(r), { rank: 1, best: 1 }), { deck });
+  const { g, out } = setup(async (r) => (reports.push(r), { rank: 1, best: 1, prev: null }), { deck });
   const [a, b] = installPair(g);
   g.handle({ t: 'merge', id: a.id, other: b.id });
   g.state.wave = 3;
@@ -614,7 +614,7 @@ test('판이 끝나면 결과를 한 번만 남기고 보낸다 (웨이브를 �
   const reports: RunReport[] = [];
   const { g, out, events } = setup(async (r) => {
     reports.push(r);
-    return { rank: 1, best: 1 };
+    return { rank: 1, best: 1, prev: null };
   });
   g.handle({ t: 'wave' });
   for (let i = 0; i < 30 * 600 && g.state.status !== 'build'; i++) g.tick(i * 33);
@@ -808,7 +808,7 @@ test('0.2.0: 퇴근하면 막은 스프린트로 결과를 남긴다', async () 
   const reports: RunReport[] = [];
   const { g, out } = setup(async (r) => {
     reports.push(r);
-    return { rank: 3, best: 2 };
+    return { rank: 3, best: 2, prev: null };
   });
   g.state.wave = 33;
   g.handle({ t: 'retire' });
@@ -960,7 +960,7 @@ test('2.0.0: 서버가 뜰 때 사람별 최고 기록을 저장소에서 읽는
 test('2.1.0 맵: 판은 고른 맵으로 시작하고, 첫 상태에만 맵을 보내며, 다시 시작하면 고른 맵(없으면 같은 맵)으로', async () => {
   const out: ServerMsg[] = [];
   const reports: RunReport[] = [];
-  const g = new Game('맵', (m) => out.push(m), async (r) => (reports.push(r), { rank: 1, best: 1 }), 0, 'hotfix', undefined, seededRng(1));
+  const g = new Game('맵', (m) => out.push(m), async (r) => (reports.push(r), { rank: 1, best: 1, prev: null }), 0, 'hotfix', undefined, seededRng(1));
   assert.equal(g.state.map, 'hotfix');
   g.tick(0);
   const snaps = (): Snapshot[] => out.filter((m): m is Snapshot => m.t === 'state');

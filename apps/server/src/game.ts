@@ -73,7 +73,7 @@ export interface RunReport {
 
 export type Send = (msg: ServerMsg) => void;
 /** 결과를 남기고 순위와, 이 판 전까지의 내 최고 스프린트(prev)를 알려 준다 (순위표에 못 오르면 null) */
-export type Recorder = (r: RunReport) => Promise<{ rank: number | null; best: number | null; prev?: number | null } | null>;
+export type Recorder = (r: RunReport) => Promise<{ rank: number | null; best: number | null; prev: number | null } | null>;
 
 const TICKS_PER_SNAPSHOT = Math.round(TICK_HZ / SNAPSHOT_HZ);
 

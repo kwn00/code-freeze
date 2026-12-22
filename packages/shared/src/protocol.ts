@@ -8,7 +8,7 @@
 import { SPEEDS, type Speed } from './constants';
 import { sanitizeName } from './names';
 import { COLS, ENEMIES, ENEMY_IDS, ROWS, TOWERS, TOWER_IDS, isDeckIndex, isDeckTowerId, isMapId, type EnemyId, type MapId, type TowerId } from './content';
-import { isPhased, type Enemy, type GameEvent, type State, type Status } from './sim';
+import { isPhased, type GameEvent, type State, type Status } from './sim';
 
 // ── 클라이언트 → 서버 ──
 
@@ -165,7 +165,7 @@ export interface LossReport {
   leaks: [number, number, number, number][];
   /** 앞 스프린트들에서 가장 많이 깎은 것: [종류, 깎은 가용성] */
   before?: [number, number];
-  /** 맵에 남아 있던 보스 (고리 맵에서 바퀴를 돌아 위에 적힌 것은 빼고): [종류, 가장 많이 남은 체력 %, 마릿수] */
+  /** 졌을 때 맵에 남아 있던 보스 (고리 맵에서는 위에 적힌 보스도 맵에 그대로 있다): [종류, 가장 많이 남은 체력 %, 마릿수] */
   boss?: [number, number, number];
   /** OOM 으로 졌을 때 맵에 많이 쌓인 것부터 둘까지: [종류, 마릿수] */
   crowd?: [number, number][];
@@ -289,17 +289,11 @@ export function lossReportOf(s: State): LossReport | undefined {
   if (late && !leaks.some(isBoss)) leaks[1] = late;
   const before = (Object.entries(s.loss.before) as [EnemyId, number][]).map(([k, v]): [number, number] => [no(k), v]).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
   const alive = new Map<EnemyId, { n: number; hp: number }>();
-  const bosses: typeof alive = new Map();
-  const add = (to: typeof alive, e: Enemy): void => {
-    const a = to.get(e.kind) ?? { n: 0, hp: 0 };
-    to.set(e.kind, { n: a.n + 1, hp: Math.max(a.hp, e.hp / e.maxHp) });
-  };
   for (const e of s.enemies) {
-    add(alive, e);
-    // 닿은 보스는 맵에서 사라지지만, 바퀴를 돈 보스는 맵에 그대로 있다: 위에 적었으면 두 번 적지 않는다
-    if (ENEMIES[e.kind].boss && !(e.laps && leaks.some((l) => l[0] === no(e.kind)))) add(bosses, e);
+    const a = alive.get(e.kind) ?? { n: 0, hp: 0 };
+    alive.set(e.kind, { n: a.n + 1, hp: Math.max(a.hp, e.hp / e.maxHp) });
   }
-  const boss = [...bosses].sort((a, b) => b[1].hp - a[1].hp)[0];
+  const boss = [...alive].filter(([k]) => ENEMIES[k].boss).sort((a, b) => b[1].hp - a[1].hp)[0];
   const crowd = [...alive].map(([k, a]): [number, number] => [no(k), a.n]).sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 2);
   return {
     from: s.loss.from,

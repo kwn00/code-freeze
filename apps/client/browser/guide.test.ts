@@ -192,7 +192,7 @@ describe('안내', { concurrency: 3 }, () => {
       const r = (await p.page.locator('#btn-coach-off').boundingBox())!;
       for (let i = 0; i < 3; i++) {
         await p.page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
-        if (i < 2) await settle(i ? 300 : 120);
+        if (i < 2) await settle(230); // 셋째는 첫 누름에서 400ms(COACH_GHOST_MS)가 지난 뒤: 이어서 치면 늘어나는지도 본다
       }
       await settle(200);
       assert.equal(s.towers.length, 7, `${size.join('x')}: 깔리지 않는다`);

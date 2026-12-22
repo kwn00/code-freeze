@@ -37,8 +37,17 @@ describe('다음 스프린트 미리 보기', { concurrency: 3 }, () => {
       await settle(100);
       assert.equal(p.game.paused, false, 'Esc 는 카드를 먼저 닫는다');
       await page.click('#btn-next');
-      for (let i = 0; i < 2; i++) {
-        await clickCell(page, 0, 0);
+      const map = (await page.locator('#game').boundingBox())!;
+      const [x, y] = await page.evaluate(() => {
+        // 빈칸 (0,0) 의 한가운데
+        const c = document.getElementById('game') as HTMLCanvasElement;
+        const d = c.width / c.getBoundingClientRect().width;
+        const f = Math.min(c.width / 144, c.height / 208);
+        const z = Math.max(1, f >= 3 ? Math.floor(f) : Math.floor(f * 4) / 4);
+        return [(Math.floor((c.width - 144 * z) / 2) + 8 * z) / d, (Math.floor((c.height - 208 * z) / 2) + 8 * z) / d] as const;
+      });
+      for (const dx of [0, 10]) {
+        await page.mouse.click(map.x + x + dx, map.y + y);
         await settle(120);
       }
       assert.equal(await isOpen(page), false, '맵 누르기');
@@ -65,6 +74,8 @@ describe('다음 스프린트 미리 보기', { concurrency: 3 }, () => {
       await settle(100);
       assert.equal(s.status, 'build');
       // 손으로 눌러 열고 닫았으면 Space 는 그대로 git push
+      for (let i = 0; i < 2; i++) await page.click('#btn-next');
+      assert.notEqual(await page.evaluate(() => document.activeElement!.id), 'btn-next', '안내 줄로 닫아도 초점이 남지 않는다');
       await page.click('#btn-next');
       await page.click('#btn-next-close');
       await page.keyboard.press('Space');
@@ -190,6 +201,16 @@ describe('다음 스프린트 미리 보기', { concurrency: 3 }, () => {
     await page.tap('#btn-next-close');
     await page.tap('#btn-next');
     assert.equal(await list('scrollTop'), 0, '다시 열면 맨 위');
+    // 자판: 목록에 초점이 있을 때 Space 는 굴리기다
+    await page.evaluate(() => {
+      const l = document.getElementById('next-list')!;
+      l.tabIndex = 0;
+      l.focus();
+    });
+    await page.keyboard.press('Space');
+    await settle(200);
+    assert.ok(await isOpen(page));
+    assert.equal(p.game.state.status, 'build');
     await p.close();
     assert.deepEqual(p.errors, []);
   });
@@ -313,6 +334,7 @@ describe('결과와 타이틀', { concurrency: 3 }, () => {
           if (new Set(btns.map((b) => Math.round(b.getBoundingClientRect().top))).size > 1) bad.push('두 줄');
           for (const b of btns) {
             b.click();
+            if (getComputedStyle(b).position === 'static') bad.push(`테두리가 옆 칸에 덮임: ${b.textContent}`);
             for (const e of document.querySelectorAll<HTMLElement>(`${q} .map-pick__name`)) {
               const r = document.createRange();
               r.selectNodeContents(e);

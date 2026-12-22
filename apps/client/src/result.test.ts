@@ -79,8 +79,8 @@ test('장애 보고서의 글 (4.2.0): 뚫은 것, 남은 보스, 이미 깎인 
     '🖥️ 시작할 때 이미 가용성 7 · 앞에서 NullPointerException −9',
   ]);
   // 고리 맵: 닿는 곳이 없다
-  assert.deepEqual(lossLines({ from: 20, leaks: [[no('legacy_code'), 20, 2, 38], [no('typo'), 3, 3, 10]] }, 'loop'), ['⛔ 👑 레거시 코드 −20 · 체력 38% 남기고 2바퀴 돎', '⛔ 오타 −3 · 3바퀴']);
-  assert.match(lossLines({ from: 20, leaks: [[no('legacy_code'), 10, 1, 38]] }, 'loop')[0]!, /남기고 한 바퀴 돎$/);
+  assert.deepEqual(lossLines({ from: 20, leaks: [[no('legacy_code'), 20, 2, 38], [no('typo'), 3, 3, 10]] }, 'loop'), ['⛔ 👑 레거시 코드 −20 · 2바퀴', '⛔ 오타 −3 · 3바퀴']);
+  assert.deepEqual(lossLines({ from: 20, leaks: [[no('boss_bug'), 20, 2, 38]], boss: [no('boss_bug'), 49, 2] }, 'loop'), ['⛔ 👑 왕버그 −20 · 2바퀴', '⛔ 남은 👑 왕버그 ×2 · 체력 49%']);
   assert.deepEqual(lossLines({ from: 5, leaks: [], before: [no('typo'), 15], crowd: [[no('typo'), 50], [no('bug'), 28]] }, 'loop'), ['🐛 맵에 오타 50마리 · 버그 28마리 쌓였어요'], 'OOM 은 가용성 때문에 진 것이 아니다');
 });
 

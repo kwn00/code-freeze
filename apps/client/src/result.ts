@@ -66,7 +66,8 @@ export function lossLines(v: unknown, map: unknown): string[] {
   if (r.crowd?.length) out.push(`🐛 맵에 ${r.crowd.map(([k, n]) => `${bugTitle(enemyKindAt(k)!)} ${n}마리`).join(' · ')} 쌓였어요`);
   for (const [k, amount, count, hp] of r.leaks) {
     const kind = enemyKindAt(k)!;
-    const left = ENEMIES[kind].boss ? ` · 체력 ${hp}% 남기고 ${loop ? `${count > 1 ? count : '한 '}바퀴 돎` : '닿음'}` : loop ? ` · ${count}바퀴` : '';
+    // 고리 맵: 돈 바퀴의 합 (여럿이 돌았을 수도 있다). 바퀴를 돈 보스는 맵에 남아 더 맞으므로, 남은 체력은 아래 '남은' 줄이 졌을 때의 값으로 말한다
+    const left = loop ? ` · ${count}바퀴` : ENEMIES[kind].boss ? ` · 체력 ${hp}% 남기고 닿음` : '';
     out.push(`⛔ ${bugTitle(kind, loop ? 1 : count)} −${amount}${left}`);
   }
   if (r.boss) out.push(`⛔ 남은 ${bugTitle(enemyKindAt(r.boss[0])!, r.boss[2])} · 체력 ${r.boss[1]}%`);

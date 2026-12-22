@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { ENEMIES, ENEMY_IDS, MAPS, MAP_IDS, START_LIVES, normalHpScaleAt, waveAt, type EnemyId, type MapId } from './content';
 import { lossReportOf, snapshotOf } from './protocol';
 import { seededRng } from './rng';
-import { canInstall, enemyHpAt, install, newGame, retire, startWave, step, type State } from './sim';
+import { canInstall, enemyHpAt, install, mapGeo, newGame, retire, startWave, step, type State } from './sim';
 
 /** 장애 보고서와 미리 보기의 체력 (4.2.0) */
 function runWave(s: State, each?: () => void): void {
@@ -75,7 +75,7 @@ test('장애 보고서: 깎인 가용성의 합이 맞고, 앞 스프린트의 �
   }
 });
 
-test('장애 보고서: 뚫은 보스와 남은 보스. 고리 맵에서는 같은 보스를 두 번 적지 않는다', () => {
+test('장애 보고서: 뚫은 보스와 졌을 때 맵에 남아 있던 보스', () => {
   const enemy = (id: number, kind: EnemyId, hp: number, dist: number): State['enemies'][number] => ({ id, kind, hp, maxHp: 100, dist, slow: 1, burnDps: 0, burnLeft: 0, flash: 0, stunLeft: 0, stunImmune: 0, age: 0, knockImmune: 0 });
   const lose = (map: MapId, list: State['enemies'], lives: number): State => {
     const s = newGame(map);
@@ -93,15 +93,27 @@ test('장애 보고서: 뚫은 보스와 남은 보스. 고리 맵에서는 같�
   assert.deepEqual(a.leaks, [[no('boss_bug'), 5, 1, 38]], '0 아래로는 깎이지 않으므로 실제로 깎인 5');
   assert.deepEqual(a.boss, [no('god_class'), 90, 2], '가장 많이 남은 체력과 마릿수');
   assert.equal(a.crowd, undefined);
-  // 고리 맵: 한 바퀴 돈 보스는 맵에 그대로 있다
-  const laps = lossReportOf(lose('loop', [enemy(1, 'boss_bug', 50, far)], 1))!;
-  assert.equal(laps.leaks[0]![0], no('boss_bug'));
-  assert.equal(laps.boss, undefined);
+  // 고리 맵: 한 바퀴 돈 보스는 맵에 그대로 있다. 체력은 바퀴를 돌 때가 아니라 졌을 때의 것
+  const g = newGame('loop');
+  startWave(g);
+  g.queue = [];
+  g.lives = 11;
+  const lap = mapGeo('loop').loop!;
+  g.enemies = [enemy(1, 'boss_bug', 50, lap.start + lap.len)];
+  step(g);
+  assert.equal(g.status, 'wave');
+  assert.deepEqual([g.enemies[0]!.laps, g.lives], [1, 1]);
+  g.enemies[0]!.hp = 7;
+  g.enemies.push(enemy(2, 'bug', 90, lap.start + lap.len));
+  step(g);
+  assert.equal(g.status, 'lost');
+  assert.equal(lossReportOf(g)!.leaks[0]![0], no('boss_bug'));
+  assert.deepEqual(lossReportOf(g)!.boss, [no('boss_bug'), 7, 1]);
   // 같은 종류의 다른 보스는 적는다: 하나가 닿고(한 바퀴 돌고) 하나가 80% 로 남았으면 '조금 모자랐다' 가 아니다
   const two = lossReportOf(lose('main', [enemy(1, 'boss_bug', 8, far), enemy(2, 'boss_bug', 80, 5)], 5))!;
   assert.deepEqual([two.leaks[0]![3], two.boss], [8, [no('boss_bug'), 80, 1]]);
   const loop = lossReportOf(lose('loop', [enemy(1, 'boss_bug', 8, far), enemy(2, 'boss_bug', 80, 1)], 1))!;
-  assert.deepEqual([loop.leaks[0]![3], loop.boss], [8, [no('boss_bug'), 80, 1]]);
+  assert.deepEqual(loop.boss, [no('boss_bug'), 80, 2], '둘 다 맵에 있다');
 });
 
 test('장애 보고서: 판을 끝낸 보스는 깎은 양이 적어도 둘 안에 든다 (남은 가용성만큼만 세므로 뒤로 밀리기 쉽다)', () => {

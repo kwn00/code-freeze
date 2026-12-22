@@ -309,12 +309,12 @@ function openPeek(s: ViewState): void {
   $('next-list').scrollTop = 0; // 보인 뒤에: 숨은 동안에는 바뀌지 않고, 다시 보이면 전에 굴린 자리로 돌아간다
   setAttr($('btn-next'), 'aria-expanded', 'true');
 }
-/** at: 맵을 눌러 닫았으면 그 자리 */
+/** at: 맵을 눌러 닫았으면 그 자리 (손가락 너비만큼, ✕ 와 같은 크기로) */
 function closePeek(at?: PointerEvent): void {
   if (!peek) return;
   // 두 번 톡톡 친 두 번째 누름이 밑의 빈칸에 도구를 깔지 않게 (안내의 ✕ 와 같다)
   const now = performance.now();
-  const box = at ? new DOMRect(at.clientX, at.clientY, 0, 0) : $('btn-next-close').getBoundingClientRect();
+  const box = at ? new DOMRect(at.clientX - 12, at.clientY - 12, 24, 24) : $('btn-next-close').getBoundingClientRect();
   ghost = { box, until: now + COACH_GHOST_MS, last: now + COACH_GHOST_MS * 2.5 };
   // 가려 두었던 도박 · 전설 안내는 조금 뒤에: 그 ✕ 가 같은 자리에 바로 뜨면 두 번째 누름이 안내를 영영 끈다
   restTips();
@@ -339,8 +339,8 @@ $('btn-next-close').addEventListener('click', (ev) => {
   closePeek();
   refreshUi();
 });
-// 여기서 누른 Space 는 웨이브 시작이 아니라 이 버튼을 누른 것이다. 안내 줄은 카드를 열고 닫을 수 있을 때만
-$('btn-next-close').addEventListener('keydown', (ev) => {
+// 여기서 누른 Space 는 웨이브 시작이 아니라 이 버튼을 누른 것이다 (카드의 목록에서는 굴리기). 안내 줄은 카드를 열고 닫을 수 있을 때만
+$('next-card').addEventListener('keydown', (ev) => {
   if (ev.key === ' ') ev.stopPropagation();
 });
 $('btn-next').addEventListener('keydown', (ev) => {
