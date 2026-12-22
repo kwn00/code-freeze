@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_STAR, SHOVE_RULES, DECK_TOWER_IDS, TOWERS, UPDATE } from '@code-freeze/shared';
+import { LEGEND_IDS, MAX_STAR, SHOVE_RULES, DECK_TOWER_IDS, TOWERS, UPDATE } from '@code-freeze/shared';
 import { starText, towerStats } from './towers';
 
 test('★ 글: 단계(★-1) → ★N, 범위 밖은 끝으로', () => {
@@ -70,4 +70,21 @@ test('커피 머신과 버그 바운티: 공격 수치 대신 그 도구가 하�
     }
   for (const id of bank)
     for (const [i, lv] of TOWERS[id].levels.entries()) assert.deepEqual(towerStats(id, i), [`웨이브마다 +${lv.payout} SP`]);
+});
+
+test('짧은 능력치 (4.0.1): 사거리만 빼고 (원으로 보인다) 나머지는 같은 순서로 남는다', () => {
+  for (const id of [...DECK_TOWER_IDS, ...LEGEND_IDS])
+    for (const i of TOWERS[id].levels.keys()) {
+      const full = towerStats(id, i);
+      const short = towerStats(id, i, 1, true);
+      assert.ok(short.length >= 1 && !short.some((p) => p.startsWith('사거리')), `${id} ${i}: ${short.join(' · ')}`);
+      const rest = full.filter((p) => !p.startsWith('사거리'));
+      assert.equal(short.length, rest.length);
+      for (const [n, p] of short.entries()) assert.ok(rest[n]!.includes(p), `${id} ${i}: ${p} ⊂ ${rest[n]}`);
+    }
+});
+
+test('맵 어디든 닿는 도구는 사거리를 숫자로 적지 않는다 (4.0.1)', () => {
+  assert.ok(towerStats('cicd', 0).includes('사거리 맵 전체'));
+  for (const id of [...DECK_TOWER_IDS, ...LEGEND_IDS]) for (const i of TOWERS[id].levels.keys()) assert.ok(!towerStats(id, i).includes('사거리 99'), id);
 });

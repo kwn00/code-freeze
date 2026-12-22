@@ -19,8 +19,11 @@ import {
   type State,
   type Tower,
   type TowerId,
+  LEGEND_IDS,
+  MAX_STAR,
+  uninstall,
 } from '@code-freeze/shared';
-import { auditInfo, buffedBy, deckHint, octopusInfo, recipeLine, recipeNote, installInfo, nextKinds, payoutOf, slotInfos, sortDeck, storedDeck, toggleDeck } from './kit';
+import { auditInfo, buffedBy, deckHint, octopusInfo, recipeLine, recipeNote, installInfo, nextKinds, payoutOf, slotInfos, sortDeck, storedDeck, toggleDeck, uninstallInfo } from './kit';
 
 /** 놓을 수 있는 칸에 도구를 세운다 (서버의 install 처럼 돈은 쓰지 않는다: 화면 판단만 본다) */
 function place(s: State, kind: TowerId, level = 0, at?: [number, number]): number {
@@ -220,4 +223,19 @@ test('조합법 안내 (4.0.0): 덱 고르기의 한 줄, 도구 하나의 재�
   const b = put('ai', 4);
   const c = put('revert', 3);
   assert.deepEqual(octopusInfo(s, a), { legend: 'cicd', with: [b.id, c.id], missing: [], block: null });
+});
+
+test('npm uninstall 버튼 (4.0.1): 보이는 SP 는 서버가 실제로 돌려주는 값과 같고, ★3 부터와 전설은 한 번 더 묻는다', () => {
+  const cases: [TowerId, number][] = [...Array.from({ length: MAX_STAR }, (_, lv): [TowerId, number] => ['log', lv]), ...LEGEND_IDS.map((k): [TowerId, number] => [k, 0])];
+  for (const [kind, level] of cases) {
+    const s = newGame();
+    const id = place(s, kind, level);
+    const info = uninstallInfo(s.towers[0]!);
+    const before = s.money;
+    assert.ok(uninstall(s, id));
+    assert.equal(info.refund, s.money - before, `${kind} ★${level + 1}`);
+    const legend = (LEGEND_IDS as readonly TowerId[]).includes(kind);
+    assert.equal(info.confirm, legend || level >= 2, `${kind} ★${level + 1}`);
+    if (legend) assert.equal(info.refund, 0, kind);
+  }
 });

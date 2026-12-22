@@ -1106,7 +1106,8 @@ export class Renderer {
 
   /**
    * 고리 맵의 메모리 눈금 (4.0.0): 고리가 시작되는 칸에 작은 메모리 막대와 "버그 수/한도".
-   * 반을 넘으면 노랑, 3/4 를 넘으면 빨강. 글자 모양은 효과 글자와 같다 (fontSet 을 함께 쓴다)
+   * 반을 넘으면 노랑, 3/4 를 넘으면 빨강. 글자 모양은 효과 글자와 같다 (fontSet 을 함께 쓴다).
+   * 길 위라 버그가 늘 지나간다: 어두운 판을 깔고 그 위에 적는다 (4.0.1: 버그 그림과 겹치면 수가 안 읽혔다)
    */
   private memGauge(col: number, row: number, n: number, max: number): void {
     const ctx = this.ctx;
@@ -1115,12 +1116,6 @@ export class Renderer {
     const y = this.px(row, 'y');
     const k = Math.min(1, n / max);
     const w = TILE - 2;
-    ctx.fillStyle = C.hpBack;
-    ctx.fillRect(x + sc, y + (TILE - 6) * sc, w * sc, 5 * sc);
-    ctx.fillStyle = C.pathEdge;
-    ctx.fillRect(x + 2 * sc, y + (TILE - 5) * sc, (w - 2) * sc, 3 * sc);
-    ctx.fillStyle = k > 0.75 ? C.hpLow : k > 0.5 ? C.memMid : C.hp;
-    ctx.fillRect(x + 2 * sc, y + (TILE - 5) * sc, Math.round((w - 2) * k) * sc, 3 * sc);
     if (!this.fontSet) {
       ctx.font = `${6 * sc}px Galmuri11, monospace`;
       ctx.textAlign = 'center';
@@ -1129,9 +1124,14 @@ export class Renderer {
     const label = `${n}/${max}`;
     const cx = x + (TILE / 2) * sc;
     const ty = y + (TILE - 8) * sc;
+    const plate = Math.max(w * sc, Math.ceil(ctx.measureText(label).width) + 2 * sc);
     ctx.fillStyle = C.hpBack;
-    ctx.fillText(label, cx + sc, ty + sc);
-    ctx.fillStyle = k > 0.75 ? C.hpLow : C.text;
+    ctx.fillRect(Math.round(cx - plate / 2), y + sc, plate, (TILE - 2) * sc);
+    ctx.fillStyle = C.pathEdge;
+    ctx.fillRect(x + 2 * sc, y + (TILE - 5) * sc, (w - 2) * sc, 3 * sc);
+    ctx.fillStyle = k > 0.75 ? C.hpLow : k > 0.5 ? C.memMid : C.hp;
+    ctx.fillRect(x + 2 * sc, y + (TILE - 5) * sc, Math.round((w - 2) * k) * sc, 3 * sc);
+    ctx.fillStyle = k > 0.75 ? C.hpLow : k > 0.5 ? C.memMid : C.text;
     ctx.fillText(label, cx, ty);
   }
 

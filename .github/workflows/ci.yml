@@ -1,9 +1,9 @@
 name: ci
 
-# PR 과 main 푸시마다 타입 검사 · 단위 테스트 · 클라이언트 빌드를 돌린다 (CLAUDE.md 의 "검증" 과 같은 명령).
+# PR 과 main 푸시마다 타입 검사 · 단위 테스트 · 클라이언트 빌드 · 브라우저 화면 검사를 돌린다 (CLAUDE.md 의 "검증" 과 같은 명령).
 # - 배포는 하지 않는다. 배포는 Render 가 main 푸시를 보고 따로 한다.
 # - 저장소를 읽기만 한다 (contents: read). 비밀값을 쓰지 않는다.
-# - DB 테스트(store-postgres.test.ts)는 TEST_DATABASE_URL 이 없으면 건너뛴다. 여기서는 넣지 않는다 (운영 DB 에 닿지 않게).
+# - DB 테스트(store-postgres.test.ts)는 이 작업 안에서만 뜨는 빈 PostgreSQL 컨테이너로 돌린다. 운영 DB(Neon) 주소는 넣지 않는다.
 on:
   pull_request:
   push:
@@ -21,6 +21,19 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      # 작업이 끝나면 사라지는 시험용 DB (localhost 에서만 닿는다)
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: 코드 받기
         uses: actions/checkout@v5
@@ -41,7 +54,36 @@ jobs:
         run: npm run typecheck
 
       - name: 단위 테스트
+        env:
+          TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
         run: npm test
 
       - name: 클라이언트 빌드
         run: npm run build
+
+  # 여러 화면 크기에서 버튼이 화면 밖으로 나가거나 글이 잘리지 않는지 (apps/client/browser). 러너에 깔려 있는 Chrome 을 쓴다
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 코드 받기
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Node 22
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 설치
+        run: npm ci --include=dev
+
+      - name: 클라이언트 빌드
+        run: npm run build
+
+      - name: 브라우저 화면 검사
+        env:
+          BROWSER_CHANNEL: chrome
+        run: npm run test:browser

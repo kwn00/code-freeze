@@ -1,7 +1,7 @@
 {
   "name": "code-freeze",
   "private": true,
-  "version": "4.0.0",
+  "version": "4.0.1",
   "type": "module",
   "workspaces": [
     "packages/*",
@@ -15,10 +15,12 @@
     "build": "npm run build -w @code-freeze/client",
     "start": "npm run start -w @code-freeze/server",
     "typecheck": "tsc -p packages/shared && tsc -p apps/server && tsc -p apps/client",
-    "test": "tsx --test packages/shared/src/*.test.ts apps/server/src/*.test.ts apps/client/src/*.test.ts"
+    "test": "tsx --test packages/shared/src/*.test.ts apps/server/src/*.test.ts apps/client/src/*.test.ts",
+    "test:browser": "tsx --test apps/client/browser/*.test.ts"
   },
   "devDependencies": {
     "concurrently": "^9.1.0",
+    "playwright-core": "1.63.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"
   }
