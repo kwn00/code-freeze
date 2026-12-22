@@ -39,6 +39,7 @@ import {
   unseenReleases,
   type Cell,
   type ClientMsg,
+  type GameEvent,
   type MapId,
   type ReleaseNote,
   type RunResult,
@@ -105,33 +106,32 @@ const ARM_MS = 2500;
 /** 앞의 누름에서 이만큼 지나야 확인으로 친다: 두 번 톡톡 친 것은 '한 번 더!' 를 읽고 누른 것이 아니다 (4.1.0) */
 const ARM_GAP_MS = 350;
 /**
- * 합치기 · 도박을 부탁하고 결과를 기다리는 도구 (id → 마지막으로 본 종류와 ★, 기다리는 수 n. 4.1.0).
+ * 합치기 · 도박을 부탁하고 결과를 기다리는 도구 (id → 기다리는 수 n. 4.1.0).
  * 결과가 오기 전에는 화면이 지금 ★ 을 모른다: ★3 을 빠르게 두 번 눌러, 방금 ★4 가 된 도구에 확인 없이 거는 일이 없게
  * 다 붙으면 확인이 필요한 ★ 이 될 수 있는 동안은 그 도구의 도박을 받지 않는다. 낮은 ★ 은 막지 않는다 (이어서 눌러도 다 걸린다)
  */
-const asked = new Map<number, { kind: TowerId; level: number; n: number; until: number }>();
+const asked = new Map<number, { n: number; until: number }>();
 /** 이만큼 답이 없으면 서버가 받지 않은 것으로 친다 */
 const ASK_MS = 5000;
 function ask(id: number): void {
-  const t = current()?.towers.find((x) => x.id === id);
-  if (!t) return;
-  unsettled(t); // 이미 온 결과를 먼저 뺀다
-  asked.set(id, { kind: t.kind, level: t.level, n: (asked.get(id)?.n ?? 0) + 1, until: performance.now() + ASK_MS });
+  asked.set(id, { n: (asked.get(id)?.n ?? 0) + 1, until: performance.now() + ASK_MS });
 }
-/** 아직 모르는 결과 때문에 확인 없이 높은 ★ 에 걸릴 수 있는가. 도박은 늘 종류나 ★ 을, 합치기는 늘 ★ 을 바꾼다 */
+/** 결과가 왔다: 일 하나에 하나씩 뺀다 (한 번에 여럿이 올 수 있어서, 도구의 ★ 이 달라졌는지로는 몇 개가 왔는지 알 수 없다) */
+function settleAsked(evs: readonly GameEvent[]): void {
+  for (const e of evs) {
+    if (e.t !== 'audit' && e.t !== 'merge') continue;
+    const t = current()?.towers.find((x) => x.col === e.col && x.row === e.row);
+    const a = t && asked.get(t.id);
+    if (a && --a.n <= 0) asked.delete(t.id);
+  }
+}
+/** 아직 모르는 결과 때문에 확인 없이 높은 ★ 에 걸릴 수 있는가 */
 function unsettled(t: Tower): boolean {
   const a = asked.get(t.id);
   if (!a) return false;
-  if (a.kind !== t.kind || a.level !== t.level) {
-    a.kind = t.kind;
-    a.level = t.level;
-    a.n--;
-  }
-  if (a.n <= 0 || performance.now() >= a.until) {
-    asked.delete(t.id);
-    return false;
-  }
-  return a.level + a.n >= AUDIT_CONFIRM_LEVEL;
+  if (performance.now() < a.until) return t.level + a.n >= AUDIT_CONFIRM_LEVEL;
+  asked.delete(t.id);
+  return false;
 }
 
 /** 누르고 서버의 확인을 기다리는 값 (빠르기, 멈춤) */
@@ -364,15 +364,22 @@ for (let i = 0; i < DECK_SIZE; i++) {
 
 /**
  * 도구 패널이 닫히면 같은 자리에 이 칸들이 드러난다. 패널의 ✕ 나 지우기를 두 번 톡톡 친 두 번째 누름에
- * npm update(100 SP 부터)가 걸리지 않게, 닫은 뒤 잠깐은 받지 않는다 (4.1.0)
+ * npm update(100 SP 부터)가 걸리지 않게, 방금 누른 버튼과 겹치는 칸은 잠깐 받지 않는다 (4.1.0)
  */
-let slotRest = 0;
-function restSlots(): void {
-  slotRest = performance.now() + COACH_GHOST_MS;
+let slotRest: { box: DOMRect; until: number } | null = null;
+/** 패널이 닫히기 전에 부른다 */
+function restSlots(id: 'tp-close' | 'tp-uninstall'): void {
+  slotRest = { box: $(id).getBoundingClientRect(), until: performance.now() + COACH_GHOST_MS };
+}
+function slotResting(btn: HTMLElement): boolean {
+  if (!slotRest || performance.now() >= slotRest.until) return false;
+  const a = btn.getBoundingClientRect();
+  const b = slotRest.box;
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 }
 function onSlot(i: number): void {
   audio.unlock();
-  if (performance.now() < slotRest) return;
+  if (slotResting(slots[i]!.btn)) return;
   const s = current();
   const info = s ? slotInfos(s)[i] : undefined;
   if (!s || !info || !playing) return;
@@ -773,7 +780,7 @@ function tryUninstall(): void {
   if (!s || !t) return;
   if (uninstallInfo(t).confirm && firstPress('uninstall', t.id)) return;
   armed = null;
-  restSlots();
+  restSlots('tp-uninstall');
   send({ t: 'uninstall', id: t.id });
   audio.play('uninstall');
   apply({ t: 'deselect' });
@@ -798,7 +805,7 @@ $('tower-panel').addEventListener('keydown', (ev) => {
   if (ev.repeat && ev.key === 'Enter') ev.preventDefault();
 });
 $('tp-close').addEventListener('click', () => {
-  restSlots();
+  restSlots('tp-close');
   apply({ t: 'deselect' });
 });
 $('btn-wave').addEventListener('click', () => tryStartWave());
@@ -1130,7 +1137,8 @@ window.addEventListener('online', () => {
 /** 서버가 알려 준 지금 판의 package.json 을 고르는 칸에도 (이어 하기로 다른 덱의 판을 이어 가는 때 등. 고치는 중에는 건드리지 않는다) */
 function syncDeck(deck: readonly TowerId[]): void {
   net.useDeck(deck);
-  if (titleAgain || !isDeck(deck)) return;
+  // 결과 화면에서는 다음 판에 쓰려고 고친 것을 둔다: 끊겼다 붙으면 서버는 끝난 판 대신 새 판을 옛 덱으로 만든다
+  if (titleAgain || !isDeck(deck) || !$('screen-result').classList.contains('hidden')) return;
   const a = sortDeck(deck).join(',');
   if (a === deckPick.value.join(',')) return;
   deckPick.set(deck);
@@ -1160,7 +1168,9 @@ net.onMessage = (m: ServerMsg) => {
     case 'state': {
       const snap = checkSnapshot(m);
       if (!snap) return;
+      const had = view.events.length;
       view.push(snap, now);
+      settleAsked(view.events.slice(had));
       warmSpots(view.map);
       // 이어 하기에 실패해 새 판을 만들게 되면 하던 판의 맵 · package.json 으로 (타이틀에서 고른 값이 아니라)
       if (snap.map) net.useMap(snap.map);

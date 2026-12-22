@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { DECK_TOWER_IDS, TOWERS } from '@code-freeze/shared';
-import { SIZES, open, play } from './harness';
+import { SIZES, open, play, settle, until } from './harness';
 
 const PHONES = [[320, 568], [360, 740], [390, 844], [412, 915], [844, 390]] as const;
 
@@ -61,5 +61,25 @@ describe('타이틀', { concurrency: 3 }, () => {
       await page.waitForSelector('#screen-title', { state: 'hidden' });
       await close();
     }
+  });
+
+  test('결과 화면에서 고친 package.json 은 연결이 끊겼다 붙어도 그대로다', async () => {
+    const p = await play([390, 844]);
+    p.game.handle({ t: 'retire' });
+    p.game.tick();
+    await p.page.waitForSelector('#screen-result:not(.hidden)');
+    await p.page.click('#btn-deck');
+    for (const id of ['log', 'bounty'] as const) await p.page.click(`#deck-pick [aria-label="${TOWERS[id].name}"]`);
+    await p.page.click('#btn-title-back');
+    // 진짜 서버는 끝난 판을 지켜 두지 않는다: 다시 붙으면 새 판이 된다
+    await p.drop(true);
+    p.reconnect();
+    await p.page.waitForSelector('#net-text', { state: 'hidden' });
+    await until('새 판', () => p.game.state.deck.includes('log'));
+    await settle(200);
+    await p.page.click('#btn-retry');
+    await until('고친 덱으로', () => p.game.state.deck.includes('bounty') && !p.game.state.deck.includes('log'));
+    await p.close();
+    assert.deepEqual(p.errors, []);
   });
 });

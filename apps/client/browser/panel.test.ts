@@ -173,6 +173,22 @@ describe('도구 패널', { concurrency: 3 }, () => {
       await settle(150);
     }
     await until('★1 도박 여섯 번', () => s.audits === 6);
+    // 두 결과가 누름 사이에 함께 와도 (안 붙음 → 붙음, ★2 → ★3) 다 센다: 답이 다 온 뒤에는 바로 걸린다
+    put(s, [['log', 1]]);
+    await sync();
+    await page.waitForFunction(() => document.getElementById('tower-panel')!.classList.contains('is-away'));
+    await pick(page, 0);
+    let roll = 0;
+    (game as unknown as { rng: (k: number) => number }).rng = (k) => (k === 100 ? (roll++ === 0 ? 99 : 0) : 0);
+    await page.keyboard.press('a');
+    await settle(200);
+    await page.keyboard.press('a');
+    await until('둘 다', () => s.audits === 8);
+    assert.equal(s.towers[0]!.level, 2);
+    await settle(700);
+    await page.keyboard.press('a');
+    await until('바로 걸린다', () => s.audits === 9, 1500);
+    (game as unknown as { rng: (k: number) => number }).rng = (k) => (k === 100 ? 99 : n++ % k);
     // 서버가 첫 도박을 받지 않은 것처럼 (그사이 SP 를 다른 데 쓴 때 등)
     put(s, [['log', 2]]);
     await sync();
@@ -185,10 +201,10 @@ describe('도구 패널', { concurrency: 3 }, () => {
     await settle(800);
     await page.keyboard.press('a');
     await settle(800);
-    assert.deepEqual([lost, s.audits], [1, 6], '답을 기다리는 동안은 보내지 않는다');
+    assert.deepEqual([lost, s.audits], [1, 9], '답을 기다리는 동안은 보내지 않는다');
     await settle(3800);
     await page.keyboard.press('a');
-    await until('다시 걸린다', () => s.audits === 7);
+    await until('다시 걸린다', () => s.audits === 10);
     // SP 가 모자라면 기다리는 중이어도 까닭을 말한다
     s.money = 0;
     await sync();
@@ -214,7 +230,11 @@ describe('도구 패널', { concurrency: 3 }, () => {
         await page.waitForSelector('#tower-panel.is-away', { state: 'attached' });
         await settle(500);
         assert.deepEqual(s.ups, [0, 0, 0, 0, 0], `${size.join('x')} ${id}`);
-        // 잠깐 뒤에는 눌린다
+        // 막는 것은 겹치는 칸뿐이다: 닫자마자 다른 칸은 바로 눌린다
+        put(s, [['log', 0]]);
+        await sync();
+        await pick(page, 0);
+        await page.mouse.click(x, y);
         await page.click('.slot');
         await until('npm update', () => s.ups[0] === 1);
         await close();
