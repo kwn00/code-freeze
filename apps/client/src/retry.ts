@@ -10,6 +10,8 @@ export const WAKE_RETRY_MS = 2_000;
 /** 이만큼 답이 없으면 깨는 중이 아니라고 보고 사이를 늘린다 */
 export const WAKE_FOR_MS = 90_000;
 const MAX_WAIT_MS = 10_000;
+/** 요청 하나가 이만큼 답이 없으면 그만두고 다시 (망이 바뀌어 멎은 요청을 붙들고 있지 않게. 깨는 중인 서버는 15초쯤 붙들었다가 답하기도 한다) */
+export const REQUEST_CUT_MS = 30_000;
 
 /** 다음 시도까지 기다릴 시간. n: 이어서 실패한 횟수(0부터), waited: 붙지 못한 채 지난 시간, silent: 서버가 아예 답하지 않았다 */
 export function retryWait(n: number, waited: number, silent: boolean): number {
@@ -17,7 +19,7 @@ export function retryWait(n: number, waited: number, silent: boolean): number {
   return silent && waited < WAKE_FOR_MS ? Math.min(grow, WAKE_RETRY_MS) : grow;
 }
 
-/** 우리 서버가 아니라 앞단(Render)이 대신 답한 것: 서버가 자고 있거나 다시 뜨는 중이다. 우리 서버의 오류는 늘 JSON 이다 */
+/** 우리 서버가 아니라 앞단(Render · Cloudflare)이 대신 답한 오류(502 · 503 · 52x): 서버가 자고 있거나 다시 뜨는 중이다. 우리 서버의 오류는 늘 JSON 이다 */
 export function isSilent(res: { status: number; headers: { get(name: string): string | null } }): boolean {
-  return res.status >= 502 && res.status <= 504 && !(res.headers.get('content-type') ?? '').includes('json');
+  return res.status >= 500 && !(res.headers.get('content-type') ?? '').includes('json');
 }

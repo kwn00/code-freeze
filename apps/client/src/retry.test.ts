@@ -30,12 +30,12 @@ test('서버가 거절한 것(429 등)은 사이를 늘린다', () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 60].map((n) => retryWait(n, 0, false)), [500, 1000, 2000, 4000, 8000, 10_000, 10_000]);
 });
 
-test('깨는 중인지: 앞단이 대신 답한 502~504 만. 우리 서버의 오류(JSON)와 다른 상태는 아니다', () => {
+test('깨는 중인지: 앞단이 대신 답한 5xx 만. 우리 서버의 오류(JSON)와 다른 상태는 아니다', () => {
   const res = (status: number, type: string | null) => ({ status, headers: { get: () => type } });
-  for (const s of [502, 503, 504]) {
+  for (const s of [502, 503, 504, 522]) {
     assert.equal(isSilent(res(s, 'text/html; charset=utf-8')), true);
     assert.equal(isSilent(res(s, null)), true);
     assert.equal(isSilent(res(s, 'application/json')), false);
   }
-  for (const s of [200, 403, 429, 500]) assert.equal(isSilent(res(s, 'text/html')), false);
+  for (const s of [200, 403, 404, 429]) assert.equal(isSilent(res(s, 'text/html')), false);
 });

@@ -26,7 +26,7 @@ import {
   type MapId,
   type TowerId,
 } from '@code-freeze/shared';
-import { WAKE_FOR_MS, WAKE_RETRY_MS, isSilent } from './retry';
+import { REQUEST_CUT_MS, WAKE_FOR_MS, WAKE_RETRY_MS, isSilent } from './retry';
 import { towerColor } from './art';
 import { mapThumb } from './maps';
 import { bake } from './sprites';
@@ -289,10 +289,17 @@ async function ask(url: string, signal: AbortSignal): Promise<Response> {
   const from = performance.now();
   for (;;) {
     let res: Response | null = null;
+    const cut = new AbortController();
+    const stop = (): void => cut.abort();
+    const timer = window.setTimeout(stop, REQUEST_CUT_MS);
+    signal.addEventListener('abort', stop);
     try {
-      res = await fetch(url, { signal });
+      res = await fetch(url, { signal: cut.signal });
     } catch (err) {
       if (signal.aborted) throw err;
+    } finally {
+      window.clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
     }
     if (res && !isSilent(res)) return res;
     if (!navigator.onLine || performance.now() - from >= WAKE_FOR_MS) throw new Error('순위표를 불러오지 못했어요.');
@@ -320,6 +327,8 @@ export class Leaderboard {
   private showShort = false;
   /** 마지막으로 그린 순위표 (짧은 판을 펼치고 접을 때 다시 받지 않고 그린다) */
   private shownData: LeaderboardResponse | null = null;
+  /** 그린 것이 저장된 기록을 기다리다 그만둔 것인지 (다시 그릴 때도 같은 글이 나오게) */
+  private shownLate = false;
   private readonly viewBtns = document.getElementById('board-views') as HTMLElement;
   /** 보고 있는 시즌 (null = 지금 시즌) */
   private season: number | null = null;
@@ -421,6 +430,7 @@ export class Leaderboard {
     if (!again) {
       this.note.classList.add('hidden');
       this.body.setAttribute('aria-busy', 'true');
+      if (this.body.contains(document.activeElement)) this.body.focus({ preventScroll: true }); // 누른 '다시 시도' 가 사라져도 Esc 로 닫히게
       this.body.replaceChildren(node('p', 'board__msg', '불러오는 중… 서버가 잠들어 있었다면 20초쯤 걸릴 수 있어요.'));
     }
     try {
@@ -440,11 +450,11 @@ export class Leaderboard {
           if (seq === this.seq) void this.load(true, again + 1);
         }, LOADING_RETRY_MS);
       const late = data.loading && again >= LOADING_TRIES;
-      if (!again || !data.loading || late) this.render(data, late);
+      if (!again || !data.loading || late) this.render(data, late, again > 0);
     } catch (err) {
       if (seq !== this.seq) return;
       // 보던 것은 남기고, 더 기다리지 않는다는 것만 알린다
-      if (again && this.shownData) return this.render(this.shownData, true);
+      if (again && this.shownData) return this.render(this.shownData, true, true);
       const msg = err instanceof Error && err.name !== 'AbortError' && err.message.endsWith('.') ? err.message : '순위표를 불러오지 못했어요.';
       const retry = node('button', 'btn board__retry', '↻ 다시 시도');
       retry.type = 'button';
@@ -505,12 +515,27 @@ export class Leaderboard {
 
   private select(season: number): void {
     this.season = season === this.current ? null : season;
-    void this.load(false).then(() => (this.tabs.querySelector('.tab--on') as HTMLElement | null)?.focus({ preventScroll: true }));
+    void this.load(false); // 누른 탭의 초점은 render 가 새 탭으로 옮긴다
   }
 
-  /** late: 저장된 기록을 기다리다 그만두었다 (DB 가 오래 답하지 않는다) */
-  private render(data: LeaderboardResponse, late = false): void {
+  /**
+   * late: 저장된 기록을 기다리다 그만두었다 (DB 가 오래 답하지 않는다).
+   * keep: 사람이 누른 것이 아니라 저절로 다시 그린다 (굴린 자리를 지킨다)
+   */
+  private render(data: LeaderboardResponse, late = false, keep = false): void {
     this.shownData = data;
+    this.shownLate = late;
+    // 탭 · 보기 · 펼치기 버튼은 새로 만든다: 초점이 거기 있었으면 새것으로 옮긴다 (잃으면 Esc 로 닫히지 않는다)
+    const box = [this.tabs, this.viewBtns, this.body].find((e) => e !== document.activeElement && e.contains(document.activeElement));
+    const top = keep ? this.body.scrollTop : 0;
+    const mine = this.paint(data, late);
+    this.body.scrollTop = top;
+    if (!top) mine?.scrollIntoView({ block: 'nearest' });
+    if (box) (box.querySelector<HTMLElement>('.tab--on, .chip--on, .board__short') ?? this.body).focus({ preventScroll: true });
+  }
+
+  /** 받은 순위표를 그린다. 방금 한 판의 줄이 있으면 돌려준다 */
+  private paint(data: LeaderboardResponse, late: boolean): HTMLElement | null {
     this.body.removeAttribute('aria-busy');
     this.renderTabs(data);
     this.renderViews(data);
@@ -529,7 +554,7 @@ export class Leaderboard {
     this.note.textContent = note;
     if (data.entries.length === 0) {
       this.body.replaceChildren(node('p', 'board__msg', emptyText(data, late)));
-      return;
+      return null;
     }
     const mineRank = mineRankOn(this.mine, data);
     const { shown, hidden } = visibleEntries(data.entries, data.view, this.showShort, mineRank);
@@ -573,13 +598,11 @@ export class Leaderboard {
       b.setAttribute('aria-expanded', String(this.showShort));
       b.addEventListener('click', () => {
         this.showShort = !this.showShort;
-        if (this.shownData) this.render(this.shownData);
-        (this.body.querySelector('.board__short') as HTMLElement | null)?.focus();
+        if (this.shownData) this.render(this.shownData, this.shownLate);
       });
       this.body.append(b);
     }
     this.body.append(node('p', 'board__legend', legendText(seen)));
-    this.body.scrollTop = 0;
-    mineRow?.scrollIntoView({ block: 'nearest' });
+    return mineRow;
   }
 }

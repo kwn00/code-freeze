@@ -4,11 +4,9 @@
  * 서버가 보낸 값은 protocol.ts 의 모양대로 왔다고 믿지 않고, 화면에 쓰기 전에 main.ts 에서 확인한다.
  */
 import { DEFAULT_DECK, DEFAULT_MAP, PROTOCOL_VERSION, deckIndexOf, type ClientMsg, type MapId, type ServerMsg, type TowerId } from '@code-freeze/shared';
-import { isSilent, retryWait } from './retry';
+import { REQUEST_CUT_MS, isSilent, retryWait } from './retry';
 
 const RESUME_KEY = 'cf-resume';
-/** 세션 요청이 이만큼 답이 없으면 그만두고 다시 (망이 바뀌어 멎은 요청을 붙들고 있지 않게. 깨는 중인 서버는 15초쯤 붙들었다가 답하기도 한다) */
-const SESSION_TIMEOUT_MS = 30_000;
 /** 다시 붙지 않는 오류 (사용자가 새로고침하거나 다른 창에서 하는 중) */
 const FATAL = new Set(['version_mismatch', 'replaced', 'server_full', 'bad_message', 'rate_limited']);
 
@@ -25,6 +23,8 @@ function storage(): Storage | null {
 export class Net {
   private ws: WebSocket | null = null;
   private retry = 0;
+  /** 마지막 실패가 서버가 답하지 않은 것이었나 */
+  private silent = false;
   private stopped = false;
   private timer = 0;
   private name = '';
@@ -115,7 +115,7 @@ export class Net {
     /** 서버가 아예 답하지 않았다 (자고 있거나 다시 뜨는 중, 또는 통신 문제) */
     let silent = true;
     const cut = new AbortController();
-    const timer = window.setTimeout(() => cut.abort(), SESSION_TIMEOUT_MS);
+    const timer = window.setTimeout(() => cut.abort(), REQUEST_CUT_MS);
     try {
       const res = await fetch('/api/session', { method: 'POST', signal: cut.signal });
       silent = isSilent(res);
@@ -131,6 +131,14 @@ export class Net {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${proto}//${location.host}/ws`);
     this.ws = ws;
+    // 붙다가 멎으면 끊고 다시 (요청과 같다)
+    const stuck = window.setTimeout(() => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      ws.onmessage = null;
+      ws.close();
+      this.later(true);
+    }, REQUEST_CUT_MS);
     ws.onopen = () => {
       const resume = this.resumeKey;
       const hello: ClientMsg = { t: 'hello', v: PROTOCOL_VERSION, token, name: this.name, ...(resume ? { resume } : { map: this.map, deck: deckIndexOf(this.deck) }) };
@@ -145,6 +153,7 @@ export class Net {
         return;
       }
       if (m.t === 'welcome') {
+        window.clearTimeout(stuck);
         this.retry = 0;
         this.resumeKey = typeof m.resume === 'string' ? m.resume : null;
         this.status('online');
@@ -162,6 +171,7 @@ export class Net {
       this.onMessage(m);
     };
     ws.onclose = () => {
+      window.clearTimeout(stuck);
       if (this.ws !== ws) return;
       this.ws = null;
       if (!this.stopped) this.later();
@@ -171,6 +181,9 @@ export class Net {
   private later(silent = false): void {
     if (this.stopped) return;
     this.status('connecting');
+    // 깨는 동안 센 횟수로 거절당한 것까지 오래 기다리지 않게: 서버가 답하기 시작하면 처음부터 센다
+    if (!silent && this.silent) this.retry = 0;
+    this.silent = silent;
     const wait = retryWait(this.retry++, this.waited, silent);
     window.clearTimeout(this.timer);
     this.waiting = true;

@@ -4,7 +4,7 @@ import { describe, test } from 'node:test';
 import type { Page } from 'playwright-core';
 import { open, settle, until } from './harness';
 
-const BOARD = (loading: boolean, entries: unknown[]): string => JSON.stringify({ season: 4, map: 'main', view: 'best', current: 4, seasons: [4], persistent: true, loading, entries });
+const BOARD = (loading: boolean, entries: unknown[]): string => JSON.stringify({ season: 4, map: 'main', view: 'best', current: 4, seasons: [3, 4], persistent: true, loading, entries });
 const ROW = { rank: 1, name: '버그헌터', cleared: 24, lives: 5, kills: 300, won: false, endedAt: 1, towers: [[0, 2]], version: '4.2.0' };
 
 const shows = async (page: Page, sel: string, text: string): Promise<void> => void (await page.waitForFunction(([q, t]) => document.querySelector(q!)!.textContent!.includes(t!), [sel, text]));
@@ -79,6 +79,148 @@ describe('잠든 서버', { concurrency: 4 }, () => {
     await o.page.click('.board__retry');
     await shows(o.page, '#board-body', '요청이 너무 많아요');
     assert.equal(n, 3);
+    await o.close();
+    assert.deepEqual(o.errors, []);
+  });
+
+  test('깬 뒤 첫 WebSocket 이 한 번 실패해도 10초를 더 기다리지 않는다', async () => {
+    const o = await open([360, 740], { sockets: (n) => (n === 0 ? 'close' : 'ok') });
+    o.sleep();
+    await o.page.click('#btn-start');
+    await settle(8000); // 그사이 여러 번 실패를 셌다
+    const at = Date.now();
+    o.reconnect();
+    await o.page.waitForFunction(() => document.getElementById('money')!.textContent === '200');
+    assert.ok(Date.now() - at < 4000, `켜진 뒤 ${Date.now() - at}ms`);
+    await o.close();
+    assert.deepEqual(o.errors, []);
+  });
+
+  test('멎은 요청은 30초 뒤 그만두고 다시: 세션 요청, WebSocket', async () => {
+    const o = await open([360, 740], { clock: true, sockets: (n) => (n === 0 ? 'hold' : 'ok') });
+    let asked = 0;
+    await o.page.route('**/api/session', (r) => (asked++ === 0 ? undefined : r.fallback())); // 첫 요청에는 끝내 답하지 않는다
+    await o.page.click('#btn-start');
+    await until('첫 요청', () => asked === 1);
+    await o.page.clock.fastForward(29_000);
+    assert.equal(asked, 1);
+    await o.page.clock.fastForward(2_000);
+    await until('둘째 요청', () => asked === 2);
+    // 둘째는 답을 받았지만 WebSocket 이 멎었다
+    await settle(200);
+    await o.page.clock.fastForward(31_000);
+    await until('셋째 요청', () => asked === 3);
+    await o.page.waitForFunction(() => document.getElementById('money')!.textContent === '200');
+    // 붙은 뒤에는 끊지 않는다 (하던 판이 30초마다 끊기면 안 된다)
+    await o.page.clock.fastForward(35_000);
+    await settle(100);
+    await o.page.clock.fastForward(3_000);
+    await settle(100);
+    assert.equal(asked, 3);
+    assert.equal(await o.page.locator('#net-text').isVisible(), false);
+    await o.close();
+    assert.deepEqual(o.errors, []);
+  });
+
+  test('순위표가 스스로 바뀌어도 초점과 굴린 자리를 지키고 Esc 로 닫힌다. 끝내 못 불러오면 그만 묻는다', async () => {
+    const o = await open([360, 740], { clock: true });
+    const { page } = o;
+    const rows = Array.from({ length: 40 }, (_, k) => ({ ...ROW, rank: k + 1, name: `개발자${k}`, cleared: k < 30 ? 24 : 2 }));
+    let n = 0;
+    let loading = (k: number): boolean => k < 3;
+    await page.route('**/api/leaderboard?*', (r) => r.fulfill({ contentType: 'application/json', body: BOARD(loading(++n), rows).replace('"view":"best"', `"view":"${new URL(r.request().url()).searchParams.get('view')}"`) }));
+    const poll = async (k: number): Promise<void> => {
+      await page.clock.fastForward(3_100);
+      await until(`${k}번째`, () => n === k);
+      await settle(60);
+    };
+    const focused = (): Promise<string> => page.evaluate(() => `${document.activeElement!.className}|${document.activeElement!.id}`);
+    for (const box of ['#board-tabs .tab--on', '#board-views .chip--on']) {
+      n = 0;
+      await page.evaluate(() => document.getElementById('btn-board')!.click());
+      await page.waitForSelector('#board-body .row');
+      await page.focus(box);
+      await page.evaluate(() => (document.getElementById('board-body')!.scrollTop = 300));
+      await poll(2);
+      await poll(3);
+      assert.equal(await page.locator('#board-note').isVisible(), false, '다 불러왔다');
+      assert.match(await focused(), /--on/, box);
+      assert.equal(await page.evaluate(() => document.getElementById('board-body')!.scrollTop), 300);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#screen-board').isVisible(), false, `${box}: Esc`);
+      await page.clock.fastForward(31_000); // 보관해 둔 것이 낡게
+    }
+    // 불러오는 중에 닫으면 더 묻지 않는다
+    loading = () => true;
+    n = 0;
+    await page.click('#btn-board');
+    await until('물음', () => n === 1);
+    await settle(60);
+    await page.click('#btn-board-close');
+    await page.clock.fastForward(10_000);
+    assert.equal(n, 1);
+    // DB 가 오래 죽어 있으면 1분쯤 뒤에 그만둔다. 짧은 판을 펼쳐도 같은 글
+    n = 0;
+    await page.click('#btn-board');
+    await until('물음', () => n === 1);
+    await page.click('#board-views .chip:not(.chip--on)');
+    await until('보기 바꿈', () => n === 2);
+    await settle(60);
+    for (let k = 3; k <= 22; k++) await poll(k);
+    await shows(page, '#board-note', '아직 불러오지 못했어요');
+    await page.clock.fastForward(20_000);
+    assert.equal(n, 22);
+    await page.click('.board__short');
+    await shows(page, '#board-note', '아직 불러오지 못했어요');
+    assert.match(await focused(), /board__short/);
+    await o.close();
+    assert.deepEqual(o.errors, []);
+  });
+
+  test('순위표: 90초 동안 답이 없거나 요청이 멎으면 다시 시도 버튼을, 눌러도 Esc 로 닫힌다', async () => {
+    const o = await open([360, 740], { clock: true });
+    const { page } = o;
+    let n = 0;
+    let hang = false;
+    await page.route('**/api/leaderboard?*', (r) => (n++, hang ? undefined : r.fulfill({ status: 502, contentType: 'text/html', body: '' })));
+    await page.click('#btn-board');
+    for (let k = 1; k <= 45; k++) {
+      await until(`${k}번째`, () => n >= k);
+      await settle(15);
+      await page.clock.fastForward(2_050);
+    }
+    await page.waitForSelector('.board__retry');
+    hang = true;
+    n = 0;
+    await page.click('.board__retry');
+    for (let k = 1; k <= 3; k++) {
+      await until(`멎은 ${k}번째`, () => n === k);
+      await page.clock.fastForward(30_100);
+      await settle(30);
+      await page.clock.fastForward(2_050);
+    }
+    await page.waitForSelector('.board__retry');
+    await page.focus('.board__retry');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.board__retry', { state: 'detached' });
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#screen-board').isVisible(), false);
+    await o.close();
+    assert.deepEqual(o.errors, []);
+  });
+
+  test('순위표: 자는 서버를 기다리다 다른 것을 골라도, 초점을 옛 탭으로 도로 가져가지 않는다', async () => {
+    const o = await open([360, 740]);
+    const { page } = o;
+    let silent = false;
+    await page.route('**/api/leaderboard?*', (r) => (silent ? r.fulfill({ status: 502, contentType: 'text/html', body: '' }) : r.fulfill({ contentType: 'application/json', body: BOARD(false, [ROW]) })));
+    await page.click('#btn-board');
+    await page.waitForSelector('#board-body .row');
+    silent = true;
+    await page.click('#board-tabs .tab:not(.tab--on)');
+    await page.click('#board-maps .chip--map:not(.chip--on)');
+    await settle(2600);
+    assert.match(await page.evaluate(() => document.activeElement!.className), /chip--map/);
     await o.close();
     assert.deepEqual(o.errors, []);
   });

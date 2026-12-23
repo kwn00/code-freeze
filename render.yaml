@@ -16,6 +16,7 @@ services:
     # npm 을 거치지 않고 node 를 직접 띄운다: 배포·재시작 때의 SIGTERM 을 node 가 직접 받아 남은 기록을 마저 쓰고 끝낸다.
     # 빌드 때 묶어 둔 파일로 켠다 (4.2.1): 깰 때마다 TypeScript 를 바꾸지 않아 0.1 CPU 에서 몇 초 빨리 켜진다. CI 의 test:start 가 이 줄을 그대로 돌려 본다.
     # 예전 명령(node --import tsx src/index.ts)으로도 켜진다: 이 줄이 저절로 반영되지 않으면 대시보드의 Settings → Start Command 에서 바꾼다.
+    # 그때는 4.2.1 이 배포된 뒤에 바꾸고, 4.2.0 이전으로 되돌리기 전에 예전 명령으로 돌려놓는다 (예전 빌드에는 묶은 파일이 없다).
     startCommand: cd apps/server && NODE_ENV=production exec node --enable-source-maps dist/index.mjs
     healthCheckPath: /healthz
     autoDeployTrigger: commit

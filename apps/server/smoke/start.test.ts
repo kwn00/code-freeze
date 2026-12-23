@@ -40,7 +40,7 @@ interface Health {
 
 async function up(base: string, child: ChildProcess, log: () => string, ok: (h: Health) => boolean): Promise<Health> {
   for (let i = 0; i < 300; i++) {
-    assert.equal(child.exitCode, null, `켜지다가 끝났다:\n${log()}`);
+    assert.ok(child.exitCode === null && child.signalCode === null, `켜지다가 끝났다:\n${log()}`);
     try {
       const h = (await (await fetch(`${base}/healthz`)).json()) as Health;
       if (ok(h)) return h;
@@ -53,7 +53,7 @@ async function up(base: string, child: ChildProcess, log: () => string, ok: (h: 
 }
 
 for (const [name, cmd] of [['render.yaml 의 startCommand', START], ['예전 명령 (tsx)', OLD]] as const) {
-  test(`${name}: 켜지고, 화면 · 순위표 · 판이 되고, SIGTERM 에 깨끗이 끝난다`, { timeout: 60_000 }, async () => {
+  test(`${name}: 켜지고, 화면 · 순위표 · 판이 되고, SIGTERM 에 깨끗이 끝난다`, { timeout: 60_000 }, async (t) => {
     assert.ok(existsSync(path.join(ROOT, 'apps/server/dist/index.mjs')) && existsSync(path.join(ROOT, 'apps/client/dist/index.html')), '먼저 npm run build');
     const port = await freePort();
     const base = `http://127.0.0.1:${port}`;
@@ -61,60 +61,58 @@ for (const [name, cmd] of [['render.yaml 의 startCommand', START], ['예전 명
     delete env.NODE_ENV; // 명령이 스스로 정한다
     // Render 처럼 저장소 맨 위에서 셸로. exec 라서 SIGTERM 을 node 가 직접 받는다
     const child = spawn('bash', ['-c', cmd], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    // 시간이 다 돼 멈춘 때에도 (그때는 finally 가 돌지 않는다) 서버를 남기지 않는다
+    t.after(() => void child.kill('SIGKILL'));
     let out = '';
     child.stdout!.on('data', (d) => (out += String(d)));
     child.stderr!.on('data', (d) => (out += String(d)));
-    try {
-      const h = await up(base, child, () => out, () => true);
-      assert.equal(h.version, APP_VERSION);
-      assert.ok(Number.isInteger(h.bootMs) && h.bootMs > 0 && h.bootMs < 30_000, `bootMs ${h.bootMs}`);
-      if (DB) await up(base, child, () => out, (x) => x.db === 'ok');
-      else assert.equal(h.db, 'memory');
+    const h = await up(base, child, () => out, () => true);
+    assert.equal(h.version, APP_VERSION);
+    assert.ok(Number.isInteger(h.bootMs) && h.bootMs > 0 && h.bootMs < 30_000, `bootMs ${h.bootMs}`);
+    if (DB) await up(base, child, () => out, (x) => x.db === 'ok');
+    else assert.equal(h.db, 'memory');
 
-      // 화면: 묶은 파일의 자리에서 apps/client/dist 를 찾는다
-      const page = await fetch(base);
-      assert.equal(page.status, 200);
-      assert.match(page.headers.get('content-type') ?? '', /^text\/html/);
-      assert.match(page.headers.get('content-security-policy') ?? '', /default-src 'self'/);
-      const html = await page.text();
-      const js = /src="(\/assets\/[^"]+\.js)"/.exec(html);
-      assert.ok(js, '화면의 스크립트');
-      const asset = await fetch(base + js[1]!);
-      assert.equal(asset.status, 200);
-      assert.match(asset.headers.get('content-type') ?? '', /javascript/);
-      await asset.arrayBuffer();
+    // 화면: 묶은 파일의 자리에서 apps/client/dist 를 찾는다
+    const page = await fetch(base);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-type') ?? '', /^text\/html/);
+    assert.match(page.headers.get('content-security-policy') ?? '', /default-src 'self'/);
+    const html = await page.text();
+    const js = /src="(\/assets\/[^"]+\.js)"/.exec(html);
+    assert.ok(js, '화면의 스크립트');
+    const asset = await fetch(base + js[1]!);
+    assert.equal(asset.status, 200);
+    assert.match(asset.headers.get('content-type') ?? '', /javascript/);
+    await asset.arrayBuffer();
 
-      const board = (await (await fetch(`${base}/api/leaderboard?map=main`)).json()) as { entries: unknown };
-      assert.ok(Array.isArray(board.entries));
+    const board = (await (await fetch(`${base}/api/leaderboard?map=main`)).json()) as { entries: unknown };
+    assert.ok(Array.isArray(board.entries));
 
-      // 판: 세션 → WebSocket → 상태
-      const session = await fetch(`${base}/api/session`, { method: 'POST', headers: { Origin: base } });
-      const { token } = (await session.json()) as { token: string };
-      const ws = new WebSocket(`${base.replace('http', 'ws')}/ws`, { origin: base });
-      const got = new Set<string>();
-      const state = new Promise<void>((ok, no) => {
-        ws.on('message', (d) => {
-          const m = JSON.parse(String(d)) as ServerMsg;
-          got.add(m.t);
-          if (m.t === 'state') ok();
-          if (m.t === 'error') no(new Error(m.message));
-        });
-        ws.on('error', no);
+    // 판: 세션 → WebSocket → 상태
+    const session = await fetch(`${base}/api/session`, { method: 'POST', headers: { Origin: base } });
+    const { token } = (await session.json()) as { token: string };
+    const ws = new WebSocket(`${base.replace('http', 'ws')}/ws`, { origin: base });
+    const got = new Set<string>();
+    const state = new Promise<void>((ok, no) => {
+      ws.on('message', (d) => {
+        const m = JSON.parse(String(d)) as ServerMsg;
+        got.add(m.t);
+        if (m.t === 'state') ok();
+        if (m.t === 'error') no(new Error(m.message));
       });
-      await once(ws, 'open');
-      ws.send(JSON.stringify({ t: 'hello', v: PROTOCOL_VERSION, token, name: 'smoke' }));
-      await state;
-      assert.ok(got.has('welcome'));
+      ws.on('error', no);
+    });
+    await once(ws, 'open');
+    ws.send(JSON.stringify({ t: 'hello', v: PROTOCOL_VERSION, token, name: 'smoke' }));
+    await state;
+    assert.ok(got.has('welcome'));
 
-      // 배포 · 잠들 때: 판이 도는 중에도 스스로 정리하고 끝낸다
-      const closed = once(ws, 'close') as Promise<[number]>;
-      const exit = once(child, 'exit') as Promise<[number | null, string | null]>;
-      child.kill('SIGTERM');
-      assert.equal((await closed)[0], 1012);
-      assert.deepEqual(await exit, [0, null], out);
-    } finally {
-      if (child.exitCode === null) child.kill('SIGKILL');
-    }
+    // 배포 · 잠들 때: 판이 도는 중에도 스스로 정리하고 끝낸다
+    const closed = once(ws, 'close') as Promise<[number]>;
+    const exit = once(child, 'exit') as Promise<[number | null, string | null]>;
+    child.kill('SIGTERM');
+    assert.equal((await closed)[0], 1012);
+    assert.deepEqual(await exit, [0, null], out);
   });
 }
 
