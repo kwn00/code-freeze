@@ -98,7 +98,7 @@
         </div>
         <div class="title__play">
         <div class="field field--map">
-          <span id="map-label">git checkout <small>맵 고르기</small></span>
+          <div class="field__head"><span id="map-label">git checkout <small>맵 고르기</small></span><button id="btn-daily" class="daily" type="button" aria-pressed="false" hidden>📅 오늘의 빌드</button></div>
           <div id="map-pick" class="map-pick" aria-labelledby="map-label"></div>
           <p id="map-info" class="map-info"></p>
         </div>
@@ -162,7 +162,7 @@
         </div>
         <div class="result__next">
         <div class="field field--map field--next">
-          <span id="map-label2">git checkout <small>다음 판의 맵</small></span>
+          <div class="field__head"><span id="map-label2">git checkout <small>다음 판의 맵</small></span><span id="result-daily" class="daily daily--done" hidden></span></div>
           <div id="map-pick2" class="map-pick map-pick--small" aria-labelledby="map-label2"></div>
           <p id="map-info2" class="map-info"></p>
         </div>

@@ -26,7 +26,7 @@ import {
   type MapId,
   type TowerId,
 } from '@code-freeze/shared';
-import { REQUEST_CUT_MS, WAKE_FOR_MS, WAKE_RETRY_MS, isSilent } from './retry';
+import { askServer } from './retry';
 import { towerColor } from './art';
 import { mapThumb } from './maps';
 import { bake } from './sprites';
@@ -284,29 +284,8 @@ function deckLine(deck: readonly number[], icon: TowerIcon): HTMLElement {
 const LOADING_RETRY_MS = 3_000;
 const LOADING_TRIES = 20;
 
-/** 서버가 답할 때까지 (깨는 중이면 2초마다 다시. 순위표를 닫거나 다른 것을 고르면 signal 로 그만둔다) */
-async function ask(url: string, signal: AbortSignal): Promise<Response> {
-  const from = performance.now();
-  for (;;) {
-    let res: Response | null = null;
-    const cut = new AbortController();
-    const stop = (): void => cut.abort();
-    const timer = window.setTimeout(stop, REQUEST_CUT_MS);
-    signal.addEventListener('abort', stop);
-    try {
-      res = await fetch(url, { signal: cut.signal });
-    } catch (err) {
-      if (signal.aborted) throw err;
-    } finally {
-      window.clearTimeout(timer);
-      signal.removeEventListener('abort', stop);
-    }
-    if (res && !isSilent(res)) return res;
-    if (!navigator.onLine || performance.now() - from >= WAKE_FOR_MS) throw new Error('순위표를 불러오지 못했어요.');
-    await new Promise((r) => setTimeout(r, WAKE_RETRY_MS));
-    if (signal.aborted) throw new DOMException('closed', 'AbortError');
-  }
-}
+/** 화면에 그대로 보일 까닭 */
+class BoardError extends Error {}
 
 export class Leaderboard {
   private readonly root = document.getElementById('screen-board') as HTMLElement;
@@ -436,8 +415,8 @@ export class Leaderboard {
     try {
       const q = new URLSearchParams({ map, view: this.view });
       if (this.season !== null) q.set('season', String(this.season));
-      const res = await ask(`/api/leaderboard?${q}`, this.abort.signal);
-      if (res.status === 429) throw new Error('잠시 뒤에 다시 열어 주세요 (요청이 너무 많아요).');
+      const res = await askServer(`/api/leaderboard?${q}`, this.abort.signal);
+      if (res.status === 429) throw new BoardError('잠시 뒤에 다시 열어 주세요 (요청이 너무 많아요).');
       if (!res.ok) throw new Error('순위표를 불러오지 못했어요.');
       const data = checkBoard(await res.json(), map);
       if (seq !== this.seq) return; // 그 사이 닫았다
@@ -455,7 +434,7 @@ export class Leaderboard {
       if (seq !== this.seq) return;
       // 보던 것은 남기고, 더 기다리지 않는다는 것만 알린다
       if (again && this.shownData) return this.render(this.shownData, true, true);
-      const msg = err instanceof Error && err.name !== 'AbortError' && err.message.endsWith('.') ? err.message : '순위표를 불러오지 못했어요.';
+      const msg = err instanceof BoardError ? err.message : '순위표를 불러오지 못했어요.';
       const retry = node('button', 'btn board__retry', '↻ 다시 시도');
       retry.type = 'button';
       retry.addEventListener('click', () => void this.load(true));

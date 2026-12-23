@@ -1362,6 +1362,7 @@ body {
   padding: var(--px);
 }
 .map-pick__opt {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1381,9 +1382,60 @@ body {
 .map-pick__opt:active {
   transform: translateY(1px);
 }
+/* 맵마다 내 최고 스프린트 (4.3.0): 그림의 귀퉁이에. 30 부터 초록, 40 부터 노랑 */
+.map-pick__best {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 1px 3px;
+  font-size: 11px;
+  line-height: 1.1;
+  color: var(--muted);
+  background: var(--line);
+}
+.map-pick__best[hidden] {
+  display: none;
+}
+.map-pick__best.is-freeze {
+  color: var(--green);
+}
+.map-pick__best.is-deploy {
+  color: var(--yellow);
+}
+/* 오늘의 빌드 (4.3.0): 맵 고르기 제목 줄의 오른쪽. 줄의 높이는 그대로 두고 누르는 자리만 넓힌다 */
+.field__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.daily {
+  flex: none;
+  margin: -10px -8px;
+  padding: 10px 8px;
+  font: inherit;
+  color: var(--cyan);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.daily[hidden] {
+  display: none;
+}
+.daily[aria-pressed='true'] {
+  color: var(--yellow);
+}
+.daily--done {
+  color: var(--yellow);
+  cursor: default;
+}
+.daily:focus-visible {
+  outline: var(--px) solid var(--yellow);
+  outline-offset: -6px;
+}
 .map-pick__opt.is-on {
   /* 사이가 좁은 곳에서도 옆 칸이 테두리를 덮지 않게 */
-  position: relative;
   z-index: 1;
   color: var(--text);
   background: #3d4a3f;

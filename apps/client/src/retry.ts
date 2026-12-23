@@ -23,3 +23,27 @@ export function retryWait(n: number, waited: number, silent: boolean): number {
 export function isSilent(res: { status: number; headers: { get(name: string): string | null } }): boolean {
   return res.status >= 500 && !(res.headers.get('content-type') ?? '').includes('json');
 }
+
+/** 서버가 답할 때까지 묻는다: 깨는 중이면 2초마다 다시. 오래 답이 없거나 오프라인이면 오류, 그만두려면 signal */
+export async function askServer(url: string, signal: AbortSignal): Promise<Response> {
+  const from = performance.now();
+  for (;;) {
+    let res: Response | null = null;
+    const cut = new AbortController();
+    const stop = (): void => cut.abort();
+    const timer = window.setTimeout(stop, REQUEST_CUT_MS);
+    signal.addEventListener('abort', stop);
+    try {
+      res = await fetch(url, { signal: cut.signal });
+    } catch (err) {
+      if (signal.aborted) throw err;
+    } finally {
+      window.clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+    }
+    if (res && !isSilent(res)) return res;
+    if (!navigator.onLine || performance.now() - from >= WAKE_FOR_MS) throw new Error('서버가 답하지 않아요.');
+    await new Promise((r) => setTimeout(r, WAKE_RETRY_MS));
+    if (signal.aborted) throw new DOMException('closed', 'AbortError');
+  }
+}

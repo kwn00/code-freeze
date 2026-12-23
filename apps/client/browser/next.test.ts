@@ -334,7 +334,7 @@ describe('결과와 타이틀', { concurrency: 3 }, () => {
           if (new Set(btns.map((b) => Math.round(b.getBoundingClientRect().top))).size > 1) bad.push('두 줄');
           for (const b of btns) {
             b.click();
-            if (getComputedStyle(b).position === 'static') bad.push(`테두리가 옆 칸에 덮임: ${b.textContent}`);
+            if (getComputedStyle(b).zIndex !== '1') bad.push(`테두리가 옆 칸에 덮임: ${b.textContent}`);
             for (const e of document.querySelectorAll<HTMLElement>(`${q} .map-pick__name`)) {
               const r = document.createRange();
               r.selectNodeContents(e);

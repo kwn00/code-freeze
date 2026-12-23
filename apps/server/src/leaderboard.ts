@@ -193,6 +193,16 @@ export class Leaderboard {
     return this.ready ? (this.board(map).bests.get(name)?.cleared ?? null) : null;
   }
 
+  /** 이 닉네임이 맵마다 막은 가장 높은 스프린트 (4.3.0. 기록이 없는 맵은 빠진다) */
+  bestsOf(name: string): Partial<Record<MapId, number>> {
+    const out: Partial<Record<MapId, number>> = {};
+    for (const map of MAP_IDS) {
+      const n = this.topCleared(name, map);
+      if (n !== null) out[map] = n;
+    }
+    return out;
+  }
+
   private bestList(b: Board): RunRecord[] {
     return [...b.bests.values()].sort(compareRuns).slice(0, BOARD_SIZE);
   }

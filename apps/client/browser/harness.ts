@@ -98,7 +98,7 @@ function flush(g: Game): void {
 
 /** 타이틀 화면까지 */
 export async function open(size: Size, opts: Options = {}): Promise<Omit<Session, 'game'> & { game: () => Game | null; sessions: () => number; sleep: () => void }> {
-  const ctx = await browser.newContext({ viewport: { width: size[0], height: size[1] }, hasTouch: opts.touch === true });
+  const ctx = await browser.newContext({ viewport: { width: size[0], height: size[1] }, hasTouch: opts.touch === true, serviceWorkers: 'block' });
   const page = await ctx.newPage();
   page.setDefaultTimeout(8000);
   if (opts.clock) await page.clock.install();
