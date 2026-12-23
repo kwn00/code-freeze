@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { NORMAL, play } from './bots';
-import { LEGEND_IDS, MAP_IDS, RECIPES, isDeck, recipeOf } from './content';
+import { DEFAULT_DECK, LEGEND_IDS, MAP_IDS, RECIPES, isDeck, recipeOf } from './content';
 import { DAILY_GOAL, dailyOf, kstDay } from './daily';
 
 const key = (d: ReturnType<typeof dailyOf>): string => `${d.map}/${[...d.deck].sort().join()}`;
@@ -12,6 +12,7 @@ test('오늘의 빌드: 늘 제대로 된 덱이고 그 전설의 재료를 다 
     for (const d of days) {
       assert.ok(isDeck(d.deck), JSON.stringify(d));
       assert.equal(recipeOf(d.deck), d.legend);
+      assert.notEqual([...d.deck].sort().join(), [...DEFAULT_DECK].sort().join(), '기본 구성을 권하지는 않는다');
       for (const k of ['coffee', 'bounty'] as const) assert.equal(d.deck.includes(k), (RECIPES[d.legend] as readonly string[]).includes(k), '벌이 도구는 재료일 때만');
     }
     assert.equal(new Set(days.slice(0, 20).map((d) => `${d.map}/${d.legend}`)).size, MAP_IDS.length * LEGEND_IDS.length);

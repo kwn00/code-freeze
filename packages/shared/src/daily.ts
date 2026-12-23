@@ -24,19 +24,21 @@ export function kstDay(now: number): number {
 }
 
 /**
- * 재료 셋에 더하는 둘. 하나는 늘 두루 쓰는 도구(log, 재료에 있으면 test), 하나는 돌아가며.
- * 아무거나 넣으면 커피 · 바운티가 겹치는 날 봇도 못 버틴다: 어느 전설과도 어울리는 것만 이 순서로 둔다 (daily.test.ts 가 봇으로 본다)
+ * 재료 셋에 더하는 둘 (20일마다 돌아가며). 아무거나 넣으면 못 버티는 날이 생긴다: 보통 봇으로 구성마다 50판(맵마다 10판)을 돌려
+ * 38판 이상 DAILY_GOAL 을 넘긴 것만 골랐다. 기본 package.json 과 같은 것(cicd 의 log · duck)은 권할 까닭이 없어서 뺐다
  */
-const FILL: readonly DeckTowerId[] = ['firewall', 'freeze', 'duck', 'regex', 'test', 'ai'];
-const FILL_TURNS = 3;
+const PLUS: Readonly<Record<LegendId, readonly (readonly [DeckTowerId, DeckTowerId])[]>> = {
+  cicd: [['log', 'firewall'], ['log', 'regex'], ['log', 'freeze']],
+  k8s: [['log', 'ai'], ['log', 'revert'], ['log', 'regex']],
+  observ: [['test', 'ai'], ['test', 'force'], ['test', 'revert']],
+  zerotrust: [['log', 'ai'], ['log', 'revert'], ['ai', 'revert']],
+};
 
 /** 그날의 빌드. 20일이면 맵 다섯 × 전설 넷의 짝을 한 번씩 지나고, 60일 동안 같은 것이 없다 */
 export function dailyOf(day: number): Daily {
   const at = (n: number, m: number): number => ((n % m) + m) % m;
   const map = MAP_IDS[at(day, MAP_IDS.length)]!;
   const legend = LEGEND_IDS[at(day, LEGEND_IDS.length)]!;
-  const parts = RECIPES[legend];
-  const base: DeckTowerId = parts.includes('log') ? 'test' : 'log';
-  const fill = FILL.filter((k) => k !== base && !parts.includes(k));
-  return { day, map, legend, deck: [...parts, base, fill[at(Math.floor(day / (MAP_IDS.length * LEGEND_IDS.length)), FILL_TURNS)]!] };
+  const plus = PLUS[legend];
+  return { day, map, legend, deck: [...RECIPES[legend], ...plus[at(Math.floor(day / (MAP_IDS.length * LEGEND_IDS.length)), plus.length)]!] };
 }

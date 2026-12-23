@@ -166,7 +166,7 @@ function handleRequest(req: IncomingMessage, res: ServerResponse): void {
     // 이 닉네임이 지금 시즌에 맵마다 막은 가장 높은 스프린트 (4.3.0. 타이틀의 '내 최고'). 메모리에서만 읽는다
     const name = queryOf(req.url, 'name');
     if (!isCleanName(name)) return json(res, 400, { error: 'bad_name' });
-    const body: MineResponse = { season: leaderboard.season, name, best: leaderboard.bestsOf(name), loading: !leaderboard.ready };
+    const body: MineResponse = { season: leaderboard.season, name, best: leaderboard.bestsOf(name), loading: !leaderboard.ready, version: APP_VERSION };
     return json(res, 200, body);
   }
   if (pathname === '/api/leaderboard') {

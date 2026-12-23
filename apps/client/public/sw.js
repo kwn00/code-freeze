@@ -3,7 +3,9 @@
  *
  * 무료 서버는 15분 쉬면 잠든다. 그때 들어오면 Render 가 게임 대신 "Application loading" 이나 502 를 보여 주고, 게임이 뜨기까지 14초쯤 걸렸다.
  *
- * - 화면(/)은 늘 서버가 먼저다. 서버가 제때 답하면 그것을 보이고 저장한다. 자고 있거나(5xx) 답이 늦을 때만 저장해 둔 화면을 보인다.
+ * - 화면(/)은 늘 서버가 먼저다. 서버가 제때 답하면 그것을 보이고 저장한다. 자고 있거나(502 · 503 등) 답이 늦을 때만 저장해 둔 화면을 보인다.
+ *   옮긴 주소로 보내는 답과 403(앞단의 확인 화면)은 그대로 보인다.
+ * - 그렇게 보인 옛 화면은, 서버가 깬 뒤 버전이 다르면 타이틀에서 한 번 스스로 새로 고친다 (main.ts).
  * - 늦게 온 답도 버리지 않고 저장한다: 버리면 느린 통신에서는 새 버전이 나와도 옛 화면에 갇힌다.
  * - /api, /ws, /healthz 등 나머지는 건드리지 않는다. 판과 기록은 늘 서버의 것이다.
  *
@@ -16,13 +18,17 @@ const WAIT_MS = 2500;
 /** 자는 서버를 깨우며 다시 보는 사이와 횟수 */
 const WAKE_MS = 3000;
 const WAKE_TRIES = 20;
-/** 화면이 뜨는 데 드는 것 가운데 index.html 에 적혀 있지 않은 것 */
-const EXTRA = ['/favicon.svg', '/fonts/Galmuri11.woff2'];
+/** 화면이 뜨는 데 드는 것 가운데 이름에 해시가 없는 것. 한 번 저장하면 다시 받지 않는다: 파일을 바꾸면 이름도 바꾼다 */
+const EXTRA = ['/fonts/Galmuri11.woff2'];
 
+/** 저장한 것. 저장소가 고장 났으면 없는 것으로 (여기서 던지면 서버가 멀쩡해도 화면이 뜨지 않는다) */
+const find = (url) => caches.match(url, { cacheName: CACHE }).catch(() => undefined);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Render 는 화면을 찾는 요청(text/html)에는 자고 있다고 바로 답하고, 다른 요청은 깰 때까지 붙들어 둔다 */
-const fetchPage = () => fetch('/', { cache: 'no-store', headers: { Accept: 'text/html' } });
+const fetchPage = () => fetch('/', { cache: 'no-store', redirect: 'manual', headers: { Accept: 'text/html' } });
 const isPage = (res) => res.ok && (res.headers.get('content-type') || '').includes('text/html');
+/** 자고 있는 것이 아니라 사람이 보아야 하는 답: 다른 주소로 옮겼거나(브라우저가 따라간다), 앞단이 사람인지 확인한다 */
+const mustShow = (res) => res.type === 'opaqueredirect' || res.status === 403;
 const isOurs = (res) => res.headers.get('x-app') === 'code-freeze';
 
 /** 화면과 그 화면이 쓰는 파일을 모두 받은 뒤에만 바꿔 넣는다 (반쯤 바뀐 화면이 남지 않게) */
@@ -64,7 +70,7 @@ async function wake() {
 }
 
 async function page(ev) {
-  const saved = await caches.match('/', { cacheName: CACHE });
+  const saved = await find('/');
   // 저장한 것이 없으면 (지워졌거나 처음) 브라우저가 하던 대로 두고, 뒤에서 저장해 둔다
   if (!saved) {
     ev.waitUntil(wakeNow());
@@ -72,6 +78,7 @@ async function page(ev) {
   }
   const answer = fetchPage().then(
     (res) => {
+      if (mustShow(res)) return res;
       if (!isPage(res)) return null;
       ev.waitUntil(settle(res.clone()).catch(() => {}));
       return res;
@@ -101,5 +108,5 @@ self.addEventListener('fetch', (ev) => {
     if (url.pathname === '/') ev.respondWith(page(ev));
     return;
   }
-  if (url.pathname.startsWith('/assets/') || EXTRA.includes(url.pathname)) ev.respondWith(caches.match(url.pathname, { cacheName: CACHE }).then((hit) => hit || fetch(req)));
+  if (url.pathname.startsWith('/assets/') || EXTRA.includes(url.pathname)) ev.respondWith(find(url.pathname).then((hit) => hit || fetch(req)));
 });

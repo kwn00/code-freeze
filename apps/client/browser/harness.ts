@@ -77,6 +77,8 @@ export interface Options {
   record?: Recorder;
   /** n 번째(0부터) WebSocket 을 어떻게: 바로 끊거나, 붙들고 답하지 않는다 (기본: 판에 잇는다) */
   sockets?: (n: number) => 'ok' | 'close' | 'hold';
+  /** 새 판의 hello 에 판 대신 돌려줄 답 (n: 0부터). undefined 면 판을 만든다 */
+  hello?: (n: number) => ServerMsg | undefined;
 }
 
 export interface Session {
@@ -123,6 +125,7 @@ export async function open(size: Size, opts: Options = {}): Promise<Omit<Session
     return up ? r.fulfill({ json: { token: issueSession().token, v: PROTOCOL_VERSION } }) : r.fulfill({ status: 503, body: '' });
   });
   let nth = 0;
+  let greeted = 0;
   await page.routeWebSocket('**/ws', (ws) => {
     const how = opts.sockets?.(nth++) ?? 'ok';
     if (how === 'close') return void ws.close({ code: 1011 });
@@ -141,6 +144,8 @@ export async function open(size: Size, opts: Options = {}): Promise<Omit<Session
           // 서버(index.ts)처럼: 알리고 닫는다. 화면은 새 판으로 다시 붙는다
           send({ t: 'error', code: 'resume_failed', message: '이어 할 판이 없어요' });
           later(() => void ws.close({ code: 4012 }));
+        } else if (opts.hello?.(greeted++)) {
+          send(opts.hello(greeted - 1)!);
         } else {
           game = new Game(m.name, send, opts.record ?? (async () => null), Date.now(), m.map, m.deck ? deckOfIndex(m.deck) : undefined);
           send({ t: 'welcome', version: APP_VERSION, name: m.name, resumed: false, resume: game.resumeKey });

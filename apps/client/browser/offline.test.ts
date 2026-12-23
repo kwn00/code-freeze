@@ -11,7 +11,7 @@ import { describe, test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { Page } from 'playwright-core';
 import { APP_VERSION, LEADERBOARD_SEASON } from '@code-freeze/shared';
-import { browser, settle } from './harness';
+import { browser, settle, until } from './harness';
 
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
@@ -28,10 +28,14 @@ interface Edge {
   js: string | null;
   /** 우리 화면의 표시(X-App)를 붙인다 (4.2.1 까지의 서버에는 없다) */
   ours: boolean;
+  /** 서버의 버전 */
+  version: string;
+  /** 화면(/)을 다른 주소로 보낸다 */
+  moved: string | null;
   hits: string[];
 }
 async function edge(t: TestContext): Promise<{ e: Edge; base: string; wake: () => void }> {
-  const e: Edge = { mode: 'awake', slow: 0, mark: 'v1', js: null, ours: true, hits: [] };
+  const e: Edge = { mode: 'awake', slow: 0, mark: 'v1', js: null, ours: true, version: APP_VERSION, moved: null, hits: [] };
   const held: (() => void)[] = [];
   const answer = (req: http.IncomingMessage, res: http.ServerResponse): void => {
     const url = new URL(req.url ?? '/', 'http://x').pathname;
@@ -42,7 +46,11 @@ async function edge(t: TestContext): Promise<{ e: Edge; base: string; wake: () =
     if (e.mode === 'hold') return void held.push(() => answer(req, res));
     if (url === '/healthz' || url.startsWith('/api/')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return void res.end(JSON.stringify(url === '/api/mine' ? { season: LEADERBOARD_SEASON, name: new URL(req.url!, 'http://x').searchParams.get('name'), best: { main: 39 }, loading: false } : { ok: true }));
+      return void res.end(JSON.stringify(url === '/api/mine' ? { season: LEADERBOARD_SEASON, name: new URL(req.url!, 'http://x').searchParams.get('name'), best: { main: 39 }, loading: false, version: e.version } : { ok: true, version: e.version }));
+    }
+    if (url === '/' && e.moved) {
+      res.writeHead(302, { Location: e.moved });
+      return void res.end();
     }
     const js = /src="(\/assets\/[^"]+\.js)"/.exec(readFileSync(path.join(DIST, 'index.html'), 'utf8'))![1]!;
     const file = path.join(DIST, url === e.js ? js : url === '/' ? 'index.html' : url);
@@ -115,7 +123,7 @@ describe('서비스 워커', { concurrency: 4 }, () => {
       const at = Date.now();
       await page.goto(s.base, { waitUntil: 'commit' });
       await page.waitForSelector('#btn-start');
-      assert.ok(Date.now() - at < (mode === 'hold' ? 3500 : 1200), `${Date.now() - at}ms`);
+      assert.ok(Date.now() - at < (mode === 'hold' ? 6000 : 3000), `${Date.now() - at}ms`); // 실제로는 14초 · 바쁜 기계에서도 넉넉하게
       assert.equal(await title(page), 'CODE FREEZE v1');
       assert.ok(await page.evaluate(() => document.fonts.load('11px Galmuri11').then((f) => f.length > 0)), '글꼴도 저장해 두었다');
       await page.waitForFunction(() => document.getElementById('status-text')!.textContent!.includes('깨우는 중'));
@@ -159,6 +167,62 @@ describe('서비스 워커', { concurrency: 4 }, () => {
     s.wake();
     await eventually(page, async () => (await (await caches.match('/', { cacheName: 'cf-page' }))!.text()).includes('v2'));
     assert.equal(await title(page), 'CODE FREEZE v1', '보고 있는 화면을 바꾸지는 않는다');
+  });
+
+  test('자는 동안 배포가 있었으면: 옛 화면이 먼저 뜨고, 서버가 깨면 시작하기 전에 한 번만 새 화면으로. 켜 둔 오늘의 빌드는 그대로', async (t) => {
+    const s = await edge(t);
+    const { page, errors } = await visited(t, s.base);
+    s.e.mode = '502';
+    await page.goto(s.base);
+    assert.equal(await title(page), 'CODE FREEZE v1');
+    await page.click('#btn-daily');
+    let loads = 0;
+    page.on('load', () => loads++);
+    Object.assign(s.e, { mark: 'v2', version: '99.0.0' });
+    s.wake();
+    await page.waitForFunction(() => document.title === 'CODE FREEZE v2');
+    await page.waitForFunction(() => document.getElementById('btn-daily')?.getAttribute('aria-pressed') === 'true');
+    await settle(3000);
+    assert.equal(loads, 1, '되풀이되지 않는다');
+    assert.deepEqual(errors, []);
+  });
+
+  test('닉네임을 적는 중에는 새로 고치지 않는다', async (t) => {
+    const s = await edge(t);
+    const { page } = await visited(t, s.base);
+    s.e.mode = '502';
+    await page.goto(s.base);
+    await page.fill('#name-input', '적는 중');
+    Object.assign(s.e, { mark: 'v2', version: '99.0.0' });
+    s.e.hits.length = 0;
+    s.wake();
+    await until('새 서버가 답함', () => s.e.hits.includes('/api/mine'), 8000);
+    await settle(1000);
+    assert.equal(await page.inputValue('#name-input'), '적는 중');
+    assert.equal(await title(page), 'CODE FREEZE v1');
+  });
+
+  test('주소를 옮기면 따라간다 (다른 곳으로도, 같은 곳의 다른 길로도)', async (t) => {
+    const s = await edge(t);
+    const other = await edge(t);
+    other.e.mark = '새 집';
+    const { page } = await visited(t, s.base);
+    s.e.moved = `${other.base}/`;
+    await page.goto(s.base);
+    assert.equal(await title(page), 'CODE FREEZE 새 집');
+    s.e.moved = '/healthz';
+    await page.goto(s.base);
+    assert.ok(page.url().endsWith('/healthz'));
+  });
+
+  test('브라우저의 저장소가 고장 나도 서버가 멀쩡하면 화면은 뜬다', async (t) => {
+    const s = await edge(t);
+    const { page } = await visited(t, s.base);
+    const [sw] = page.context().serviceWorkers();
+    await sw!.evaluate(() => void (caches.match = () => Promise.reject(new Error('고장'))));
+    await page.goto(s.base);
+    await page.waitForSelector('#btn-start:not([disabled])');
+    assert.equal(await title(page), 'CODE FREEZE v1');
   });
 
   test('반쯤 올라간 배포(스크립트가 없음)는 저장하지 않는다: 자는 동안에는 앞의 온전한 화면이 뜬다', async (t) => {

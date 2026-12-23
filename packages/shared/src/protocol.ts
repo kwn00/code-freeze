@@ -224,6 +224,8 @@ export interface MineResponse {
   best: Partial<Record<MapId, number>>;
   /** 저장된 기록을 아직 다 불러오지 못했다 (곧 다시 물어본다) */
   loading: boolean;
+  /** 서버의 버전: 저장해 둔 옛 화면(서비스 워커)으로 들어왔는지 타이틀에서 알아본다 */
+  version: string;
 }
 
 /** GET /api/leaderboard 의 응답 */

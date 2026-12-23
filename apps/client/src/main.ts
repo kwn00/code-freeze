@@ -14,6 +14,7 @@ import {
   RECIPES,
   DAILY_GOAL,
   dailyOf,
+  clearedOf,
   kstDay,
   NAME_MAX_LEN,
   RELEASES,
@@ -362,8 +363,10 @@ nameInput.maxLength = NAME_MAX_LEN;
 nameInput.value = store('cf-name') ?? '';
 const titlePicker = new MapPicker($('map-pick'), $('map-info'), 4, EMPTY.map);
 titlePicker.onChange = (map) => {
-  setDaily(null);
-  rememberMap(map);
+  if (!backToDaily()) {
+    setDaily(null);
+    rememberMap(map);
+  }
   // 잠든 서버에 연결하는 동안 바꿨으면, 다시 시도하는 연결은 바꾼 맵으로 새 판을 만든다
   if (!playing) net.useMap(map);
 };
@@ -371,13 +374,18 @@ titlePicker.onChange = (map) => {
 // ── package.json 고르기 (3.0.0) ──
 $('deck-sub').textContent = `package.json 도구 ${DECK_SIZE}개 고르기`;
 const deckPick = new DeckPicker($('deck-pick'), $('deck-count'), $('deck-info'), (k) => spr.tower[k], storedDeck(store(DECK_KEY)));
-/** 다 고른 package.json 만 남긴다 (덜 고른 채로 떠나면 다음에는 마지막으로 다 고른 것) */
+/**
+ * 다 고른 package.json 만 남긴다 (덜 고른 채로 떠나면 다음에는 마지막으로 다 고른 것).
+ * 오늘의 빌드가 골라 준 덱은 어느 길로 와도 남기지 않는다: 내가 쓰던 덱을 덮어쓰지 않게 (4.3.0)
+ */
 function rememberDeck(deck: readonly TowerId[]): void {
-  if (isDeck(deck)) store(DECK_KEY, JSON.stringify(sortDeck(deck)));
+  if (isDeck(deck) && !recentDailies().some((d) => sameDeck(d.deck, deck))) store(DECK_KEY, JSON.stringify(sortDeck(deck)));
 }
 deckPick.onChange = (deck) => {
-  setDaily(null);
-  rememberDeck(deck);
+  if (!backToDaily()) {
+    setDaily(null);
+    rememberDeck(deck);
+  }
   if (!playing && isDeck(deck)) net.useDeck(deck);
   refreshStart();
   refreshResultDeck();
@@ -398,8 +406,21 @@ refreshStart();
 // ── 오늘의 빌드 (4.3.0. shared daily.ts) ──
 /** 켜 둔 오늘의 빌드. 켜 둔 동안은 고른 맵 · package.json 을 남기지 않는다: 끄거나 다음에 오면 내가 쓰던 것으로 돌아간다 */
 let daily: Daily | null = null;
+/** 켜기 전에 고르고 있던 것 */
+let own: { map: MapId; deck: TowerId[] } | null = null;
 const today = (): Daily => dailyOf(kstDay(Date.now()));
-const isDailyOf = (d: Daily, map: MapId, deck: readonly TowerId[]): boolean => map === d.map && sortDeck(deck).join(',') === sortDeck(d.deck).join(',');
+/** 오늘 것과 어제 것 (자정을 넘긴 판) */
+const recentDailies = (): Daily[] => [today(), dailyOf(today().day - 1)];
+const sameDeck = (a: readonly TowerId[], b: readonly TowerId[]): boolean => sortDeck(a).join(',') === sortDeck(b).join(',');
+const isDailyOf = (d: Daily, map: MapId, deck: readonly TowerId[]): boolean => map === d.map && sameDeck(d.deck, deck);
+/** 도구나 맵의 설명을 보려고 눌렀다가 도로 고른 것: 다시 오늘의 빌드다 (그사이 남긴 맵도 되돌린다) */
+function backToDaily(): boolean {
+  const d = today();
+  if (!own || !isDailyOf(d, titlePicker.value, deckPick.value)) return false;
+  rememberMap(own.map);
+  setDaily(d);
+  return true;
+}
 function setDaily(d: Daily | null): void {
   if (d === daily) return;
   daily = d;
@@ -417,12 +438,19 @@ function paintDaily(): void {
 titlePicker.instead = () => {
   if (!daily) return '';
   const best = storedDaily(store(DAILY_KEY), daily.day);
-  return `📅 전설 ${TOWERS[daily.legend].icon} ${TOWERS[daily.legend].name} 재료 · ${DAILY_GOAL} 스프린트 막기${best ? ` · 오늘 ${best}` : ''}`;
+  // 가장 긴 전설 이름으로도 맵 설명이 쓰던 줄 안에 들게 짧게 (줄이 늘면 시작 버튼이 밀린다)
+  return `📅 ${TOWERS[daily.legend].icon} ${TOWERS[daily.legend].name} 재료 · ${best ? `오늘 ${best}` : `${DAILY_GOAL} 스프린트 막기`}`;
 };
-$('btn-daily').addEventListener('click', () => {
-  const d = daily ? null : today();
-  titlePicker.set(d ? d.map : storedMap(store(MAP_KEY)));
-  deckPick.set(d ? sortDeck(d.deck) : storedDeck(store(DECK_KEY)));
+/** 켜거나(오늘의 맵과 도구로) 끈다(쓰던 것으로) */
+function turnDaily(d: Daily | null): void {
+  if (d && !daily) {
+    // 결과 화면에서 맵만 바꿔 온 때처럼 도구가 아직 오늘의 빌드 것이면, 그것은 내 것이 아니다
+    const deck = currentDeck();
+    own = { map: titlePicker.value, deck: recentDailies().some((x) => sameDeck(x.deck, deck)) ? (own?.deck ?? storedDeck(store(DECK_KEY))) : deck };
+  }
+  titlePicker.set(d ? d.map : (own?.map ?? storedMap(store(MAP_KEY))));
+  deckPick.set(d ? sortDeck(d.deck) : (own?.deck ?? storedDeck(store(DECK_KEY))));
+  if (!d) own = null;
   if (!playing) {
     net.useMap(titlePicker.value);
     net.useDeck(deckPick.value);
@@ -430,7 +458,8 @@ $('btn-daily').addEventListener('click', () => {
   setDaily(d);
   refreshStart();
   refreshResultDeck();
-});
+}
+$('btn-daily').addEventListener('click', () => turnDaily(daily ? null : today()));
 
 /** 결과 화면에서 package.json 을 고치러 타이틀로 (연결은 그대로 두고, 시작하면 새 판) */
 function openTitleAgain(): void {
@@ -955,7 +984,12 @@ $('btn-speed').addEventListener('click', () => toggleSpeed());
 $('btn-pause').addEventListener('click', () => setPaused(true));
 $('btn-resume').addEventListener('click', () => setPaused(false));
 // 같은 맵 · 같은 package.json 으로 처음부터
-$('btn-quit').addEventListener('click', () => restart(view.map, view.hasKit ? view.kit.deck : currentDeck()));
+$('btn-quit').addEventListener('click', () => {
+  // 하던 판은 서버가 그때까지로 기록하지만 결과는 보내지 않는다: 여기서 적어 둔다
+  const s = current();
+  if (s) noteRun(view.map, clearedOf(s));
+  restart(view.map, view.hasKit ? view.kit.deck : currentDeck());
+});
 $('btn-freeze-retire').addEventListener('click', () => {
   send({ t: 'retire' });
   $('screen-freeze').classList.add('hidden');
@@ -1013,6 +1047,7 @@ function startGame(): void {
   }
   const deck = deckPick.value;
   if (!daily) {
+    own = null;
     rememberDeck(deck);
     rememberMap(titlePicker.value);
   }
@@ -1029,11 +1064,7 @@ function startGame(): void {
   }
   store('cf-name', myName);
   nameInput.value = myName;
-  if (mine.name !== myName) {
-    mine = storedMine(store(MINE_KEY), myName);
-    showMine();
-    void loadMine(myName);
-  }
+  useMine(myName);
   setTitleStatus(connectingText(0, navigator.onLine !== false, false));
   connecting = true;
   refreshStart();
@@ -1148,7 +1179,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     if (current()?.status === 'wave') setPaused(true);
     audio.suspend();
-  }
+  } else if (daily && daily.day !== today().day && !$('screen-title').classList.contains('hidden')) turnDaily(today()); // 켜 둔 채 자정을 넘겼다
+  else paintDaily();
   refreshUi(); // 안내가 보인 시간을 멈추고 잇는다
 });
 
@@ -1191,6 +1223,30 @@ $('btn-news-close').addEventListener('click', () => $('screen-news').classList.a
 // ── 결과 ──
 const resultPicker = new MapPicker($('map-pick2'), $('map-info2'), 3, EMPTY.map);
 
+// ── 새 버전으로 (4.3.0) ──
+const RENEW_KEY = 'cf-reloaded';
+const DAILY_ON_KEY = 'cf-daily-on';
+/** 이 탭에만 남기는 값. value 가 null 이면 지운다 */
+function tab(key: string, value?: string | null): string | null {
+  try {
+    if (value === null) sessionStorage.removeItem(key);
+    else if (value !== undefined) sessionStorage.setItem(key, value);
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+/**
+ * 서비스 워커가 저장해 둔 옛 화면으로 들어왔는데 서버는 다른 버전이면, 판을 시작하기 전에 한 번 새로 고친다 (이제 서버가 깨어 있으니 새 화면이 온다).
+ * 옛 화면의 값 · 설명으로 새 서버의 판을 하지 않게. 이 탭에서 버전마다 한 번뿐이라 되풀이되지 않는다
+ */
+function renew(version: unknown): boolean {
+  if (typeof version !== 'string' || version === APP_VERSION || playing || tab(RENEW_KEY) === APP_VERSION || tab(RENEW_KEY, APP_VERSION) !== APP_VERSION) return false;
+  if (daily) tab(DAILY_ON_KEY, String(daily.day));
+  location.reload();
+  return true;
+}
+
 // ── 내 최고 (4.3.0. mine.ts) ──
 /** 이 닉네임의 맵별 최고 스프린트. 남겨 둔 것을 먼저 보이고, 서버가 답하면 그것으로 */
 let mine: Mine = storedMine(store(MINE_KEY), store('cf-name') ?? '');
@@ -1208,8 +1264,11 @@ async function loadMine(name: string, again = 0): Promise<void> {
   const known = isCleanName(name);
   try {
     const res = await askServer(known ? `/api/mine?name=${encodeURIComponent(name)}` : '/healthz', signal);
-    if (!known || !res.ok) return;
-    const body = (await res.json()) as { loading?: unknown };
+    if (!res.ok) return;
+    const body = (await res.json()) as { loading?: unknown; version?: unknown };
+    // 고르거나 적는 중이 아닐 때만. 아니면 시작을 누른 뒤에 (welcome)
+    if (!connecting && !signal.aborted && deckPick.ok && document.activeElement !== nameInput && renew(body.version)) return;
+    if (!known) return;
     const got = checkMine(body, name);
     if (!got || signal.aborted || mine.name !== name) return;
     mine = { name, best: mergeBests(mine.best, got.best) };
@@ -1223,18 +1282,37 @@ async function loadMine(name: string, again = 0): Promise<void> {
 /** 끝난 판을 내 최고와 오늘의 빌드에 */
 function noteResult(map: MapId, r: RunResult): void {
   const cleared = Number.isInteger(r.cleared) && r.cleared >= 1 ? r.cleared : 0;
-  if (cleared) {
-    mine = { name: myName, best: mergeBests(mine.name === myName ? mine.best : {}, { [map]: cleared }) };
+  // 순위 글(prev)과 딱지가 같은 말을 하게: 서버가 아는 이전 최고도 함께
+  const hit = noteRun(map, cleared, Number.isInteger(r.prev) && r.prev! >= 1 ? r.prev! : 0);
+  $('result-daily').hidden = !hit;
+  $('result-daily').textContent = hit ? `📅 오늘의 빌드 ${cleared}${cleared >= DAILY_GOAL ? ' ✔' : ''}` : '';
+}
+/** 막은 스프린트를 적는다. 오늘의 빌드로 한 판이면 참 */
+function noteRun(map: MapId, cleared: number, prev = 0): boolean {
+  if (Math.max(cleared, prev) > 0) {
+    mine = { name: mine.name, best: mergeBests(mine.best, { [map]: Math.max(cleared, prev) }) };
     showMine();
   }
   const d = daily ?? today();
   const hit = cleared > 0 && view.hasKit && isDailyOf(d, map, view.kit.deck);
   if (hit) store(DAILY_KEY, JSON.stringify({ day: d.day, best: Math.max(cleared, storedDaily(store(DAILY_KEY), d.day)) }));
-  $('result-daily').hidden = !hit;
-  $('result-daily').textContent = hit ? `📅 오늘의 빌드 ${cleared}${cleared >= DAILY_GOAL ? ' ✔' : ''}` : '';
   paintDaily();
+  return hit;
+}
+/** 다른 이름으로 하게 되면 그 이름의 기록으로 */
+function useMine(name: string): void {
+  if (mine.name === name) return;
+  mine = storedMine(store(MINE_KEY), name);
+  showMine();
+  void loadMine(name);
 }
 showMine();
+{
+  // 새 화면으로 바꾸느라 스스로 새로 고쳤으면(renew) 켜 두었던 오늘의 빌드도 다시
+  const on = tab(DAILY_ON_KEY);
+  tab(DAILY_ON_KEY, null);
+  if (on === String(today().day) && !coachOn) turnDaily(today());
+}
 paintDaily();
 {
   // 서비스 워커가 저장해 둔 화면으로 들어왔으면 서버는 아직 자고 있다: 고르는 동안 깨 두고, 오래 걸리면 알려 준다
@@ -1312,16 +1390,6 @@ function showResult(r: RunResult): void {
   $('screen-result').classList.remove('hidden');
 }
 
-/** 이 탭에서 이 버전으로 한 번만 참 (새로 고침이 되풀이되지 않게) */
-function reloadOnce(): boolean {
-  try {
-    if (sessionStorage.getItem('cf-reloaded') === APP_VERSION) return false;
-    sessionStorage.setItem('cf-reloaded', APP_VERSION);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 // ── 서버 메시지 ──
 /** 마지막으로 받은 연결 상태 (오래 붙지 못하면 글을 바꾸려고 잠깐씩 다시 쓴다) */
@@ -1374,15 +1442,16 @@ function syncDeck(deck: readonly TowerId[]): void {
   net.useDeck(deck);
   // 결과 화면에서는 다음 판에 쓰려고 고친 것을 둔다: 끊겼다 붙으면 서버는 끝난 판 대신 새 판을 옛 덱으로 만든다
   if (titleAgain || !isDeck(deck) || !$('screen-result').classList.contains('hidden')) return;
-  const a = sortDeck(deck).join(',');
-  if (a === deckPick.value.join(',')) return;
+  if (sameDeck(deck, deckPick.value)) return;
   deckPick.set(deck);
-  // 오늘의 빌드로 하던 판을 이어 가는 것이면 (새로 고침 등) 켜 둔 것으로 친다: 내가 쓰던 구성을 덮어쓰지 않게
-  const d = daily ?? today();
-  if (isDailyOf(d, view.map, deck)) {
+  // 오늘(자정을 넘겼으면 어제)의 빌드로 하던 판을 이어 가는 것이면 켜 둔 것으로, 다른 판이면 끈 것으로
+  const d = [...(daily ? [daily] : []), ...recentDailies()].find((x) => isDailyOf(x, view.map, deck)) ?? null;
+  if (d) {
+    own ??= { map: storedMap(store(MAP_KEY)), deck: storedDeck(store(DECK_KEY)) };
     titlePicker.set(d.map);
-    setDaily(d);
-  } else rememberDeck(deck);
+  }
+  setDaily(d);
+  rememberDeck(deck);
   refreshResultDeck();
 }
 
@@ -1390,12 +1459,14 @@ net.onMessage = (m: ServerMsg) => {
   const now = performance.now();
   switch (m.t) {
     case 'welcome':
+      if (renew(m.version)) return;
       if (!m.resumed) {
         view = new View();
         tipClock.show(null, now); // 새 판: 옛 판에서 보이던 안내를 잇지 않는다
       }
       asked.clear(); // 끊긴 동안 누른 것은 보내지지 않았다
       if (isCleanName(m.name)) myName = m.name;
+      useMine(myName); // 이어 하는 판의 이름이 타이틀에 적은 것과 다를 수 있다
       if (!playing) {
         playing = true;
         connecting = false;
@@ -1426,8 +1497,7 @@ net.onMessage = (m: ServerMsg) => {
       break;
     case 'error':
       if (m.code === 'resume_failed') view = new View();
-      // 저장해 둔 옛 화면으로 들어왔다 (서비스 워커): 이제 서버가 깨어 있으니 한 번 새로 고치면 새 화면이다
-      if (m.code === 'version_mismatch' && !playing && reloadOnce()) location.reload();
+      if (m.code === 'version_mismatch') renew('');
       break;
   }
 };

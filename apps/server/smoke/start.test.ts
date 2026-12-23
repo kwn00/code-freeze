@@ -98,7 +98,7 @@ for (const [name, cmd] of [['render.yaml 의 startCommand', START], ['예전 명
     }
 
     const own = await fetch(`${base}/api/mine?name=${encodeURIComponent('손님')}`);
-    assert.deepEqual(await own.json(), { season: LEADERBOARD_SEASON, name: '손님', best: {}, loading: false });
+    assert.deepEqual(await own.json(), { season: LEADERBOARD_SEASON, name: '손님', best: {}, loading: false, version: APP_VERSION });
     for (const q of ['', '?name=', `?name=${encodeURIComponent('<b>x</b>')}`, `?name=${'가'.repeat(50)}`]) assert.equal((await fetch(`${base}/api/mine${q}`)).status, 400, q);
 
     const board = (await (await fetch(`${base}/api/leaderboard?map=main`)).json()) as { entries: unknown };
