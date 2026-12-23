@@ -140,10 +140,13 @@ describe('서비스 워커', { concurrency: 4 }, () => {
     await page.goto(s.base);
     assert.equal(await title(page), 'CODE FREEZE v2');
     await eventually(page, async () => !!(await caches.match('/assets/index-next.js', { cacheName: 'cf-page' })));
-    await eventually(page, async () => (await (await caches.open('cf-page')).keys()).filter((r) => r.url.endsWith('.js')).length === 1);
+    // 바로 앞의 화면이 쓰던 파일까지만 남긴다 (끝없이 쌓이지 않는다)
+    Object.assign(s.e, { mark: 'v3', js: '/assets/index-third.js' });
+    await page.goto(s.base);
+    await eventually(page, async () => (await (await caches.open('cf-page')).keys()).filter((r) => r.url.endsWith('.js')).map((r) => r.url.replace(/.*index-/, '')).sort().join() === 'next.js,third.js');
     s.e.mode = '502';
     await page.goto(s.base);
-    assert.equal(await title(page), 'CODE FREEZE v2');
+    assert.equal(await title(page), 'CODE FREEZE v3');
     await page.waitForSelector('#btn-start');
   });
 
@@ -185,6 +188,54 @@ describe('서비스 워커', { concurrency: 4 }, () => {
     await settle(3000);
     assert.equal(loads, 1, '되풀이되지 않는다');
     assert.deepEqual(errors, []);
+  });
+
+  test('느린 통신에서 새 버전이면: 기다리는 사이에 저장한 새 화면으로 간다 (옛 화면으로 되돌아가지 않는다)', async (t) => {
+    const s = await edge(t);
+    const { page, errors } = await visited(t, s.base);
+    Object.assign(s.e, { mark: 'v2', js: '/assets/index-next.js', version: '99.0.0', slow: 3200 });
+    await page.goto(s.base);
+    await page.waitForFunction(() => document.title === 'CODE FREEZE v2', null, { timeout: 12_000 });
+    await page.waitForSelector('#btn-start:not([disabled])');
+    assert.deepEqual(errors, []);
+  });
+
+  test('스스로 새로 고쳐도 적어 둔 닉네임과 골라 둔 것이 남는다. 순위표나 새 소식을 읽는 중에는 새로 고치지 않는다', async (t) => {
+    const s = await edge(t);
+    const { page } = await visited(t, s.base);
+    s.e.mode = '502';
+    await page.goto(s.base);
+    await page.fill('#name-input', '새이름');
+    await page.click('#btn-daily');
+    await page.click('#map-pick button:not(.is-on)');
+    await page.click('#btn-version');
+    const picked = (): Promise<string> => page.evaluate(() => [...document.querySelectorAll('#map-pick .is-on, #deck-pick .is-on')].map((e) => e.textContent).join());
+    const was = await picked();
+    Object.assign(s.e, { mark: 'v2', version: '99.0.0' });
+    s.e.hits.length = 0;
+    s.wake();
+    await until('새 서버가 답함', () => s.e.hits.includes('/api/mine'), 8000);
+    await settle(800);
+    assert.equal(await title(page), 'CODE FREEZE v1', '읽는 중');
+    await page.click('#btn-news-close');
+    await page.reload(); // 손으로 새로 고쳐도 새 화면이다
+    await page.waitForFunction(() => document.title === 'CODE FREEZE v2');
+    await settle(800);
+
+    // 읽는 중이 아니면
+    s.e.mode = '502';
+    s.e.version = APP_VERSION;
+    await page.evaluate(() => sessionStorage.clear());
+    await page.goto(s.base);
+    await page.fill('#name-input', '새이름');
+    await page.click('#btn-daily');
+    await page.click('#map-pick button:not(.is-on)');
+    assert.equal(await picked(), was);
+    Object.assign(s.e, { mark: 'v3', version: '99.0.0' });
+    s.wake();
+    await page.waitForFunction(() => document.title === 'CODE FREEZE v3');
+    await page.waitForFunction(() => (document.getElementById('name-input') as HTMLInputElement | null)?.value === '새이름');
+    assert.equal(await picked(), was);
   });
 
   test('닉네임을 적는 중에는 새로 고치지 않는다', async (t) => {

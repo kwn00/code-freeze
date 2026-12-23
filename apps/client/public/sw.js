@@ -31,10 +31,13 @@ const isPage = (res) => res.ok && (res.headers.get('content-type') || '').includ
 const mustShow = (res) => res.type === 'opaqueredirect' || res.status === 403;
 const isOurs = (res) => res.headers.get('x-app') === 'code-freeze';
 
+/** 그 화면이 쓰는 파일들 */
+const filesOf = (html) => [...new Set([...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]))].concat(EXTRA);
+
 /** 화면과 그 화면이 쓰는 파일을 모두 받은 뒤에만 바꿔 넣는다 (반쯤 바뀐 화면이 남지 않게) */
 async function keep(res) {
   const html = await res.clone().text();
-  const files = [...new Set([...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]))].concat(EXTRA);
+  const files = filesOf(html);
   const cache = await caches.open(CACHE);
   await Promise.all(
     files.map(async (url) => {
@@ -45,10 +48,12 @@ async function keep(res) {
       await cache.put(url, got);
     }),
   );
+  // 바로 앞의 화면이 쓰던 파일은 남긴다: 지금 막 그 화면을 보이고 있을 수 있다 (지우면 스크립트 없는 화면이 된다)
+  const old = filesOf((await (await cache.match('/'))?.text()) ?? '');
   await cache.put('/', res);
   for (const req of await cache.keys()) {
     const path = new URL(req.url).pathname;
-    if (path !== '/' && !files.includes(path)) await cache.delete(req);
+    if (path !== '/' && !files.includes(path) && !old.includes(path)) await cache.delete(req);
   }
 }
 
@@ -86,7 +91,8 @@ async function page(ev) {
     () => null,
   );
   ev.waitUntil(answer.then((res) => (res ? undefined : wake())));
-  return (await Promise.race([answer, sleep(WAIT_MS)])) || saved;
+  // 기다리는 사이에 새 화면을 저장했을 수 있다: 그것을 보인다
+  return (await Promise.race([answer, sleep(WAIT_MS)])) || (await find('/')) || saved;
 }
 
 async function wakeNow() {

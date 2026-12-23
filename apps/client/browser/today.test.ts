@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { Page } from 'playwright-core';
-import { DAILY_GOAL, LEADERBOARD_SEASON, MAPS, MAP_IDS, dailyOf, kstDay, type MapId, type TowerId } from '@code-freeze/shared';
+import { DAILY_GOAL, LEADERBOARD_SEASON, MAPS, MAP_IDS, TOWERS, dailyOf, kstDay, type MapId, type TowerId } from '@code-freeze/shared';
 import { SIZES, broken, open, play, settle, until } from './harness';
 
 const D = dailyOf(kstDay(Date.now()));
@@ -217,19 +217,82 @@ describe('오늘의 빌드', { concurrency: 3 }, () => {
     await page.waitForSelector('#screen-result:not(.hidden)');
     assert.equal(await page.textContent('#result-daily'), '📅 오늘의 빌드 2');
     assert.ok((await bests(page, '#map-pick2')).includes(String(DAILY_GOAL + 1)));
-    // 결과에서 고치러 온 화면을 켜 둔 채 하루가 더 지나면
+    // 하루가 더 지나 고치러 가면 방금 한 것이 그대로 나온다
+    const later = (days: string): Promise<void> =>
+      page.evaluate((n) => {
+        sessionStorage.setItem('test-days', n);
+        document.dispatchEvent(new Event('visibilitychange'));
+      }, days);
+    await later('2');
     await page.click('#btn-deck');
     assert.equal(await page.getAttribute('#btn-daily', 'aria-pressed'), 'true');
-    await page.evaluate(() => {
-      sessionStorage.setItem('test-days', '2');
-      document.dispatchEvent(new Event('visibilitychange'));
-    });
+    assert.ok((await picked(page))!.startsWith(MAPS[D.map].name));
+    // 타이틀에서 켜 둔 채 자정을 넘기면 새 날의 것으로
+    await page.evaluate(() => sessionStorage.removeItem('cf-resume'));
+    await page.reload();
+    await page.click('#btn-daily');
     assert.ok((await picked(page))!.startsWith(MAPS[dailyOf(D.day + 2).map].name));
+    await later('3');
+    assert.ok((await picked(page))!.startsWith(MAPS[dailyOf(D.day + 3).map].name));
     assert.equal(await page.textContent('#btn-daily'), '📅 오늘의 빌드');
     await page.click('#btn-daily');
+    assert.ok((await picked(page))!.startsWith(MAPS[MY_MAP].name));
     assert.equal(await store(page, 'cf-deck'), JSON.stringify(MY_DECK));
     await p.close();
     assert.deepEqual(p.errors, []);
+  });
+
+  test('결과에서 고치러 갔다가 덜 고른 채 돌아와도, 방금 한 오늘의 빌드로 다시 한다', async () => {
+    const p = await open([390, 844], { storage: MINE });
+    const { page } = p;
+    await page.click('#btn-daily');
+    await page.click('#btn-start');
+    await until('판', () => p.game() !== null);
+    p.game()!.state.wave = 12;
+    p.game()!.handle({ t: 'retire' });
+    p.game()!.tick();
+    await page.waitForSelector('#screen-result:not(.hidden)');
+    await page.click('#btn-deck');
+    await page.locator('#deck-pick .is-on').first().click();
+    await page.click('#btn-title-back');
+    await page.click('#btn-retry');
+    await until('새 판', () => p.game()!.state.wave === 0);
+    assert.equal(p.game()!.state.map, D.map);
+    assert.deepEqual([...p.game()!.state.deck].sort(), [...D.deck].sort());
+    assert.deepEqual([await store(page, 'cf-map'), await store(page, 'cf-deck')], [MY_MAP, JSON.stringify(MY_DECK)]);
+    p.game()!.state.wave = 3;
+    p.game()!.handle({ t: 'retire' });
+    p.game()!.tick();
+    await page.waitForSelector('#screen-result:not(.hidden)');
+    assert.equal(await page.textContent('#result-daily'), '📅 오늘의 빌드 3', '아직 오늘의 빌드다');
+    await p.close();
+    assert.deepEqual(p.errors, []);
+  });
+
+  test('손으로 고른 구성은 그날의 빌드와 같아도 남는다. 쓰던 도구가 우연히 오늘의 빌드와 같아도 이어 하면 켜져 있다', async () => {
+    const p = await open([390, 844], { storage: { ...MINE, 'cf-deck': JSON.stringify(D.deck) } });
+    const { page } = p;
+    await page.click('#btn-daily');
+    await page.click('#btn-start');
+    await until('판', () => p.game() !== null);
+    await page.reload();
+    await page.click('#btn-start');
+    await page.waitForFunction(() => document.getElementById('btn-daily')!.getAttribute('aria-pressed') === 'true');
+    await page.click('#btn-pause');
+    await page.click('#btn-quit');
+    await settle(200);
+    assert.equal(await store(page, 'cf-map'), MY_MAP);
+    await p.close();
+    // 누르지 않고 손으로 똑같이 고른 사람
+    const q = await open([390, 844], { storage: MINE });
+    for (let i = 0; i < 5; i++) await q.page.locator('#deck-pick .is-on').first().click();
+    for (const k of D.deck) await q.page.locator(`#deck-pick button[title^="${TOWERS[k].name} "]`).click();
+    await q.page.click('#btn-start');
+    await until('판', () => q.game() !== null);
+    await settle(200);
+    assert.deepEqual([...(JSON.parse((await store(q.page, 'cf-deck'))!) as string[])].sort(), [...D.deck].sort());
+    await q.close();
+    assert.deepEqual([...p.errors, ...q.errors], []);
   });
 
   test('내 판을 이어 하면 켜 두었던 오늘의 빌드는 꺼진다', async () => {
@@ -346,8 +409,13 @@ describe('새 버전으로', () => {
     q.page.on('load', () => loads++);
     await q.page.click('#btn-start');
     await until('새로 고침', () => loads === 1);
+    // 방금 만든 판은 버린다: 새 화면에서 고친 이름과 맵으로 새 판이 된다
+    assert.equal(await q.page.evaluate(() => sessionStorage.getItem('cf-resume')), null);
+    await q.page.fill('#name-input', '둘째');
+    await q.page.click('#map-pick button:nth-child(3)');
     await q.page.click('#btn-start');
     await until('판', () => q.game() !== null);
+    assert.deepEqual([q.game()!.name, q.game()!.state.map], ['둘째', 'hotfix']);
     await settle(300);
     assert.equal(loads, 1);
     await q.close();
