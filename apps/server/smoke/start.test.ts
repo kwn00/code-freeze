@@ -14,7 +14,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
-import { APP_VERSION, PROTOCOL_VERSION, type ServerMsg } from '@code-freeze/shared';
+import { APP_VERSION, LEADERBOARD_SEASON, PROTOCOL_VERSION, type ServerMsg } from '@code-freeze/shared';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const START = /^\s*startCommand:\s*(.+)$/m.exec(readFileSync(path.join(ROOT, 'render.yaml'), 'utf8'))![1]!.trim();
@@ -77,13 +77,29 @@ for (const [name, cmd] of [['render.yaml 의 startCommand', START], ['예전 명
     assert.equal(page.status, 200);
     assert.match(page.headers.get('content-type') ?? '', /^text\/html/);
     assert.match(page.headers.get('content-security-policy') ?? '', /default-src 'self'/);
+    assert.equal(page.headers.get('x-app'), 'code-freeze', '서비스 워커가 우리 화면을 알아보는 표시');
     const html = await page.text();
     const js = /src="(\/assets\/[^"]+\.js)"/.exec(html);
     assert.ok(js, '화면의 스크립트');
     const asset = await fetch(base + js[1]!);
     assert.equal(asset.status, 200);
     assert.match(asset.headers.get('content-type') ?? '', /javascript/);
+    assert.equal(asset.headers.get('x-app'), null);
     await asset.arrayBuffer();
+    // 서비스 워커: 스크립트로, 늘 새것인지 확인하게. 없는 파일에는 화면이 아니라 404 를
+    const sw = await fetch(`${base}/sw.js`);
+    assert.match(sw.headers.get('content-type') ?? '', /javascript/);
+    assert.equal(sw.headers.get('cache-control'), 'no-cache');
+    await sw.arrayBuffer();
+    for (const [p, status] of [['/assets/index-old.js', 404], ['/nothing.png', 404], ['/some/path', 200]] as const) {
+      const r = await fetch(base + p);
+      assert.equal(r.status, status, p);
+      await r.arrayBuffer();
+    }
+
+    const own = await fetch(`${base}/api/mine?name=${encodeURIComponent('손님')}`);
+    assert.deepEqual(await own.json(), { season: LEADERBOARD_SEASON, name: '손님', best: {}, loading: false, version: APP_VERSION });
+    for (const q of ['', '?name=', `?name=${encodeURIComponent('<b>x</b>')}`, `?name=${'가'.repeat(50)}`]) assert.equal((await fetch(`${base}/api/mine${q}`)).status, 400, q);
 
     const board = (await (await fetch(`${base}/api/leaderboard?map=main`)).json()) as { entries: unknown };
     assert.ok(Array.isArray(board.entries));

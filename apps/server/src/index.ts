@@ -4,6 +4,7 @@
  * HTTP
  *   GET  /healthz          살아 있는지 + 버전 + 순위표 저장소 상태 (배포 · 운영 확인용. DB 에 묻지 않는다)
  *   POST /api/session      1회용 세션 토큰 (IP 당 제한)
+ *   GET  /api/mine         이 닉네임의 맵별 최고 스프린트 (?name=닉네임. 메모리에서 답한다)
  *   GET  /api/leaderboard  읽기 전용 순위표 (메모리에서 답한다. ?season=N&map=ID&view=best|all)
  *   GET  그 밖             apps/client/dist 의 화면 파일
  * WS /ws                   게임 (protocol.ts)
@@ -14,7 +15,7 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
-import { APP_VERSION, DEFAULT_MAP, LEADERBOARD_SEASON, MAX_CLIENT_MSG_BYTES, PROTOCOL_VERSION, anonName, deckOfIndex, isMapId, isOver, parseClientMsg, type LeaderboardResponse, type ServerMsg } from '@code-freeze/shared';
+import { APP_VERSION, DEFAULT_MAP, LEADERBOARD_SEASON, MAX_CLIENT_MSG_BYTES, PROTOCOL_VERSION, anonName, deckOfIndex, isCleanName, isMapId, isOver, parseClientMsg, type LeaderboardResponse, type MineResponse, type ServerMsg } from '@code-freeze/shared';
 import { Game, GameManager } from './game';
 import { Leaderboard, MemoryStore, type LeaderboardStore } from './leaderboard';
 import { IpLimiter, SECURITY_HEADERS, TokenBucket, clientIp, issueSession, originAllowed, pathnameOf, queryOf, verifySession } from './security';
@@ -124,11 +125,17 @@ function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string
   let file = path.join(CLIENT_DIST, path.normalize(rel));
   // 경로 탈출(path traversal) 방지
   if (file !== CLIENT_DIST && !file.startsWith(CLIENT_DIST + path.sep)) return json(res, 403, { error: 'forbidden' });
-  if (!existsSync(file) || statSync(file).isDirectory()) file = path.join(CLIENT_DIST, 'index.html');
+  if (!existsSync(file) || statSync(file).isDirectory()) {
+    // 없는 파일(지난 배포의 스크립트 등)에 화면을 200 으로 주지 않는다: 브라우저나 서비스 워커가 그것을 스크립트로 저장하지 않게 (4.3.0)
+    if (path.extname(rel)) return json(res, 404, { error: 'not_found' });
+    file = path.join(CLIENT_DIST, 'index.html');
+  }
   if (!existsSync(file)) return json(res, 404, { error: 'client_not_built' });
   const ext = path.extname(file);
   const headers = {
     ...SECURITY_HEADERS,
+    // 서비스 워커(sw.js)가 우리 화면만 저장하는 표시. 빼면 서비스 워커가 스스로 물러난다 (4.3.0)
+    ...(ext === '.html' ? { 'X-App': 'code-freeze' } : {}),
     'Content-Type': MIME[ext] ?? 'application/octet-stream',
     'Cache-Control': file.includes(`${path.sep}assets${path.sep}`) || file.includes(`${path.sep}fonts${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache',
   };
@@ -155,6 +162,13 @@ function handleRequest(req: IncomingMessage, res: ServerResponse): void {
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'method_not_allowed' });
   if (!getLimiter.take(clientIp(req))) return json(res, 429, { error: 'rate_limited' }, { 'Retry-After': '10' });
+  if (pathname === '/api/mine') {
+    // 이 닉네임이 지금 시즌에 맵마다 막은 가장 높은 스프린트 (4.3.0. 타이틀의 '내 최고'). 메모리에서만 읽는다
+    const name = queryOf(req.url, 'name');
+    if (!isCleanName(name)) return json(res, 400, { error: 'bad_name' });
+    const body: MineResponse = { season: leaderboard.season, name, best: leaderboard.bestsOf(name), loading: !leaderboard.ready, version: APP_VERSION };
+    return json(res, 200, body);
+  }
   if (pathname === '/api/leaderboard') {
     // 읽기 전용 공개 정보. 지금 시즌은 메모리의 순위표를 그대로 (DB 를 기다리지 않는다).
     // 지난 시즌(?season=N)은 있는 시즌일 때만 저장소에서 한 번 읽어 잠시 들고 있는다. 맵(?map=ID)은 MAP_IDS 에 있는 것만 받는다

@@ -528,6 +528,19 @@ test('4.2.0: 내 최고 스프린트는 불러온 뒤에만, 그 맵의 같은 �
   assert.equal(lb.topCleared('나', 'main'), null);
 });
 
+test('4.3.0: 닉네임의 맵별 최고 스프린트. 순위표(50등) 밖이어도, 불러오기 전에는 비어 있다', async () => {
+  const lb = new Leaderboard(new MemoryStore(), 4);
+  const run = (name: string, map: 'main' | 'loop', cleared: number): void => void lb.record({ map, name, won: false, cleared, lives: 0, kills: 1, time: 10, simSeconds: 10, wallSeconds: 10, towers: [], deck: DECK_IX });
+  run('가', 'main', 12);
+  assert.deepEqual(lb.bestsOf('가'), {});
+  await lb.init();
+  run('가', 'main', 9);
+  run('가', 'loop', 3);
+  for (let i = 0; i < 60; i++) run(`고수${i}`, 'main', 25);
+  assert.deepEqual(lb.bestsOf('가'), { main: 12, loop: 3 });
+  assert.deepEqual(lb.bestsOf('나'), {});
+});
+
 test('4.2.0: prev 는 이 판을 더하기 전의 최고다 (새 최고를 세워도 옛 최고를 돌려준다). 남기지 않은 판이면 없다', async () => {
   const lb = new Leaderboard(new MemoryStore(), 4);
   await lb.init();

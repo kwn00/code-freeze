@@ -48,5 +48,5 @@ npm run test:browser  # 화면 검사: 320px 폭부터 데스크톱까지 독의
 
 - `packages/shared` — 서버와 클라이언트가 함께 쓰는 것: 콘텐츠(`content.ts`), 시뮬레이션(`sim.ts`), 통신 규격(`protocol.ts`), 상수, 닉네임, 버전과 새 소식(`releases.ts`)
 - `apps/server` — 판(`game.ts`), 리더보드(`leaderboard.ts`, `store-postgres.ts`), 보안(`security.ts`), 화면 파일(`static.ts`), 진입점(`index.ts`)
-- `apps/client` — 화면(`main.ts`, `render.ts`, `view.ts`, `net.ts`, `index.html`, `style.css`), 그림(`art.ts`, `sprites.ts`), 소리(`audio.ts`)
+- `apps/client` — 화면(`main.ts`, `render.ts`, `view.ts`, `net.ts`, `index.html`, `style.css`), 그림(`art.ts`, `sprites.ts`), 소리(`audio.ts`), 서비스 워커(`public/sw.js`. 잘못되면 사용자의 브라우저에 남는다: 바꾸면 `browser/offline.test.ts` 로 확인하고, 끄는 법은 `README.md`)
 - `docs/releases/` — 버전별 GitHub 릴리즈 본문

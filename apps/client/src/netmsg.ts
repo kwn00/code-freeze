@@ -12,6 +12,9 @@ export const WAKE_MS = 75_000;
 /** 판을 하던 중에 끊겼으면 서버는 깨어 있었다: 이만큼 지나면 통신을 의심한다 */
 export const DROP_MS = 20_000;
 
+/** 타이틀이 먼저 뜨고 서버는 아직 깨는 중일 때 (4.3.0) */
+export const WAKING_TEXT = '잠든 서버를 깨우는 중이에요. 그동안 맵과 도구를 골라 두세요';
+
 export const NET_TEXT = {
   waking: '서버에 연결하는 중… (잠든 서버는 깨는 데 20초쯤 걸려요)',
   offline: '인터넷에 연결되어 있지 않아요. Wi-Fi 나 데이터를 확인해 주세요',

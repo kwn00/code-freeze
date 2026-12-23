@@ -217,6 +217,17 @@ export interface LeaderboardEntry extends BoardEntry {
   rank: number;
 }
 
+/** GET /api/mine 의 응답 (4.3.0): 이 닉네임이 지금 시즌에 맵마다 막은 가장 높은 스프린트 */
+export interface MineResponse {
+  season: number;
+  name: string;
+  best: Partial<Record<MapId, number>>;
+  /** 저장된 기록을 아직 다 불러오지 못했다 (곧 다시 물어본다) */
+  loading: boolean;
+  /** 서버의 버전: 저장해 둔 옛 화면(서비스 워커)으로 들어왔는지 타이틀에서 알아본다 */
+  version: string;
+}
+
 /** GET /api/leaderboard 의 응답 */
 export interface LeaderboardResponse {
   /** 보고 있는 시즌 */
