@@ -1,11 +1,12 @@
 {
   "name": "@code-freeze/server",
   "private": true,
-  "version": "4.2.0",
+  "version": "4.2.1",
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "start": "NODE_ENV=production node --import tsx src/index.ts"
+    "build": "node build.mjs",
+    "start": "NODE_ENV=production node --enable-source-maps dist/index.mjs"
   },
   "dependencies": {
     "@code-freeze/shared": "*",
@@ -16,6 +17,7 @@
   "devDependencies": {
     "@types/node": "^22.10.0",
     "@types/pg": "^8.23.1",
-    "@types/ws": "^8.5.13"
+    "@types/ws": "^8.5.13",
+    "esbuild": "^0.28.0"
   }
 }

@@ -75,6 +75,8 @@ export interface Options {
   clock?: boolean;
   /** 판이 끝나면 돌려줄 순위 (기본: 순위표에 오르지 못한 판) */
   record?: Recorder;
+  /** n 번째(0부터) WebSocket 을 어떻게: 바로 끊거나, 붙들고 답하지 않는다 (기본: 판에 잇는다) */
+  sockets?: (n: number) => 'ok' | 'close' | 'hold';
 }
 
 export interface Session {
@@ -95,7 +97,7 @@ function flush(g: Game): void {
 }
 
 /** 타이틀 화면까지 */
-export async function open(size: Size, opts: Options = {}): Promise<Omit<Session, 'game'> & { game: () => Game | null; sessions: () => number }> {
+export async function open(size: Size, opts: Options = {}): Promise<Omit<Session, 'game'> & { game: () => Game | null; sessions: () => number; sleep: () => void }> {
   const ctx = await browser.newContext({ viewport: { width: size[0], height: size[1] }, hasTouch: opts.touch === true });
   const page = await ctx.newPage();
   page.setDefaultTimeout(8000);
@@ -120,7 +122,11 @@ export async function open(size: Size, opts: Options = {}): Promise<Omit<Session
     sessions++;
     return up ? r.fulfill({ json: { token: issueSession().token, v: PROTOCOL_VERSION } }) : r.fulfill({ status: 503, body: '' });
   });
+  let nth = 0;
   await page.routeWebSocket('**/ws', (ws) => {
+    const how = opts.sockets?.(nth++) ?? 'ok';
+    if (how === 'close') return void ws.close({ code: 1011 });
+    if (how === 'hold') return void ws.onMessage(() => {});
     socket = ws;
     const send = (m: ServerMsg): void => later(() => ws.send(JSON.stringify(m)));
     ws.onMessage((data) =>
@@ -165,6 +171,8 @@ export async function open(size: Size, opts: Options = {}): Promise<Omit<Session
       await socket!.close({ code: 1012 });
       await page.waitForSelector('#net-text:not(.hidden)');
     },
+    // 아직 붙지 않은 서버를 재운다 (앞단이 대신 503 으로 답한다). 깨우는 것은 reconnect
+    sleep: () => void (up = false),
     reconnect: () => void (up = true),
     close: () => ctx.close(),
   };

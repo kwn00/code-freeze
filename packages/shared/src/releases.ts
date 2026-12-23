@@ -21,6 +21,16 @@ export interface ReleaseNote {
 /** 최신 버전이 맨 위 */
 export const RELEASES: readonly ReleaseNote[] = [
   {
+    version: '4.2.1',
+    date: '2026-12-23',
+    title: '잠든 서버를 덜 기다려요',
+    items: [
+      '잠들었던 서버가 켜지면 기다리지 않고 바로 게임에 들어가요.',
+      '순위표도 서버가 켜지면 스스로 나타나요. 다시 열지 않아도 돼요.',
+      '난이도와 규칙은 그대로예요. 지금 시즌 기록도 그대로 이어져요.',
+    ],
+  },
+  {
     version: '4.2.0',
     date: '2026-12-22',
     title: '무엇이 오고, 왜 졌는지',

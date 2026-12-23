@@ -4,6 +4,7 @@
  * 서버가 보낸 값은 protocol.ts 의 모양대로 왔다고 믿지 않고, 화면에 쓰기 전에 main.ts 에서 확인한다.
  */
 import { DEFAULT_DECK, DEFAULT_MAP, PROTOCOL_VERSION, deckIndexOf, type ClientMsg, type MapId, type ServerMsg, type TowerId } from '@code-freeze/shared';
+import { REQUEST_CUT_MS, isSilent, retryWait } from './retry';
 
 const RESUME_KEY = 'cf-resume';
 /** 다시 붙지 않는 오류 (사용자가 새로고침하거나 다른 창에서 하는 중) */
@@ -22,6 +23,8 @@ function storage(): Storage | null {
 export class Net {
   private ws: WebSocket | null = null;
   private retry = 0;
+  /** 마지막 실패가 서버가 답하지 않은 것이었나 */
+  private silent = false;
   private stopped = false;
   private timer = 0;
   private name = '';
@@ -109,18 +112,33 @@ export class Net {
   private async open(): Promise<void> {
     this.status('connecting');
     let token: string;
+    /** 서버가 아예 답하지 않았다 (자고 있거나 다시 뜨는 중, 또는 통신 문제) */
+    let silent = true;
+    const cut = new AbortController();
+    const timer = window.setTimeout(() => cut.abort(), REQUEST_CUT_MS);
     try {
-      const res = await fetch('/api/session', { method: 'POST' });
+      const res = await fetch('/api/session', { method: 'POST', signal: cut.signal });
+      silent = isSilent(res);
       if (!res.ok) throw new Error(`session ${res.status}`);
       const body = (await res.json()) as { token?: unknown };
       if (typeof body.token !== 'string') throw new Error('session');
       token = body.token;
     } catch {
-      return this.later();
+      return this.later(silent);
+    } finally {
+      window.clearTimeout(timer);
     }
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${proto}//${location.host}/ws`);
     this.ws = ws;
+    // 붙다가 멎으면 끊고 다시 (요청과 같다)
+    const stuck = window.setTimeout(() => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      ws.onmessage = null;
+      ws.close();
+      this.later(true);
+    }, REQUEST_CUT_MS);
     ws.onopen = () => {
       const resume = this.resumeKey;
       const hello: ClientMsg = { t: 'hello', v: PROTOCOL_VERSION, token, name: this.name, ...(resume ? { resume } : { map: this.map, deck: deckIndexOf(this.deck) }) };
@@ -135,12 +153,16 @@ export class Net {
         return;
       }
       if (m.t === 'welcome') {
+        window.clearTimeout(stuck);
         this.retry = 0;
         this.resumeKey = typeof m.resume === 'string' ? m.resume : null;
         this.status('online');
       }
       if (m.t === 'error') {
-        if (m.code === 'resume_failed') this.resumeKey = null; // 다음 시도는 새 판으로
+        if (m.code === 'resume_failed') {
+          this.resumeKey = null; // 다음 시도는 새 판으로
+          this.retry = 0; // 서버는 깨어 있다: 바로 (서버가 자는 동안 사라진 판의 키를 들고 다시 온 사람)
+        }
         if (FATAL.has(m.code)) {
           this.stopped = true;
           this.status('offline', m.message);
@@ -149,16 +171,20 @@ export class Net {
       this.onMessage(m);
     };
     ws.onclose = () => {
+      window.clearTimeout(stuck);
       if (this.ws !== ws) return;
       this.ws = null;
       if (!this.stopped) this.later();
     };
   }
 
-  private later(): void {
+  private later(silent = false): void {
     if (this.stopped) return;
     this.status('connecting');
-    const wait = Math.min(10_000, 500 * 2 ** this.retry++);
+    // 깨는 동안 센 횟수로 거절당한 것까지 오래 기다리지 않게: 서버가 답하기 시작하면 처음부터 센다
+    if (!silent && this.silent) this.retry = 0;
+    this.silent = silent;
+    const wait = retryWait(this.retry++, this.waited, silent);
     window.clearTimeout(this.timer);
     this.waiting = true;
     this.timer = window.setTimeout(() => {
