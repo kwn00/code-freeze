@@ -4,7 +4,7 @@
  * 서버가 보낸 값은 protocol.ts 의 모양대로 왔다고 믿지 않고, 화면에 쓰기 전에 main.ts 에서 확인한다.
  */
 import { DEFAULT_DECK, DEFAULT_MAP, PROTOCOL_VERSION, deckIndexOf, type ClientMsg, type MapId, type ServerMsg, type TowerId } from '@code-freeze/shared';
-import { REQUEST_CUT_MS, isSilent, retryWait } from './retry';
+import { REQUEST_CUT_MS, frontAnswer, retryWait, type Front } from './retry';
 
 const RESUME_KEY = 'cf-resume';
 /** 다시 붙지 않는 오류 (사용자가 새로고침하거나 다른 창에서 하는 중) */
@@ -25,6 +25,8 @@ export class Net {
   private retry = 0;
   /** 마지막 실패가 서버가 답하지 않은 것이었나 */
   private silent = false;
+  /** 마지막 시도에 서버의 앞단(Render)이 대신 답했으면 그 까닭: 통신은 되는데 서버가 자고 있다 (4.3.1) */
+  front: Front | null = null;
   private stopped = false;
   private timer = 0;
   private name = '';
@@ -114,17 +116,19 @@ export class Net {
     let token: string;
     /** 서버가 아예 답하지 않았다 (자고 있거나 다시 뜨는 중, 또는 통신 문제) */
     let silent = true;
+    let front: Front | null = null;
     const cut = new AbortController();
     const timer = window.setTimeout(() => cut.abort(), REQUEST_CUT_MS);
     try {
       const res = await fetch('/api/session', { method: 'POST', signal: cut.signal });
-      silent = isSilent(res);
+      front = frontAnswer(res);
+      silent = front !== null;
       if (!res.ok) throw new Error(`session ${res.status}`);
       const body = (await res.json()) as { token?: unknown };
       if (typeof body.token !== 'string') throw new Error('session');
       token = body.token;
     } catch {
-      return this.later(silent);
+      return this.later(silent, front);
     } finally {
       window.clearTimeout(timer);
     }
@@ -178,13 +182,14 @@ export class Net {
     };
   }
 
-  private later(silent = false): void {
+  private later(silent = false, front: Front | null = null): void {
     if (this.stopped) return;
+    this.front = front;
     this.status('connecting');
     // 깨는 동안 센 횟수로 거절당한 것까지 오래 기다리지 않게: 서버가 답하기 시작하면 처음부터 센다
     if (!silent && this.silent) this.retry = 0;
     this.silent = silent;
-    const wait = retryWait(this.retry++, this.waited, silent);
+    const wait = retryWait(this.retry++, this.waited, silent, front);
     window.clearTimeout(this.timer);
     this.waiting = true;
     this.timer = window.setTimeout(() => {

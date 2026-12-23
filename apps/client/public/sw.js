@@ -15,9 +15,10 @@
 const CACHE = 'cf-page';
 /** 서버가 깨어 있으면 0.5초쯤이면 답한다. 이만큼 답이 없으면 저장한 화면을 먼저 보인다 */
 const WAIT_MS = 2500;
-/** 자는 서버를 깨우며 다시 보는 사이와 횟수 */
+/** 자는 서버를 깨우며 다시 보는 사이와, 언제까지 보는지. 앞단이 요청이 몰렸다고 깨우기를 미루면(429) 더 뜸하게 (4.3.1) */
 const WAKE_MS = 3000;
-const WAKE_TRIES = 20;
+const LIMITED_MS = 10_000;
+const WAKE_FOR_MS = 60_000;
 /** 화면이 뜨는 데 드는 것 가운데 이름에 해시가 없는 것. 한 번 저장하면 다시 받지 않는다: 파일을 바꾸면 이름도 바꾼다 */
 const EXTRA = ['/fonts/Galmuri11.woff2'];
 
@@ -67,10 +68,11 @@ const settle = (res) => (isOurs(res) ? keep(res) : leave());
 
 /** 깰 때까지 다시 본다 (첫 요청에 502 가 나면 그 요청은 서버를 깨우지 못했을 수 있다). 깨면 새 화면을 저장한다 */
 async function wake() {
-  for (let i = 0; i < WAKE_TRIES; i++) {
-    await sleep(WAKE_MS);
+  for (let t = 0, wait = WAKE_MS; t < WAKE_FOR_MS; t += wait) {
+    await sleep(wait);
     const res = await fetchPage().catch(() => null);
     if (res && isPage(res)) return settle(res);
+    wait = res && res.status === 429 ? LIMITED_MS : WAKE_MS;
   }
 }
 

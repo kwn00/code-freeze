@@ -9,6 +9,18 @@ const ROW = { rank: 1, name: '버그헌터', cleared: 24, lives: 5, kills: 300, 
 
 const shows = async (page: Page, sel: string, text: string): Promise<void> => void (await page.waitForFunction(([q, t]) => document.querySelector(q!)!.textContent!.includes(t!), [sel, text]));
 
+/** 순위표가 그만 물을 때까지 가짜 시계를 감는다. 물은 횟수를 돌려준다 (실제로 흐른 시간도 더해지므로 바쁜 기계에서는 조금 적다) */
+async function untilRetry(page: Page, asked: () => number, step: number): Promise<number> {
+  for (let k = 1; k < 60; k++) {
+    await until(`${k}번째`, () => asked() >= k);
+    await settle(15);
+    if (await page.locator('.board__retry').count()) return k;
+    assert.match((await page.textContent('#board-body'))!, /불러오는 중… 서버가 잠들어/);
+    await page.clock.fastForward(step);
+  }
+  return assert.fail('계속 묻는다');
+}
+
 describe('잠든 서버', { concurrency: 4 }, () => {
   test('시작을 누르고 기다리면, 서버가 켜진 뒤 2초쯤 안에 판에 들어간다', async () => {
     const o = await open([360, 740]);
@@ -79,6 +91,71 @@ describe('잠든 서버', { concurrency: 4 }, () => {
     await o.page.click('.board__retry');
     await shows(o.page, '#board-body', '요청이 너무 많아요');
     assert.equal(n, 3);
+    await o.close();
+    assert.deepEqual(o.errors, []);
+  });
+
+  test('앞단이 깨우기를 미루면(429): 깨는 중이라고 알리며 5초마다 묻고, 시작을 누르면 한 가지로만 묻는다. 깨면 들어간다 (4.3.1)', async () => {
+    const o = await open([360, 740], { clock: true });
+    const { page } = o;
+    const limited = { status: 429, contentType: 'application/json', headers: { 'x-render-routing': 'hibernate-rate-limited' }, body: '{}' };
+    let up = false;
+    let mine = 0;
+    let session = 0;
+    await page.route('**/api/mine?*', (r) => (mine++, up ? r.fulfill({ contentType: 'application/json', body: '{}' }) : r.fulfill(limited)));
+    await page.route('**/healthz', (r) => (mine++, up ? r.fulfill({ contentType: 'application/json', body: '{"ok":true}' }) : r.fulfill(limited)));
+    await page.route('**/api/session', (r) => (session++, up ? r.fallback() : r.fulfill(limited)));
+    const pass = async (ms: number): Promise<void> => {
+      for (let t = 0; t < ms; t += 1000) {
+        await page.clock.fastForward(1000);
+        await settle(12);
+      }
+    };
+    await page.reload();
+    await until('한 번 물음', () => mine === 1);
+    await pass(3000);
+    await shows(page, '#status-text', '깨우는 중이에요');
+    await pass(57_000);
+    assert.ok(mine >= 11 && mine <= 13, `1분에 ${mine}번`);
+    await shows(page, '#status-text', '깨우는 중이에요');
+    // 통신은 되고 있으니 Wi-Fi 탓을 하지 않는다. 그 뒤로도 계속 묻는다
+    await pass(60_000);
+    await shows(page, '#status-text', '평소보다 늦게');
+    const late = mine;
+    await pass(60_000);
+    assert.ok(mine - late >= 5 && mine - late <= 7, `늦을 때 1분에 ${mine - late}번`);
+    // 시작을 누르면 판에 들어가려는 것만 묻는다
+    await page.fill('#name-input', '손님');
+    await page.click('#btn-start');
+    await until('세션 요청', () => session === 1);
+    const before = mine;
+    await shows(page, '#status-text', '서버에 연결하는 중');
+    await pass(80_000);
+    assert.equal(mine, before);
+    assert.ok(session >= 14 && session <= 18, `80초에 ${session}번`);
+    await shows(page, '#status-text', '평소보다 늦게');
+    up = true;
+    await pass(11_000);
+    await page.waitForFunction(() => document.getElementById('money')!.textContent === '200');
+    await until('들어간 뒤 내 최고를 물음', () => mine === before + 1);
+    assert.equal(await page.textContent('#status-text'), '');
+    await o.close();
+    assert.deepEqual(o.errors, []);
+  });
+
+  test('순위표: 앞단이 429 로 미루면 거절당한 것이 아니라 깨는 중으로 보고, 오래면 서버가 늦다고 한다 (4.3.1)', async () => {
+    const o = await open([360, 740], { clock: true });
+    const { page } = o;
+    let n = 0;
+    let up = false;
+    await page.route('**/api/leaderboard?*', (r) => (n++, up ? r.fulfill({ contentType: 'application/json', body: BOARD(false, [ROW]) }) : r.fulfill({ status: 429, contentType: 'text/html', body: '' })));
+    await page.click('#btn-board');
+    const tries = await untilRetry(page, () => n, 5_050);
+    assert.ok(tries >= 14 && tries <= 19, `90초에 ${tries}번`);
+    await shows(page, '#board-body', '평소보다 늦게 깨어나고');
+    up = true;
+    await page.click('.board__retry');
+    await page.waitForSelector('#board-body .row');
     await o.close();
     assert.deepEqual(o.errors, []);
   });
@@ -184,12 +261,8 @@ describe('잠든 서버', { concurrency: 4 }, () => {
     let hang = false;
     await page.route('**/api/leaderboard?*', (r) => (n++, hang ? undefined : r.fulfill({ status: 502, contentType: 'text/html', body: '' })));
     await page.click('#btn-board');
-    for (let k = 1; k <= 45; k++) {
-      await until(`${k}번째`, () => n >= k);
-      await settle(15);
-      await page.clock.fastForward(2_050);
-    }
-    await page.waitForSelector('.board__retry');
+    const tries = await untilRetry(page, () => n, 2_050);
+    assert.ok(tries >= 35 && tries <= 45, `90초에 ${tries}번`);
     hang = true;
     n = 0;
     await page.click('.board__retry');
