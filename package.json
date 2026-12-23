@@ -1,7 +1,7 @@
 {
   "name": "code-freeze",
   "private": true,
-  "version": "4.2.0",
+  "version": "4.2.1",
   "type": "module",
   "workspaces": [
     "packages/*",
@@ -12,10 +12,11 @@
   },
   "scripts": {
     "dev": "concurrently -n server,client -c magenta,cyan \"npm run dev -w @code-freeze/server\" \"npm run dev -w @code-freeze/client\"",
-    "build": "npm run build -w @code-freeze/client",
+    "build": "npm run build -w @code-freeze/client && npm run build -w @code-freeze/server",
     "start": "npm run start -w @code-freeze/server",
     "typecheck": "tsc -p packages/shared && tsc -p apps/server && tsc -p apps/client && tsc -p apps/client/tsconfig.test.json",
     "test": "tsx --test packages/shared/src/*.test.ts apps/server/src/*.test.ts apps/client/src/*.test.ts",
+    "test:start": "tsx --test apps/server/smoke/*.test.ts",
     "test:browser": "tsx --test apps/client/browser/*.test.ts"
   },
   "devDependencies": {

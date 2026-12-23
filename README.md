@@ -60,9 +60,10 @@ Friday Deploy 와 같은 세계: 같은 주인공(후드티 + 헤드폰 개발�
 npm install
 npm run dev        # 서버(:8787) + 화면(Vite, /api · /ws 를 서버로 넘긴다)
 npm test           # 규칙 · 밸런스 · 통신 규격 · 서버 · 리더보드 · 보안 · 릴리즈 규칙
-npm run build      # apps/client/dist
+npm run build      # 화면(apps/client/dist)과 서버(apps/server/dist)
+npm run test:start    # 빌드한 서버를 배포할 때와 같은 명령으로 켜 본다 (빌드한 뒤)
 npm run test:browser  # 화면 검사 (빌드한 뒤. Chromium 이 있어야 한다)
-npm start          # 빌드한 화면까지 서버 하나로 (NODE_ENV=production 이면 SESSION_SECRET 필요)
+npm start          # 빌드한 서버 하나로 화면까지 (NODE_ENV=production 이면 SESSION_SECRET 필요)
 ```
 
 환경 변수는 `.env.example` 참고. `DATABASE_URL` 이 없으면 순위표는 서버 메모리에만 있다.
@@ -72,7 +73,7 @@ npm start          # 빌드한 화면까지 서버 하나로 (NODE_ENV=productio
 1. [Neon](https://neon.tech) 에서 프로젝트를 만들고 연결 주소(`...?sslmode=require`, 풀링 주소도 된다)를 복사한다. 테이블은 서버가 처음 쓸 때 만든다.
 2. Render 대시보드 → New → Blueprint → 이 저장소 → Apply (`render.yaml`). `SESSION_SECRET` 은 Render 가 만든다.
 3. 서비스의 Environment 에 `DATABASE_URL` 을 넣는다.
-4. 배포된 서버의 `/healthz` 로 버전과 순위표 저장소 상태(`db`: `ok` 저장됨 · `connecting` 처음 불러오는 중 · `retrying` 실패해서 15초마다 다시 시도 중 · `memory` 서버 메모리에만, `unsaved`: 아직 DB 에 못 쓴 기록 수)를 본다.
+4. 배포된 서버의 `/healthz` 로 버전과 순위표 저장소 상태(`db`: `ok` 저장됨 · `connecting` 처음 불러오는 중 · `retrying` 실패해서 15초마다 다시 시도 중 · `memory` 서버 메모리에만, `unsaved`: 아직 DB 에 못 쓴 기록 수), 켜지는 데 걸린 시간(`bootMs`, 4.2.1)을 본다. 무료 서버는 15분 쉬면 잠들고, 다음 접속 때 처음부터 켜진다. `bootMs` 는 그때 기다리는 시간 가운데 우리 몫이다.
 5. 이후 `main` 에 머지할 때마다 자동으로 배포되고, `.github/workflows/release.yml` 이 태그와 GitHub 릴리즈를 만든다.
 
 ## 시즌

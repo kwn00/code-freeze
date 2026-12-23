@@ -1,6 +1,6 @@
 name: ci
 
-# PR 과 main 푸시마다 타입 검사 · 단위 테스트 · 클라이언트 빌드 · 브라우저 화면 검사를 돌린다 (CLAUDE.md 의 "검증" 과 같은 명령).
+# PR 과 main 푸시마다 타입 검사 · 단위 테스트 · 빌드 · 서버 켜 보기 · 브라우저 화면 검사를 돌린다 (CLAUDE.md 의 "검증" 과 같은 명령).
 # - 배포는 하지 않는다. 배포는 Render 가 main 푸시를 보고 따로 한다.
 # - 저장소를 읽기만 한다 (contents: read). 비밀값을 쓰지 않는다.
 # - DB 테스트(store-postgres.test.ts)는 이 작업 안에서만 뜨는 빈 PostgreSQL 컨테이너로 돌린다. 운영 DB(Neon) 주소는 넣지 않는다.
@@ -58,8 +58,14 @@ jobs:
           TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
         run: npm test
 
-      - name: 클라이언트 빌드
+      - name: 빌드 (화면 · 서버)
         run: npm run build
+
+      # 배포할 때와 같은 명령(render.yaml startCommand)으로 켜서 화면 · 순위표 · 판 · 종료까지
+      - name: 서버 켜 보기
+        env:
+          TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
+        run: npm run test:start
 
   # 여러 화면 크기에서 버튼이 화면 밖으로 나가거나 글이 잘리지 않는지 (apps/client/browser). 러너에 깔려 있는 Chrome 을 쓴다
   browser:

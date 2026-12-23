@@ -34,7 +34,8 @@ Friday Deploy 패밀리의 타워디펜스 웹 게임이다. 서버 한 프로�
 ```bash
 npm run typecheck   # 타입 검사
 npm test            # 단위 테스트 (규칙, 밸런스, 통신 규격, 서버 판, 리더보드, 보안, 릴리즈 규칙)
-npm run build       # 클라이언트 빌드
+npm run build       # 화면과 서버 빌드 (서버는 파일 하나로 묶는다: apps/server/build.mjs)
+npm run test:start  # 빌드한 서버를 render.yaml 의 startCommand 그대로 켜 본다 (화면 · 순위표 · 판 · 종료)
 npm run test:browser  # 화면 검사: 320px 폭부터 데스크톱까지 독의 버튼 · 글이 화면에 들어가는지 (빌드한 뒤, Chromium 필요)
 ```
 

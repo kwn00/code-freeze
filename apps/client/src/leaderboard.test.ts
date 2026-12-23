@@ -63,6 +63,7 @@ test('빈 순위표 글과 목록 이름에 시즌과 맵이 들어간다', () =
     assert.ok(emptyText({ season: 2, current: 2, map, loading: false }).startsWith(`시즌 2 · ${name}에는 아직 기록이 없어요.`));
     assert.equal(emptyText({ season: 1, current: 2, map, loading: false }), `시즌 1 · ${name}에는 기록이 없어요.`);
     assert.ok(emptyText({ season: 2, current: 2, map, loading: true }).includes('불러오는 중'));
+    assert.ok(emptyText({ season: 2, current: 2, map, loading: true }, true).includes('다시 열어'), '기다리다 그만두었으면 할 일을');
     assert.equal(listLabel({ season: 2, current: 2, map }), `시즌 2 · ${name} 순위표`);
     assert.equal(listLabel({ season: 1, current: 2, map }), `시즌 1 · ${name} 순위표 (지난 시즌)`);
   }

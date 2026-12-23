@@ -4,8 +4,11 @@
  * 서버가 보낸 값은 protocol.ts 의 모양대로 왔다고 믿지 않고, 화면에 쓰기 전에 main.ts 에서 확인한다.
  */
 import { DEFAULT_DECK, DEFAULT_MAP, PROTOCOL_VERSION, deckIndexOf, type ClientMsg, type MapId, type ServerMsg, type TowerId } from '@code-freeze/shared';
+import { isSilent, retryWait } from './retry';
 
 const RESUME_KEY = 'cf-resume';
+/** 세션 요청이 이만큼 답이 없으면 그만두고 다시 (망이 바뀌어 멎은 요청을 붙들고 있지 않게. 깨는 중인 서버는 15초쯤 붙들었다가 답하기도 한다) */
+const SESSION_TIMEOUT_MS = 30_000;
 /** 다시 붙지 않는 오류 (사용자가 새로고침하거나 다른 창에서 하는 중) */
 const FATAL = new Set(['version_mismatch', 'replaced', 'server_full', 'bad_message', 'rate_limited']);
 
@@ -109,14 +112,21 @@ export class Net {
   private async open(): Promise<void> {
     this.status('connecting');
     let token: string;
+    /** 서버가 아예 답하지 않았다 (자고 있거나 다시 뜨는 중, 또는 통신 문제) */
+    let silent = true;
+    const cut = new AbortController();
+    const timer = window.setTimeout(() => cut.abort(), SESSION_TIMEOUT_MS);
     try {
-      const res = await fetch('/api/session', { method: 'POST' });
+      const res = await fetch('/api/session', { method: 'POST', signal: cut.signal });
+      silent = isSilent(res);
       if (!res.ok) throw new Error(`session ${res.status}`);
       const body = (await res.json()) as { token?: unknown };
       if (typeof body.token !== 'string') throw new Error('session');
       token = body.token;
     } catch {
-      return this.later();
+      return this.later(silent);
+    } finally {
+      window.clearTimeout(timer);
     }
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${proto}//${location.host}/ws`);
@@ -140,7 +150,10 @@ export class Net {
         this.status('online');
       }
       if (m.t === 'error') {
-        if (m.code === 'resume_failed') this.resumeKey = null; // 다음 시도는 새 판으로
+        if (m.code === 'resume_failed') {
+          this.resumeKey = null; // 다음 시도는 새 판으로
+          this.retry = 0; // 서버는 깨어 있다: 바로 (서버가 자는 동안 사라진 판의 키를 들고 다시 온 사람)
+        }
         if (FATAL.has(m.code)) {
           this.stopped = true;
           this.status('offline', m.message);
@@ -155,10 +168,10 @@ export class Net {
     };
   }
 
-  private later(): void {
+  private later(silent = false): void {
     if (this.stopped) return;
     this.status('connecting');
-    const wait = Math.min(10_000, 500 * 2 ** this.retry++);
+    const wait = retryWait(this.retry++, this.waited, silent);
     window.clearTimeout(this.timer);
     this.waiting = true;
     this.timer = window.setTimeout(() => {

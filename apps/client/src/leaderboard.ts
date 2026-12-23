@@ -26,6 +26,7 @@ import {
   type MapId,
   type TowerId,
 } from '@code-freeze/shared';
+import { WAKE_FOR_MS, WAKE_RETRY_MS, isSilent } from './retry';
 import { towerColor } from './art';
 import { mapThumb } from './maps';
 import { bake } from './sprites';
@@ -216,8 +217,8 @@ export function mineRankOn(mine: MyPlace | null, data: Pick<LeaderboardResponse,
 }
 
 /** 기록이 하나도 없을 때의 글 (어느 시즌의 어느 맵인지 함께) */
-export function emptyText(data: Pick<LeaderboardResponse, 'season' | 'current' | 'map' | 'loading'>): string {
-  if (data.loading) return '저장된 기록을 불러오는 중이에요. 잠시 뒤 다시 열어 주세요.';
+export function emptyText(data: Pick<LeaderboardResponse, 'season' | 'current' | 'map' | 'loading'>, late = false): string {
+  if (data.loading) return late ? '저장된 기록을 아직 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.' : '저장된 기록을 불러오는 중이에요. 곧 나타나요.';
   const where = `시즌 ${data.season} · ${MAPS[data.map].name}`;
   return data.season === data.current ? `${where}에는 아직 기록이 없어요. 첫 번째 프리즈의 주인공이 되어 보세요!` : `${where}에는 기록이 없어요.`;
 }
@@ -277,6 +278,27 @@ function deckLine(deck: readonly number[], icon: TowerIcon): HTMLElement {
     line.append(ic);
   }
   return line;
+}
+
+/** 서버가 저장된 기록을 불러오는 동안 다시 받는 사이와 횟수 (켜진 뒤 몇 초면 끝난다) */
+const LOADING_RETRY_MS = 3_000;
+const LOADING_TRIES = 20;
+
+/** 서버가 답할 때까지 (깨는 중이면 2초마다 다시. 순위표를 닫거나 다른 것을 고르면 signal 로 그만둔다) */
+async function ask(url: string, signal: AbortSignal): Promise<Response> {
+  const from = performance.now();
+  for (;;) {
+    let res: Response | null = null;
+    try {
+      res = await fetch(url, { signal });
+    } catch (err) {
+      if (signal.aborted) throw err;
+    }
+    if (res && !isSilent(res)) return res;
+    if (!navigator.onLine || performance.now() - from >= WAKE_FOR_MS) throw new Error('순위표를 불러오지 못했어요.');
+    await new Promise((r) => setTimeout(r, WAKE_RETRY_MS));
+    if (signal.aborted) throw new DOMException('closed', 'AbortError');
+  }
 }
 
 export class Leaderboard {
@@ -384,7 +406,11 @@ export class Leaderboard {
     if (back && back.isConnected && back.offsetParent !== null) back.focus({ preventScroll: true });
   }
 
-  private async load(force: boolean): Promise<void> {
+  /**
+   * 순위표를 받는다. 서버가 자고 있으면 깰 때까지 스스로 다시 본다 (4.2.1).
+   * again: 서버가 저장된 기록을 아직 불러오는 중이라 다시 받는 횟수. 보던 것은 그대로 두고, 다 불러왔을 때만 바꿔 그린다
+   */
+  private async load(force: boolean, again = 0): Promise<void> {
     this.abort?.abort();
     const seq = ++this.seq;
     const map = this.map;
@@ -392,13 +418,15 @@ export class Leaderboard {
     const hit = this.cache.get(key);
     if (!force && hit && Date.now() - hit.at < CACHE_MS) return this.render(hit.data);
     this.abort = new AbortController();
-    this.note.classList.add('hidden');
-    this.body.setAttribute('aria-busy', 'true');
-    this.body.replaceChildren(node('p', 'board__msg', '불러오는 중… 서버가 잠들어 있었다면 1분쯤 걸릴 수 있어요.'));
+    if (!again) {
+      this.note.classList.add('hidden');
+      this.body.setAttribute('aria-busy', 'true');
+      this.body.replaceChildren(node('p', 'board__msg', '불러오는 중… 서버가 잠들어 있었다면 20초쯤 걸릴 수 있어요.'));
+    }
     try {
       const q = new URLSearchParams({ map, view: this.view });
       if (this.season !== null) q.set('season', String(this.season));
-      const res = await fetch(`/api/leaderboard?${q}`, { signal: this.abort.signal });
+      const res = await ask(`/api/leaderboard?${q}`, this.abort.signal);
       if (res.status === 429) throw new Error('잠시 뒤에 다시 열어 주세요 (요청이 너무 많아요).');
       if (!res.ok) throw new Error('순위표를 불러오지 못했어요.');
       const data = checkBoard(await res.json(), map);
@@ -407,9 +435,16 @@ export class Leaderboard {
       const k = boardKey(data.season, data.map, data.view);
       if (data.loading) this.cache.delete(k);
       else this.cache.set(k, { at: Date.now(), data });
-      this.render(data);
+      if (data.loading && again < LOADING_TRIES)
+        window.setTimeout(() => {
+          if (seq === this.seq) void this.load(true, again + 1);
+        }, LOADING_RETRY_MS);
+      const late = data.loading && again >= LOADING_TRIES;
+      if (!again || !data.loading || late) this.render(data, late);
     } catch (err) {
       if (seq !== this.seq) return;
+      // 보던 것은 남기고, 더 기다리지 않는다는 것만 알린다
+      if (again && this.shownData) return this.render(this.shownData, true);
       const msg = err instanceof Error && err.name !== 'AbortError' && err.message.endsWith('.') ? err.message : '순위표를 불러오지 못했어요.';
       const retry = node('button', 'btn board__retry', '↻ 다시 시도');
       retry.type = 'button';
@@ -473,7 +508,8 @@ export class Leaderboard {
     void this.load(false).then(() => (this.tabs.querySelector('.tab--on') as HTMLElement | null)?.focus({ preventScroll: true }));
   }
 
-  private render(data: LeaderboardResponse): void {
+  /** late: 저장된 기록을 기다리다 그만두었다 (DB 가 오래 답하지 않는다) */
+  private render(data: LeaderboardResponse, late = false): void {
     this.shownData = data;
     this.body.removeAttribute('aria-busy');
     this.renderTabs(data);
@@ -485,12 +521,14 @@ export class Leaderboard {
       : !data.persistent
       ? '기록은 서버 메모리에 있어서 서버가 다시 시작되면 사라져요.'
       : data.loading
-        ? '저장된 기록을 아직 불러오지 못했어요. 잠시 뒤 다시 열면 목록과 순위가 달라질 수 있어요.'
+        ? late
+          ? '저장된 기록을 아직 불러오지 못했어요. 잠시 뒤 다시 열면 목록과 순위가 달라질 수 있어요.'
+          : '저장된 기록을 불러오는 중이에요. 다 불러오면 목록과 순위가 바뀌어요.'
         : '';
     this.note.classList.toggle('hidden', !note);
     this.note.textContent = note;
     if (data.entries.length === 0) {
-      this.body.replaceChildren(node('p', 'board__msg', emptyText(data)));
+      this.body.replaceChildren(node('p', 'board__msg', emptyText(data, late)));
       return;
     }
     const mineRank = mineRankOn(this.mine, data);

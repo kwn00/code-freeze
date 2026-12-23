@@ -95,7 +95,7 @@ function flush(g: Game): void {
 }
 
 /** 타이틀 화면까지 */
-export async function open(size: Size, opts: Options = {}): Promise<Omit<Session, 'game'> & { game: () => Game | null; sessions: () => number }> {
+export async function open(size: Size, opts: Options = {}): Promise<Omit<Session, 'game'> & { game: () => Game | null; sessions: () => number; sleep: () => void }> {
   const ctx = await browser.newContext({ viewport: { width: size[0], height: size[1] }, hasTouch: opts.touch === true });
   const page = await ctx.newPage();
   page.setDefaultTimeout(8000);
@@ -165,6 +165,8 @@ export async function open(size: Size, opts: Options = {}): Promise<Omit<Session
       await socket!.close({ code: 1012 });
       await page.waitForSelector('#net-text:not(.hidden)');
     },
+    // 아직 붙지 않은 서버를 재운다 (앞단이 대신 503 으로 답한다). 깨우는 것은 reconnect
+    sleep: () => void (up = false),
     reconnect: () => void (up = true),
     close: () => ctx.close(),
   };

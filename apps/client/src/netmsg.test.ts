@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { RESUME_WINDOW_MS } from '@code-freeze/shared';
 import { DROP_MS, NET_TEXT, WAKE_MS, connectingText } from './netmsg';
 
-test('타이틀에서 연결하는 중: 1분쯤은 잠든 서버, 그보다 오래면 통신을 확인해 보라고', () => {
+test('타이틀에서 연결하는 중: 1분까지는 잠든 서버, 그보다 오래면 통신을 확인해 보라고', () => {
   assert.equal(connectingText(0, true, false), NET_TEXT.waking);
   assert.equal(connectingText(60_000, true, false), NET_TEXT.waking);
-  assert.ok(WAKE_MS > 60_000); // 깨는 데 1분쯤: 그 전에 통신 탓을 하지 않는다
+  assert.ok(WAKE_MS > 60_000); // 깨는 데 길면 1분: 그 전에 통신 탓을 하지 않는다
   assert.equal(connectingText(WAKE_MS, true, false), NET_TEXT.slow);
   assert.ok(!NET_TEXT.slow.includes('잠든'));
 });
