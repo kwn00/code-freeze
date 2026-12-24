@@ -23,6 +23,15 @@ async function pass(page: Page, seconds: number): Promise<void> {
   }
 }
 
+/** 이제부터 타이틀의 글이 비는 횟수를 센다 */
+const empties = (page: Page): Promise<void> =>
+  page.evaluate(() => {
+    const w = window as unknown as { empties: number };
+    w.empties = 0;
+    const el = document.getElementById('status-text')!;
+    new MutationObserver(() => void (el.textContent || w.empties++)).observe(el, { childList: true, characterData: true, subtree: true });
+  });
+
 /** 순위표가 그만 물을 때까지 가짜 시계를 감는다. 물은 횟수를 돌려준다 (실제로 흐른 시간도 더해지므로 바쁜 기계에서는 조금 적다) */
 async function untilRetry(page: Page, asked: () => number, step: number): Promise<number> {
   for (let k = 1; k < 60; k++) {
@@ -222,16 +231,20 @@ describe('잠든 서버', { concurrency: 4 }, () => {
         await shows(page, '#status-text', '인터넷에 연결되어 있지 않아요');
         hold = true;
         n = 0;
+        await empties(page);
         await page.context().setOffline(false);
       } else {
         await pass(page, 5);
+        await shows(page, '#status-text', '깨우는 중이에요');
         hold = true;
         n = 0;
+        await empties(page);
         await page.clock.fastForward(21 * 60_000);
       }
       await until('다시 물음', () => n >= 1);
       await pass(page, 14);
       assert.match((await page.textContent('#status-text'))!, /깨우는 중이에요/, away);
+      assert.equal(await page.evaluate(() => (window as unknown as { empties: number }).empties), 0, `${away}: 깨지 않았는데 글이 비었다`);
       o.sleep();
       await page.click('#btn-start');
       await pass(page, 10);
@@ -245,6 +258,22 @@ describe('잠든 서버', { concurrency: 4 }, () => {
       await o.close();
       assert.deepEqual(o.errors, []);
     }
+  });
+
+  test('서버는 깼는데 WebSocket 이 거듭 막히면(회사망 등) 서버가 늦다고 하지 않고 통신을 확인해 보라고 한다 (4.3.1)', async () => {
+    const o = await open([360, 740], { clock: true, storage: ME, sockets: () => 'close' });
+    const { page } = o;
+    o.sleep();
+    await page.click('#btn-start');
+    await pass(page, 80);
+    await shows(page, '#status-text', '평소보다 늦게');
+    o.reconnect();
+    await pass(page, 40);
+    await shows(page, '#status-text', 'Wi-Fi');
+    await pass(page, 30);
+    await shows(page, '#status-text', 'Wi-Fi');
+    await o.close();
+    assert.deepEqual(o.errors, []);
   });
 
   test('판을 하던 중 끊김: 앞단이 요청을 붙들어도, 다시 켜진 서버에 판이 없어도, Wi-Fi 탓이나 판을 지켜 둔다는 말을 하지 않는다 (4.3.1)', async () => {

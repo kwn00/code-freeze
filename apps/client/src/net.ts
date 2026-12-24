@@ -29,6 +29,8 @@ export class Net {
   private silent = false;
   /** 마지막 시도에 서버의 앞단(Render)이 대신 답했으면 그 까닭: 통신은 되는데 서버가 자고 있다 (4.3.1) */
   front: Front | null = null;
+  /** 앞단이 답한 뒤로, 우리 서버의 세션을 받고도 붙지 못한 횟수: 거듭되면 서버는 깨어 있고 통신(막힌 WebSocket 등) 탓이다 */
+  private closes = 0;
   private stopped = false;
   private timer = 0;
   private name = '';
@@ -180,6 +182,7 @@ export class Net {
         window.clearTimeout(stuck);
         this.retry = 0;
         this.front = null;
+        this.closes = 0;
         this.resumeKey = typeof m.resume === 'string' ? m.resume : null;
         this.status('online');
       }
@@ -199,13 +202,16 @@ export class Net {
       window.clearTimeout(stuck);
       if (this.ws !== ws) return;
       this.ws = null;
-      if (!this.stopped) this.later(false, this.front); // 서버가 답하고 닫았다: 통신 탓으로 바꾸지 않는다
+      // 막 깬 서버가 한두 번 닫은 것(판이 사라진 이어 하기 등)으로 바로 통신 탓을 하지는 않는다
+      if (++this.closes > 2) this.front = null;
+      if (!this.stopped) this.later(false, this.front);
     };
   }
 
   private later(silent = false, front: Front | null = null): void {
     if (this.stopped) return;
     this.front = front;
+    if (silent) this.closes = 0;
     this.status('connecting');
     // 깨는 동안 센 횟수로 거절당한 것까지 오래 기다리지 않게: 서버가 답하기 시작하면 처음부터 센다
     if (!silent && this.silent) this.retry = 0;

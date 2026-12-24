@@ -1268,10 +1268,10 @@ function paintAsking(): void {
   asking.said = titleText(performance.now() - asking.from, navigator.onLine !== false, asking.front !== null);
   if (el.textContent !== asking.said) el.textContent = asking.said;
 }
-/** 오프라인이거나 화면이 멈춰 있던(다른 앱을 보는 동안 등) 시간은 서버가 늦은 것이 아니다: 돌아오면 처음부터 센다 */
+/** 오프라인이거나 화면이 멈춰 있던(다른 앱을 보는 동안 등) 시간은 서버가 늦은 것이 아니다: 돌아오면 처음부터 센다. 보이던 글은 비우지 않는다 (비면 깬 것으로 안다) */
 function recount(): void {
   net.recount();
-  if (asking) Object.assign(asking, { from: performance.now(), front: null });
+  if (asking) Object.assign(asking, { from: performance.now() - (asking.said ? SAY_MS : 0), front: null });
 }
 function doneAsking(): void {
   if (asking?.said && $('status-text').textContent === asking.said) $('status-text').textContent = '';

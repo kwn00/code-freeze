@@ -22,10 +22,10 @@ export interface ReleaseNote {
 export const RELEASES: readonly ReleaseNote[] = [
   {
     version: '4.3.1',
-    date: '2026-12-23',
+    date: '2026-12-24',
     title: '늦게 깨어나는 서버도 기다려 드려요',
     items: [
-      '서버가 늦게 깨어나면 왜 기다리는지 알려 주고, 깨어나면 바로 이어 줘요.',
+      '서버가 늦게 깨어나면 그렇다고 알려 주고, 깨어날 때까지 계속 다시 연결해요.',
       '그럴 때 순위표에 "요청이 너무 많아요" 라고 나오던 것을 고쳤어요.',
     ],
   },
