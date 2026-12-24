@@ -66,11 +66,11 @@ import { MapPicker } from './picker';
 import { ARMOR_NOTE, NEXT_FROM, hasArmor, hasBoss, nextLine, nextRows } from './nextwave';
 import { celebrationOf, lossLines, rankText, resultTexts, waveLabel } from './result';
 import { Net } from './net';
-import { WAKING_TEXT, connectingText } from './netmsg';
+import { SAY_MS, connectingText, titleText } from './netmsg';
 import { Pending } from './pending';
 import { Picks, isDailyOf, sameDeck } from './picks';
 import { Renderer, type Preview } from './render';
-import { askServer } from './retry';
+import { askServer, type Front } from './retry';
 import { shoveSpotRows, shoveTargets, type ShoveHint } from './shove';
 import { makeSprites } from './sprites';
 import { auditAction, mergeAction, moveAction, octopusAction, pairedIds, reasonText, tapAction, type Action, type Ui } from './tap';
@@ -1051,12 +1051,12 @@ function startGame(): void {
   }
   store('cf-name', myName);
   nameInput.value = myName;
-  useMine(myName);
-  setTitleStatus(connectingText(0, navigator.onLine !== false, false));
+  const was = asking; // 타이틀에서 이미 오래 기다렸으면 처음부터 다시 세지 않는다
   connecting = true;
+  useMine(myName);
   refreshStart();
   picks.start();
-  net.start(myName, picks.map, picks.ready);
+  net.start(myName, picks.map, picks.ready, was);
 }
 
 function refreshSoundBtn(): void {
@@ -1256,27 +1256,62 @@ function showMine(): void {
   resultPicker.setBests(mine.best);
 }
 let mineAbort: AbortController | null = null;
+/** 서버가 답해 준 닉네임. 아직이면 판에 들어간 뒤 다시 묻는다 */
+let mineOf: string | null = null;
+/** 타이틀에서 서버의 답을 기다리는 중: 언제부터, 앞단은 답하는지, 지금 보인 글 */
+let asking: { from: number; front: Front | null; said: string } | null = null;
+/** 기다리는 글. 다른 글이 있으면 덮지 않는다 */
+function paintAsking(): void {
+  if (!asking || playing || connecting) return;
+  const el = $('status-text');
+  if (el.textContent !== asking.said) return;
+  asking.said = titleText(performance.now() - asking.from, navigator.onLine !== false, asking.front !== null);
+  if (el.textContent !== asking.said) el.textContent = asking.said;
+}
+/** 오프라인이거나 화면이 멈춰 있던(다른 앱을 보는 동안 등) 시간은 서버가 늦은 것이 아니다: 돌아오면 처음부터 센다. 보이던 글은 비우지 않는다 (비면 깬 것으로 안다) */
+function recount(): void {
+  net.recount();
+  if (asking) Object.assign(asking, { from: performance.now() - (asking.said ? SAY_MS : 0), front: null });
+}
+function doneAsking(): void {
+  if (asking?.said && $('status-text').textContent === asking.said) $('status-text').textContent = '';
+  asking = null;
+}
 /** 서버에 묻는다. 서버가 자고 있으면 이것이 깨운다 (이름이 아직 없으면 깨우기만) */
 async function loadMine(name: string, again = 0): Promise<void> {
   mineAbort?.abort();
+  doneAsking();
+  mineOf = null;
+  if (connecting) return; // 판에 들어가려고 묻는 중이다: 자는 서버에 두 가지로 묻지 않는다. 들어간 뒤에 (welcome)
   const { signal } = (mineAbort = new AbortController());
   const known = isCleanName(name);
+  const mark = (asking = { from: performance.now(), front: null as Front | null, said: '' });
+  window.setTimeout(() => paintAsking(), SAY_MS + 50);
   try {
-    const res = await askServer(known ? `/api/mine?name=${encodeURIComponent(name)}` : '/healthz', signal);
+    const res = await askServer(known ? `/api/mine?name=${encodeURIComponent(name)}` : '/healthz', signal, {
+      mark, // 깨어날 때까지 (드물게 10분 넘게 걸린다). 글이 사라지면 깬 것이다
+      onWait: (front) => {
+        mark.front = front;
+        paintAsking();
+      },
+    });
     if (!res.ok) return;
     const body = (await res.json()) as { loading?: unknown; version?: unknown };
     // 무엇을 하는 중이 아닐 때만 (적기 · 덜 고른 도구 · 순위표나 새 소식 읽기). 아니면 시작을 누른 뒤에 (welcome)
     const busy = connecting || !deckPick.ok || document.activeElement === nameInput || board.isOpen || !$('screen-news').classList.contains('hidden');
     if (!signal.aborted && !busy && renew(body.version)) return;
-    if (!known) return;
+    if (!known) return void (mineOf = name);
     const got = checkMine(body, name);
     if (!got || signal.aborted || mine.name !== name) return;
     mine = { name, best: mergeBests(mine.best, got.best) };
+    if (body.loading !== true) mineOf = name;
     showMine();
     // 서버가 막 깨어나 저장된 기록을 아직 불러오는 중이면 조금 뒤에 다시
     if (body.loading === true && again < 20) window.setTimeout(() => void (signal.aborted || loadMine(name, again + 1)), 3000);
   } catch {
     /* 남겨 둔 것을 그대로 보인다 */
+  } finally {
+    if (asking === mark) doneAsking();
   }
 }
 /** 끝난 판을 내 최고와 오늘의 빌드에 */
@@ -1299,26 +1334,20 @@ function noteRun(map: MapId, cleared: number, prev = 0): boolean {
   paintDaily();
   return hit;
 }
-/** 다른 이름으로 하게 되면 그 이름의 기록으로 */
+/** 다른 이름으로 하게 되면 그 이름의 기록으로. 아직 답을 받지 못했으면 다시 묻는다 */
 function useMine(name: string): void {
-  if (mine.name === name) return;
-  mine = storedMine(store(MINE_KEY), name);
-  showMine();
+  if (mine.name === name && mineOf === name) return;
+  if (mine.name !== name) {
+    mine = storedMine(store(MINE_KEY), name);
+    showMine();
+  }
   void loadMine(name);
 }
 showMine();
 restoreKept();
 paintDaily();
-{
-  // 서비스 워커가 저장해 둔 화면으로 들어왔으면 서버는 아직 자고 있다: 고르는 동안 깨 두고, 오래 걸리면 알려 준다
-  const say = window.setTimeout(() => {
-    if (!playing && !connecting && !$('status-text').textContent) $('status-text').textContent = WAKING_TEXT;
-  }, 1500);
-  void loadMine(mine.name).finally(() => {
-    window.clearTimeout(say);
-    if ($('status-text').textContent === WAKING_TEXT) $('status-text').textContent = '';
-  });
-}
+// 서비스 워커가 저장해 둔 화면으로 들어왔으면 서버는 아직 자고 있다: 고르는 동안 깨 두고, 오래 걸리면 알려 준다 (paintAsking)
+void loadMine(mine.name);
 resultPicker.onChange = () => refreshRetry();
 /** 다시 하기 버튼에 다음 판의 맵을 적는다 */
 function refreshRetry(): void {
@@ -1393,7 +1422,7 @@ let netShown: { st: 'connecting' | 'offline'; why?: string } | null = null;
 function paintNet(): void {
   if (!netShown) return;
   const { st, why } = netShown;
-  const waitText = connectingText(net.waited, navigator.onLine !== false, playing);
+  const waitText = connectingText(net.waited, navigator.onLine !== false, playing, net.front !== null);
   if (!playing) {
     const text = why ?? (st === 'connecting' ? waitText : '연결이 끊겼어요');
     if ($('status-text').textContent !== text) setTitleStatus(text);
@@ -1414,22 +1443,34 @@ net.onStatus = (st, why) => {
     return;
   }
   netShown = { st, why };
+  mineAbort?.abort(); // 끊겼으면 판에 다시 들어가려는 것만 묻는다. 내 최고는 들어간 뒤에 다시 (welcome)
   paintNet();
   refreshUi(); // 끊긴 동안은 안내를 멈춘다 (끊김 글이 같은 자리에 뜬다)
   if (!playing) {
     connecting = st === 'connecting';
     refreshStart();
+    if (!connecting && mineOf !== mine.name) void loadMine(mine.name); // 들어가지 못했다: 미뤄 둔 것을 묻는다
   }
 };
 // 잠든 서버를 깨우는 요청은 1분 가까이 답이 없을 수 있다: 그동안에도 글이 시간에 맞게 바뀌게
+let ticked = performance.now();
 window.setInterval(() => {
+  // 뒤에 있는 탭은 1분에 한 번만 돌기도 한다: 그보다 오래 돌지 않았으면 멈춰 있었다
+  if (performance.now() - ticked > 90_000) recount();
+  ticked = performance.now();
   if (netShown?.st === 'connecting') paintNet();
+  paintAsking();
   checkDay();
 }, 5000);
 // 브라우저가 오프라인 · 온라인을 알려 주면 글을 바로 바꾸고, 다시 온라인이면 기다리지 않고 다시 시도한다
-window.addEventListener('offline', () => paintNet());
-window.addEventListener('online', () => {
+window.addEventListener('offline', () => {
   paintNet();
+  paintAsking();
+});
+window.addEventListener('online', () => {
+  recount();
+  paintNet();
+  paintAsking();
   net.nudge();
 });
 

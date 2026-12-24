@@ -26,7 +26,8 @@ import {
   type MapId,
   type TowerId,
 } from '@code-freeze/shared';
-import { askServer } from './retry';
+import { LATE_BOARD_TEXT } from './netmsg';
+import { askServer, type Front } from './retry';
 import { towerColor } from './art';
 import { mapThumb } from './maps';
 import { bake } from './sprites';
@@ -412,10 +413,13 @@ export class Leaderboard {
       if (this.body.contains(document.activeElement)) this.body.focus({ preventScroll: true }); // 누른 '다시 시도' 가 사라져도 Esc 로 닫히게
       this.body.replaceChildren(node('p', 'board__msg', '불러오는 중… 서버가 잠들어 있었다면 20초쯤 걸릴 수 있어요.'));
     }
+    /** 마지막으로 서버의 앞단이 대신 답한 까닭: 통신이 아니라 서버가 늦다 (4.3.1) */
+    let front: Front | null = null;
     try {
       const q = new URLSearchParams({ map, view: this.view });
       if (this.season !== null) q.set('season', String(this.season));
-      const res = await askServer(`/api/leaderboard?${q}`, this.abort.signal);
+      const res = await askServer(`/api/leaderboard?${q}`, this.abort.signal, { onWait: (f) => (front = f) });
+      front = null;
       if (res.status === 429) throw new BoardError('잠시 뒤에 다시 열어 주세요 (요청이 너무 많아요).');
       if (!res.ok) throw new Error('순위표를 불러오지 못했어요.');
       const data = checkBoard(await res.json(), map);
@@ -434,7 +438,7 @@ export class Leaderboard {
       if (seq !== this.seq) return;
       // 보던 것은 남기고, 더 기다리지 않는다는 것만 알린다
       if (again && this.shownData) return this.render(this.shownData, true, true);
-      const msg = err instanceof BoardError ? err.message : '순위표를 불러오지 못했어요.';
+      const msg = err instanceof BoardError ? err.message : front ? LATE_BOARD_TEXT : '순위표를 불러오지 못했어요.';
       const retry = node('button', 'btn board__retry', '↻ 다시 시도');
       retry.type = 'button';
       retry.addEventListener('click', () => void this.load(true));

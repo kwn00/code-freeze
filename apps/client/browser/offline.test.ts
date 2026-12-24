@@ -19,8 +19,8 @@ const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 's
 
 /** 지금 서버의 모습 */
 interface Edge {
-  /** awake 깨어 있음, 502 · 503 앞단이 대신 답함, hold 붙들고 답하지 않음 */
-  mode: 'awake' | '502' | '503' | 'hold';
+  /** awake 깨어 있음, 502 · 503 앞단이 대신 답함, 429 앞단이 깨우기를 미룸, hold 붙들고 답하지 않음 */
+  mode: 'awake' | '502' | '503' | '429' | 'hold';
   /** 화면(/)의 답이 이만큼 늦는다 (ms) */
   slow: number;
   /** 화면에 넣을 표시 (버전마다 다르게) 와, 그 버전의 스크립트 이름 */
@@ -39,7 +39,7 @@ async function edge(t: TestContext): Promise<{ e: Edge; base: string; wake: () =
   const held: (() => void)[] = [];
   const answer = (req: http.IncomingMessage, res: http.ServerResponse): void => {
     const url = new URL(req.url ?? '/', 'http://x').pathname;
-    if (e.mode === '502' || e.mode === '503') {
+    if (e.mode === '502' || e.mode === '503' || e.mode === '429') {
       res.writeHead(Number(e.mode), { 'Content-Type': 'text/html' });
       return void res.end(`<title>${e.mode}</title><h1>${e.mode}</h1>`);
     }
@@ -115,7 +115,7 @@ const title = (page: Page): Promise<string> => page.title();
 const saved = (page: Page): Promise<string> => page.evaluate(async () => /<title>(.*)<\/title>/.exec((await (await caches.match('/', { cacheName: 'cf-page' }))?.text()) ?? '')?.[1] ?? '');
 
 describe('서비스 워커', { concurrency: 4 }, () => {
-  for (const mode of ['502', '503', 'hold'] as const)
+  for (const mode of ['502', '503', '429', 'hold'] as const)
     test(`서버가 자고 있으면(${mode}) 저장해 둔 타이틀이 뜨고, 깨는 중이라고 알리다가 깨면 지운다`, async (t) => {
       const s = await edge(t);
       const { page, errors } = await visited(t, s.base);
@@ -132,6 +132,23 @@ describe('서비스 워커', { concurrency: 4 }, () => {
       await page.waitForFunction(() => document.getElementById('status-text')!.textContent === '');
       assert.deepEqual(errors, []);
     });
+
+  test('앞단이 깨우기를 미루면(429) 서비스 워커는 더 뜸하게 다시 본다 (4.3.1)', async (t) => {
+    const s = await edge(t);
+    const { page } = await visited(t, s.base);
+    const asked = async (mode: Edge['mode'], ms: number): Promise<number> => {
+      s.e.mode = mode;
+      await page.goto(s.base, { waitUntil: 'commit' });
+      s.e.hits.length = 0;
+      await settle(ms);
+      return s.e.hits.filter((p) => p === '/').length;
+    };
+    // 정확한 때는 src/sw.test.ts. 여기서는 진짜 브라우저에서도 그런지만
+    assert.equal(await asked('429', 5000), 0);
+    for (let k = 0; k < 3; k++) await page.goto(s.base, { waitUntil: 'commit' });
+    const n = await asked('502', 9000);
+    assert.ok(n >= 1 && n <= 4, `9초에 ${n}번`);
+  });
 
   test('깨어 있으면 늘 서버의 화면이다: 새 버전이 나오면 바로 새 화면, 저장한 것도 바뀐다', async (t) => {
     const s = await edge(t);

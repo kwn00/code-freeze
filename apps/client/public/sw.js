@@ -15,9 +15,10 @@
 const CACHE = 'cf-page';
 /** 서버가 깨어 있으면 0.5초쯤이면 답한다. 이만큼 답이 없으면 저장한 화면을 먼저 보인다 */
 const WAIT_MS = 2500;
-/** 자는 서버를 깨우며 다시 보는 사이와 횟수 */
+/** 자는 서버를 깨우며 다시 보는 사이와, 언제까지 보는지. 앞단이 요청이 몰렸다고 깨우기를 미루면(429) 더 뜸하게 (4.3.1) */
 const WAKE_MS = 3000;
-const WAKE_TRIES = 20;
+const LIMITED_MS = 10_000;
+const WAKE_FOR_MS = 60_000;
 /** 화면이 뜨는 데 드는 것 가운데 이름에 해시가 없는 것. 한 번 저장하면 다시 받지 않는다: 파일을 바꾸면 이름도 바꾼다 */
 const EXTRA = ['/fonts/Galmuri11.woff2'];
 
@@ -65,12 +66,28 @@ async function leave() {
 
 const settle = (res) => (isOurs(res) ? keep(res) : leave());
 
-/** 깰 때까지 다시 본다 (첫 요청에 502 가 나면 그 요청은 서버를 깨우지 못했을 수 있다). 깨면 새 화면을 저장한다 */
-async function wake() {
-  for (let i = 0; i < WAKE_TRIES; i++) {
-    await sleep(WAKE_MS);
-    const res = await fetchPage().catch(() => null);
-    if (res && isPage(res)) return settle(res);
+/** 실패했거나, 망이 바뀌어 멎은 것을 붙들고 있지 않게: 이만큼 지나면 null */
+const CUT_MS = 30_000;
+const soon = (p) => Promise.race([p.catch(() => null), sleep(CUT_MS).then(() => null)]);
+/** 언제까지 다시 보는지. 0 이면 보고 있지 않다 */
+let wakeUntil = 0;
+/**
+ * 깰 때까지 다시 본다 (첫 요청에 502 가 나면 그 요청은 서버를 깨우지 못했을 수 있다). 깨면 새 화면을 저장한다.
+ * 기다리다 새로 고쳐도 하나만 돈다: 시간만 늘린다 (4.3.1. 쌓이면 자는 서버에 요청이 몰린다)
+ */
+async function wake(limited) {
+  const running = wakeUntil > 0;
+  wakeUntil = Date.now() + WAKE_FOR_MS;
+  if (running) return;
+  try {
+    for (let wait = limited ? LIMITED_MS : WAKE_MS; Date.now() < wakeUntil; ) {
+      await sleep(wait);
+      const res = await soon(fetchPage());
+      if (res && isPage(res)) return await soon(settle(res));
+      wait = res && res.status === 429 ? LIMITED_MS : WAKE_MS;
+    }
+  } finally {
+    wakeUntil = 0;
   }
 }
 
@@ -81,16 +98,18 @@ async function page(ev) {
     ev.waitUntil(wakeNow());
     return fetch(ev.request);
   }
+  let limited = false;
   const answer = fetchPage().then(
     (res) => {
       if (mustShow(res)) return res;
+      limited = res.status === 429;
       if (!isPage(res)) return null;
       ev.waitUntil(settle(res.clone()).catch(() => {}));
       return res;
     },
     () => null,
   );
-  ev.waitUntil(answer.then((res) => (res ? undefined : wake())));
+  ev.waitUntil(answer.then((res) => (res ? undefined : wake(limited))));
   // 기다리는 사이에 새 화면을 저장했을 수 있다: 그것을 보인다
   return (await Promise.race([answer, sleep(WAIT_MS)])) || (await find('/')) || saved;
 }
