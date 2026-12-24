@@ -55,10 +55,8 @@ export async function askFront(): Promise<Front | null> {
 }
 
 export interface AskOptions {
-  /** 이만큼 답이 없으면 그만둔다 */
-  forMs?: number;
-  /** 오프라인이어도 그만두지 않고 다시 온라인이 될 때까지 기다린다 */
-  patient?: boolean;
+  /** 주면 서버가 답할 때까지 그만두지 않는다 (오프라인이어도). from: 언제부터 기다렸나. 밖에서 고치면 그때부터 다시 센다 */
+  mark?: { from: number };
   /** 답하지 않을 때마다: 앞단은 답했으면 그 까닭 */
   onWait?: (front: Front | null) => void;
 }
@@ -78,9 +76,9 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-/** 서버가 답할 때까지 묻는다: 깨는 중이면 2초마다 다시. 오래 답이 없거나 오프라인이면 오류, 그만두려면 signal */
-export async function askServer(url: string, signal: AbortSignal, { forMs = WAKE_FOR_MS, patient = false, onWait }: AskOptions = {}): Promise<Response> {
-  const from = performance.now();
+/** 서버가 답할 때까지 묻는다: 깨는 중이면 2초마다 다시, 90초가 지나면 10초마다. mark 가 없으면 90초 동안 답이 없거나 오프라인일 때 오류. 그만두려면 signal */
+export async function askServer(url: string, signal: AbortSignal, { mark, onWait }: AskOptions = {}): Promise<Response> {
+  const clock = mark ?? { from: performance.now() };
   for (;;) {
     let res: Response | null = null;
     const cut = new AbortController();
@@ -99,8 +97,8 @@ export async function askServer(url: string, signal: AbortSignal, { forMs = WAKE
     if (res && !front) return res;
     if (signal.aborted) throw new DOMException('closed', 'AbortError');
     onWait?.(front);
-    const waited = performance.now() - from;
-    if ((!navigator.onLine && !patient) || waited >= forMs) throw new Error('서버가 답하지 않아요.');
+    const waited = performance.now() - clock.from;
+    if (!mark && (!navigator.onLine || waited >= WAKE_FOR_MS)) throw new Error('서버가 답하지 않아요.');
     await pause(waited >= WAKE_FOR_MS ? MAX_WAIT_MS : front === 'limited' ? LIMITED_RETRY_MS : WAKE_RETRY_MS, signal);
     if (signal.aborted) throw new DOMException('closed', 'AbortError');
   }

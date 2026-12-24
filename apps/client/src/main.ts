@@ -1054,7 +1054,6 @@ function startGame(): void {
   const was = asking; // 타이틀에서 이미 오래 기다렸으면 처음부터 다시 세지 않는다
   connecting = true;
   useMine(myName);
-  setTitleStatus(connectingText(was ? performance.now() - was.from : 0, navigator.onLine !== false, false, was?.front != null));
   refreshStart();
   picks.start();
   net.start(myName, picks.map, picks.ready, was);
@@ -1259,8 +1258,6 @@ function showMine(): void {
 let mineAbort: AbortController | null = null;
 /** 서버가 답해 준 닉네임. 아직이면 판에 들어간 뒤 다시 묻는다 */
 let mineOf: string | null = null;
-/** 타이틀에서 서버가 깨기를 기다리는 시간. 드물게 10분 넘게 걸린다 (4.3.1) */
-const ASK_FOR_MS = 20 * 60_000;
 /** 타이틀에서 서버의 답을 기다리는 중: 언제부터, 앞단은 답하는지, 지금 보인 글 */
 let asking: { from: number; front: Front | null; said: string } | null = null;
 /** 기다리는 글. 다른 글이 있으면 덮지 않는다 */
@@ -1270,6 +1267,11 @@ function paintAsking(): void {
   if (el.textContent !== asking.said) return;
   asking.said = titleText(performance.now() - asking.from, navigator.onLine !== false, asking.front !== null);
   if (el.textContent !== asking.said) el.textContent = asking.said;
+}
+/** 오프라인이거나 화면이 멈춰 있던(다른 앱을 보는 동안 등) 시간은 서버가 늦은 것이 아니다: 돌아오면 처음부터 센다 */
+function recount(): void {
+  net.recount();
+  if (asking) Object.assign(asking, { from: performance.now(), front: null });
 }
 function doneAsking(): void {
   if (asking?.said && $('status-text').textContent === asking.said) $('status-text').textContent = '';
@@ -1287,8 +1289,7 @@ async function loadMine(name: string, again = 0): Promise<void> {
   window.setTimeout(() => paintAsking(), SAY_MS + 50);
   try {
     const res = await askServer(known ? `/api/mine?name=${encodeURIComponent(name)}` : '/healthz', signal, {
-      forMs: ASK_FOR_MS,
-      patient: true,
+      mark, // 깨어날 때까지 (드물게 10분 넘게 걸린다). 글이 사라지면 깬 것이다
       onWait: (front) => {
         mark.front = front;
         paintAsking();
@@ -1299,7 +1300,7 @@ async function loadMine(name: string, again = 0): Promise<void> {
     // 무엇을 하는 중이 아닐 때만 (적기 · 덜 고른 도구 · 순위표나 새 소식 읽기). 아니면 시작을 누른 뒤에 (welcome)
     const busy = connecting || !deckPick.ok || document.activeElement === nameInput || board.isOpen || !$('screen-news').classList.contains('hidden');
     if (!signal.aborted && !busy && renew(body.version)) return;
-    if (!known) return;
+    if (!known) return void (mineOf = name);
     const got = checkMine(body, name);
     if (!got || signal.aborted || mine.name !== name) return;
     mine = { name, best: mergeBests(mine.best, got.best) };
@@ -1452,7 +1453,11 @@ net.onStatus = (st, why) => {
   }
 };
 // 잠든 서버를 깨우는 요청은 1분 가까이 답이 없을 수 있다: 그동안에도 글이 시간에 맞게 바뀌게
+let ticked = performance.now();
 window.setInterval(() => {
+  // 뒤에 있는 탭은 1분에 한 번만 돌기도 한다: 그보다 오래 돌지 않았으면 멈춰 있었다
+  if (performance.now() - ticked > 90_000) recount();
+  ticked = performance.now();
   if (netShown?.st === 'connecting') paintNet();
   paintAsking();
   checkDay();
@@ -1463,6 +1468,7 @@ window.addEventListener('offline', () => {
   paintAsking();
 });
 window.addEventListener('online', () => {
+  recount();
   paintNet();
   paintAsking();
   net.nudge();

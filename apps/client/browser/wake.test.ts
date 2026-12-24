@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { Page } from 'playwright-core';
 import { LEADERBOARD_SEASON } from '@code-freeze/shared';
-import { open, settle, until } from './harness';
+import { open, play, settle, until } from './harness';
 
 const BOARD = (loading: boolean, entries: unknown[]): string => JSON.stringify({ season: 4, map: 'main', view: 'best', current: 4, seasons: [3, 4], persistent: true, loading, entries });
 const ROW = { rank: 1, name: '버그헌터', cleared: 24, lives: 5, kills: 300, won: false, endedAt: 1, towers: [[0, 2]], version: '4.2.0' };
@@ -185,20 +185,95 @@ describe('잠든 서버', { concurrency: 4 }, () => {
     await page.route('**/api/mine?*', (r) => (n++, r.fulfill(up ? MINE('손님', { main: 39 }) : ASLEEP)));
     await page.reload();
     await until('물음', () => n === 1);
-    await pass(page, 6);
-    await shows(page, '#status-text', '깨우는 중이에요');
+    await pass(page, 100); // 이제 10초마다 묻는다
+    await shows(page, '#status-text', '평소보다 늦게');
+    // 브라우저가 알려 주는 대로 바로 (다음에 물을 때까지 기다리지 않는다)
+    const soon = { timeout: 1500 };
     await page.context().setOffline(true);
-    await shows(page, '#status-text', '인터넷에 연결되어 있지 않아요');
+    await page.waitForFunction(() => document.getElementById('status-text')!.textContent!.includes('인터넷에 연결되어 있지 않아요'), null, soon);
     await pass(page, 20);
     await shows(page, '#status-text', '인터넷에 연결되어 있지 않아요');
     const before = n;
     up = true;
     await page.context().setOffline(false);
-    await until('바로 다시 물음', () => n > before);
-    await page.waitForFunction(() => document.getElementById('status-text')!.textContent === '');
+    await page.waitForFunction(() => document.getElementById('status-text')!.textContent === '', null, soon);
+    assert.equal(n, before + 1);
     assert.equal(await page.textContent('#map-pick .map-pick__best'), '39');
     await o.close();
     assert.deepEqual(o.errors, []);
+  });
+
+  test('오프라인이거나 화면이 멈춰 있던 시간은 서버가 늦은 것으로 세지 않는다: 돌아오면 깨는 중부터, 시작도 2초마다 (4.3.1)', async () => {
+    for (const away of ['offline', 'frozen'] as const) {
+      const o = await open([360, 740], { clock: true, storage: ME });
+      const { page } = o;
+      let n = 0;
+      let hold = false;
+      await page.route('**/api/mine?*', (r) => (n++, hold ? undefined : r.fulfill(ASLEEP)));
+      await page.reload();
+      await until('물음', () => n === 1);
+      if (away === 'offline') {
+        await page.context().setOffline(true);
+        for (let t = 0; t < 21 * 6; t++) {
+          await page.clock.fastForward(10_000);
+          await settle(5);
+        }
+        // 오래 지나도 오프라인이라는 글은 남는다 (사라지면 된 것처럼 보인다)
+        await shows(page, '#status-text', '인터넷에 연결되어 있지 않아요');
+        hold = true;
+        n = 0;
+        await page.context().setOffline(false);
+      } else {
+        await pass(page, 5);
+        hold = true;
+        n = 0;
+        await page.clock.fastForward(21 * 60_000);
+      }
+      await until('다시 물음', () => n >= 1);
+      await pass(page, 14);
+      assert.match((await page.textContent('#status-text'))!, /깨우는 중이에요/, away);
+      o.sleep();
+      await page.click('#btn-start');
+      await pass(page, 10);
+      const at = o.sessions();
+      await pass(page, 10);
+      assert.ok(o.sessions() - at >= 4, `${away}: 10초에 ${o.sessions() - at}번`);
+      // 연결하는 중에 멈춰 있었어도
+      await page.clock.fastForward(21 * 60_000);
+      await pass(page, 6);
+      assert.match((await page.textContent('#status-text'))!, /20초쯤/, away);
+      await o.close();
+      assert.deepEqual(o.errors, []);
+    }
+  });
+
+  test('판을 하던 중 끊김: 앞단이 요청을 붙들어도, 다시 켜진 서버에 판이 없어도, Wi-Fi 탓이나 판을 지켜 둔다는 말을 하지 않는다 (4.3.1)', async () => {
+    for (const held of [true, false]) {
+      const o = await play([360, 740], { clock: true, storage: ME, rtt: 100 });
+      const { page } = o;
+      if (held) {
+        await page.route('**/api/session', () => undefined);
+        await page.route('**/', (r) => r.fulfill({ ...ASLEEP, status: 503 }));
+      }
+      await page.evaluate(() => {
+        const said: string[] = ((window as unknown as { said: string[] }).said = []);
+        const el = document.getElementById('net-text')!;
+        new MutationObserver(() => said.at(-1) !== el.textContent && said.push(el.textContent!)).observe(el, { childList: true, characterData: true, subtree: true });
+      });
+      await o.drop(true);
+      await pass(page, 35);
+      if (!held) {
+        o.reconnect();
+        await pass(page, 4);
+        await page.waitForSelector('#net-text', { state: 'hidden' });
+      }
+      const said = await page.evaluate(() => (window as unknown as { said: string[] }).said);
+      assert.equal(said.length, 2, said.join(' → '));
+      assert.match(said[0]!, /다시 연결하는 중/);
+      assert.match(said[1]!, /서버가 다시 켜지는 중/);
+      await o.close();
+      assert.deepEqual(o.errors, []);
+    }
   });
 
   test('들어가지 못하면(가득 참) 바꾼 닉네임의 내 최고는 그때 묻고, 거절한 까닭은 덮지 않는다 (4.3.1)', async () => {

@@ -66,6 +66,9 @@ async function leave() {
 
 const settle = (res) => (isOurs(res) ? keep(res) : leave());
 
+/** 실패했거나, 망이 바뀌어 멎은 것을 붙들고 있지 않게: 이만큼 지나면 null */
+const CUT_MS = 30_000;
+const soon = (p) => Promise.race([p.catch(() => null), sleep(CUT_MS).then(() => null)]);
 /** 언제까지 다시 보는지. 0 이면 보고 있지 않다 */
 let wakeUntil = 0;
 /**
@@ -79,8 +82,8 @@ async function wake(limited) {
   try {
     for (let wait = limited ? LIMITED_MS : WAKE_MS; Date.now() < wakeUntil; ) {
       await sleep(wait);
-      const res = await fetchPage().catch(() => null);
-      if (res && isPage(res)) return await settle(res);
+      const res = await soon(fetchPage());
+      if (res && isPage(res)) return await soon(settle(res));
       wait = res && res.status === 429 ? LIMITED_MS : WAKE_MS;
     }
   } finally {

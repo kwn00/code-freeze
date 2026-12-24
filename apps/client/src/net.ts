@@ -7,6 +7,8 @@ import { DEFAULT_DECK, DEFAULT_MAP, PROTOCOL_VERSION, deckIndexOf, type ClientMs
 import { REQUEST_CUT_MS, askFront, frontAnswer, retryWait, type Front } from './retry';
 
 const RESUME_KEY = 'cf-resume';
+/** 세션 요청에 이만큼 답이 없으면 앞단이 답하는지 본다 */
+const PEEK_MS = 12_000;
 /** 다시 붙지 않는 오류 (사용자가 새로고침하거나 다른 창에서 하는 중) */
 const FATAL = new Set(['version_mismatch', 'replaced', 'server_full', 'bad_message', 'rate_limited']);
 
@@ -109,6 +111,14 @@ export class Net {
     void this.open();
   }
 
+  /** 기다린 시간을 지금부터 다시 센다: 오프라인이거나 화면이 멈춰 있던 시간은 서버가 늦은 것이 아니다 (4.3.1) */
+  recount(): void {
+    if (this.since === null) return;
+    this.since = performance.now();
+    this.front = null;
+    this.retry = 0;
+  }
+
   private status(s: NetStatus, why?: string): void {
     if (s === 'online') this.since = null;
     else if (this.since === null) this.since = performance.now();
@@ -123,6 +133,9 @@ export class Net {
     let front: Front | null = null;
     const cut = new AbortController();
     const timer = window.setTimeout(() => cut.abort(), REQUEST_CUT_MS);
+    // 답이 늦으면 통신 탓을 하기 전에 (netmsg.ts DROP_MS) 앞단이 답하는지 본다
+    const peek = window.setTimeout(() => void askFront().then((f) => (this.front = (open && f) || this.front)), PEEK_MS);
+    let open = true;
     try {
       const res = await fetch('/api/session', { method: 'POST', signal: cut.signal });
       front = frontAnswer(res);
@@ -135,7 +148,9 @@ export class Net {
       if (cut.signal.aborted) front = await askFront(); // 답 없이 멎었다: 서버가 늦은 것인지 통신이 끊긴 것인지
       return this.later(silent, front);
     } finally {
+      open = false;
       window.clearTimeout(timer);
+      window.clearTimeout(peek);
     }
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${proto}//${location.host}/ws`);
@@ -164,6 +179,7 @@ export class Net {
       if (m.t === 'welcome') {
         window.clearTimeout(stuck);
         this.retry = 0;
+        this.front = null;
         this.resumeKey = typeof m.resume === 'string' ? m.resume : null;
         this.status('online');
       }
@@ -183,7 +199,7 @@ export class Net {
       window.clearTimeout(stuck);
       if (this.ws !== ws) return;
       this.ws = null;
-      if (!this.stopped) this.later();
+      if (!this.stopped) this.later(false, this.front); // 서버가 답하고 닫았다: 통신 탓으로 바꾸지 않는다
     };
   }
 
