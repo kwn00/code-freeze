@@ -25,14 +25,16 @@ test('서버의 앞단이 답하고 있으면 오래 걸려도 통신 탓을 하
   assert.equal(connectingText(DROP_MS, true, true, true), NET_TEXT.restarting);
   assert.equal(connectingText(WAKE_MS, false, false, true), NET_TEXT.offline);
   for (const t of [NET_TEXT.late, NET_TEXT.restarting, LATE_TEXT]) assert.doesNotMatch(t, /Wi-Fi|데이터/);
+  assert.doesNotMatch(NET_TEXT.restarting, /지켜 둬요/); // 다시 켜진 서버에는 하던 판이 없다
 });
 
 test('시작을 누르기 전: 금방 답하면 아무 말도 없고, 깨는 중, 늦게 깨는 중 (4.3.1)', () => {
-  assert.equal(titleText(SAY_MS - 1, true), '');
-  assert.equal(titleText(SAY_MS, false), WAKING_TEXT);
-  assert.equal(titleText(WAKE_MS - 1, true), WAKING_TEXT);
-  assert.equal(titleText(WAKE_MS, true), LATE_TEXT);
-  assert.equal(titleText(WAKE_MS, false), NET_TEXT.slow);
+  assert.equal(titleText(SAY_MS - 1, true, true), '');
+  assert.equal(titleText(SAY_MS, true, false), WAKING_TEXT);
+  assert.equal(titleText(WAKE_MS - 1, true, true), WAKING_TEXT);
+  assert.equal(titleText(WAKE_MS, true, true), LATE_TEXT);
+  assert.equal(titleText(WAKE_MS, true, false), NET_TEXT.slow);
+  assert.equal(titleText(SAY_MS, false, true), NET_TEXT.offline);
 });
 
 test('브라우저가 오프라인이라고 하면 바로 그렇게 말한다', () => {

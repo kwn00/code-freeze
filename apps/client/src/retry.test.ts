@@ -30,6 +30,7 @@ test('앞단이 깨우기를 미루는 동안(429)은 5초마다: 2초마다 몰
   assert.deepEqual([0, 1, 5, 60].map((n) => retryWait(n, 0, true, 'limited')), Array(4).fill(LIMITED_RETRY_MS));
   assert.equal(retryWait(0, 0, true, 'asleep'), retryWait(0, 0, true));
   assert.equal(retryWait(40, WAKE_FOR_MS, true, 'limited'), 10_000);
+  assert.equal(retryWait(0, WAKE_FOR_MS, true, 'limited'), LIMITED_RETRY_MS, '오래 기다린 뒤에 다시 시작해도 더 잦지 않게');
 });
 
 test('우리 서버가 거절한 것(429 등)은 사이를 늘린다', () => {

@@ -27,14 +27,15 @@ export const NET_TEXT = {
   slow: '서버에 연결이 잘 안 돼요. Wi-Fi 나 데이터를 확인해 주세요 (계속 다시 시도하는 중)',
   // 앞단은 답하고 있으니 통신 탓이 아니다 (4.3.1)
   late: '서버가 평소보다 늦게 깨어나고 있어요. 계속 다시 시도하는 중이에요',
-  restarting: '서버가 다시 켜지는 중이에요. 켜지는 대로 다시 연결할게요',
+  restarting: '서버가 다시 켜지는 중이에요. 켜지면 다시 연결할게요 (하던 판은 이어지지 않을 수 있어요)',
   dropped: '연결이 끊겼어요. 다시 연결하는 중…',
   droppedSlow: `다시 연결이 잘 안 돼요. Wi-Fi 나 데이터를 확인해 주세요 (하던 판은 멈춘 채로 ${Math.round(RESUME_WINDOW_MS / 60_000)}분 지켜 둬요)`,
 } as const;
 
 /** 시작을 누르기 전, 타이틀에서 서버의 답을 기다리는 동안 보일 글. waited: 기다린 시간(ms), front: 앞단은 답하는지 */
-export function titleText(waited: number, front: boolean): string {
+export function titleText(waited: number, online: boolean, front: boolean): string {
   if (waited < SAY_MS) return '';
+  if (!online) return NET_TEXT.offline;
   return waited < WAKE_MS ? WAKING_TEXT : front ? LATE_TEXT : NET_TEXT.slow;
 }
 

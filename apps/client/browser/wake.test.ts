@@ -2,12 +2,26 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { Page } from 'playwright-core';
+import { LEADERBOARD_SEASON } from '@code-freeze/shared';
 import { open, settle, until } from './harness';
 
 const BOARD = (loading: boolean, entries: unknown[]): string => JSON.stringify({ season: 4, map: 'main', view: 'best', current: 4, seasons: [3, 4], persistent: true, loading, entries });
 const ROW = { rank: 1, name: '버그헌터', cleared: 24, lives: 5, kills: 300, won: false, endedAt: 1, towers: [[0, 2]], version: '4.2.0' };
 
 const shows = async (page: Page, sel: string, text: string): Promise<void> => void (await page.waitForFunction(([q, t]) => document.querySelector(q!)!.textContent!.includes(t!), [sel, text]));
+
+/** 앞단이 깨우기를 미룰 때의 답 (운영에서 본 머리) */
+const LIMITED = { status: 429, contentType: 'application/json', headers: { 'x-render-routing': 'hibernate-rate-limited' }, body: '{}' };
+const ASLEEP = { status: 502, contentType: 'text/html', body: '<h1>502</h1>' };
+const MINE = (name: string, best: Record<string, number>, loading = false) => ({ contentType: 'application/json', body: JSON.stringify({ season: LEADERBOARD_SEASON, name, best, loading }) });
+const ME = { 'cf-name': '손님' };
+/** 가짜 시계를 1초씩 감는다 (그사이의 답이 오가게) */
+async function pass(page: Page, seconds: number): Promise<void> {
+  for (let t = 0; t < seconds; t++) {
+    await page.clock.fastForward(1000);
+    await settle(12);
+  }
+}
 
 /** 순위표가 그만 물을 때까지 가짜 시계를 감는다. 물은 횟수를 돌려준다 (실제로 흐른 시간도 더해지므로 바쁜 기계에서는 조금 적다) */
 async function untilRetry(page: Page, asked: () => number, step: number): Promise<number> {
@@ -98,47 +112,138 @@ describe('잠든 서버', { concurrency: 4 }, () => {
   test('앞단이 깨우기를 미루면(429): 깨는 중이라고 알리며 5초마다 묻고, 시작을 누르면 한 가지로만 묻는다. 깨면 들어간다 (4.3.1)', async () => {
     const o = await open([360, 740], { clock: true });
     const { page } = o;
-    const limited = { status: 429, contentType: 'application/json', headers: { 'x-render-routing': 'hibernate-rate-limited' }, body: '{}' };
     let up = false;
     let mine = 0;
     let session = 0;
-    await page.route('**/api/mine?*', (r) => (mine++, up ? r.fulfill({ contentType: 'application/json', body: '{}' }) : r.fulfill(limited)));
-    await page.route('**/healthz', (r) => (mine++, up ? r.fulfill({ contentType: 'application/json', body: '{"ok":true}' }) : r.fulfill(limited)));
-    await page.route('**/api/session', (r) => (session++, up ? r.fallback() : r.fulfill(limited)));
-    const pass = async (ms: number): Promise<void> => {
-      for (let t = 0; t < ms; t += 1000) {
-        await page.clock.fastForward(1000);
-        await settle(12);
-      }
-    };
+    await page.route('**/api/mine?*', (r) => (mine++, up ? r.fulfill({ contentType: 'application/json', body: '{}' }) : r.fulfill(LIMITED)));
+    await page.route('**/healthz', (r) => (mine++, up ? r.fulfill({ contentType: 'application/json', body: '{"ok":true}' }) : r.fulfill(LIMITED)));
+    await page.route('**/api/session', (r) => (session++, up ? r.fallback() : r.fulfill(LIMITED)));
     await page.reload();
     await until('한 번 물음', () => mine === 1);
-    await pass(3000);
+    await pass(page, 3);
     await shows(page, '#status-text', '깨우는 중이에요');
-    await pass(57_000);
+    await pass(page, 57);
     assert.ok(mine >= 11 && mine <= 13, `1분에 ${mine}번`);
     await shows(page, '#status-text', '깨우는 중이에요');
     // 통신은 되고 있으니 Wi-Fi 탓을 하지 않는다. 그 뒤로도 계속 묻는다
-    await pass(60_000);
+    await pass(page, 60);
     await shows(page, '#status-text', '평소보다 늦게');
     const late = mine;
-    await pass(60_000);
+    await pass(page, 60);
     assert.ok(mine - late >= 5 && mine - late <= 7, `늦을 때 1분에 ${mine - late}번`);
-    // 시작을 누르면 판에 들어가려는 것만 묻는다
+    // 시작을 누르면 판에 들어가려는 것만 묻는다. 이미 늦은 것을 처음부터 다시 세지 않는다 (20초쯤이라고 하지 않는다)
     await page.fill('#name-input', '손님');
     await page.click('#btn-start');
     await until('세션 요청', () => session === 1);
     const before = mine;
-    await shows(page, '#status-text', '서버에 연결하는 중');
-    await pass(80_000);
+    assert.match((await page.textContent('#status-text'))!, /평소보다 늦게.*다시 시도하는 중/);
+    await pass(page, 80);
     assert.equal(mine, before);
-    assert.ok(session >= 14 && session <= 18, `80초에 ${session}번`);
-    await shows(page, '#status-text', '평소보다 늦게');
+    assert.ok(session >= 8 && session <= 11, `80초에 ${session}번`);
+    assert.match((await page.textContent('#status-text'))!, /평소보다 늦게.*다시 시도하는 중/);
     up = true;
-    await pass(11_000);
+    await pass(page, 11);
     await page.waitForFunction(() => document.getElementById('money')!.textContent === '200');
     await until('들어간 뒤 내 최고를 물음', () => mine === before + 1);
     assert.equal(await page.textContent('#status-text'), '');
+    await o.close();
+    assert.deepEqual(o.errors, []);
+  });
+
+  test('앞단이 요청을 붙들고만 있어도 화면을 찾는 요청에 답하면 서버가 늦는 것이다. 그것에도 답이 없으면 통신을 확인해 보라고 (4.3.1)', async () => {
+    for (const front of [true, false]) {
+      const o = await open([360, 740], { clock: true, storage: ME });
+      const { page } = o;
+      let mine = 0;
+      let session = 0;
+      await page.reload();
+      await page.route('**/api/mine?*', () => void mine++);
+      await page.route('**/api/session', () => void session++);
+      await page.route('**/', (r) => (r.request().isNavigationRequest() ? r.fallback() : front ? r.fulfill({ ...ASLEEP, status: 503, headers: { 'x-render-routing': 'hibernate-pending-wake' } }) : undefined));
+      await page.reload();
+      await until('물음', () => mine === 1);
+      await pass(page, 40);
+      await shows(page, '#status-text', '깨우는 중이에요');
+      await pass(page, 60);
+      const late = front ? /평소보다 늦게/ : /Wi-Fi/;
+      assert.match((await page.textContent('#status-text'))!, late, `타이틀 ${front}`);
+      await page.click('#btn-start');
+      await until('세션 요청', () => session === 1);
+      assert.match((await page.textContent('#status-text'))!, late, `시작 ${front}`);
+      await pass(page, 50);
+      assert.match((await page.textContent('#status-text'))!, late, `시작하고 50초 ${front}`);
+      await o.close();
+      assert.deepEqual(o.errors, []);
+    }
+  });
+
+  test('타이틀에서 기다리다 잠깐 오프라인이 되어도 그만두지 않는다: 그렇다고 알리고, 돌아오면 바로 다시 묻는다 (4.3.1)', async () => {
+    const o = await open([360, 740], { clock: true, storage: ME });
+    const { page } = o;
+    let n = 0;
+    let up = false;
+    await page.route('**/api/mine?*', (r) => (n++, r.fulfill(up ? MINE('손님', { main: 39 }) : ASLEEP)));
+    await page.reload();
+    await until('물음', () => n === 1);
+    await pass(page, 6);
+    await shows(page, '#status-text', '깨우는 중이에요');
+    await page.context().setOffline(true);
+    await shows(page, '#status-text', '인터넷에 연결되어 있지 않아요');
+    await pass(page, 20);
+    await shows(page, '#status-text', '인터넷에 연결되어 있지 않아요');
+    const before = n;
+    up = true;
+    await page.context().setOffline(false);
+    await until('바로 다시 물음', () => n > before);
+    await page.waitForFunction(() => document.getElementById('status-text')!.textContent === '');
+    assert.equal(await page.textContent('#map-pick .map-pick__best'), '39');
+    await o.close();
+    assert.deepEqual(o.errors, []);
+  });
+
+  test('들어가지 못하면(가득 참) 바꾼 닉네임의 내 최고는 그때 묻고, 거절한 까닭은 덮지 않는다 (4.3.1)', async () => {
+    const o = await open([360, 740], { storage: ME, hello: () => ({ t: 'error', code: 'server_full', message: '서버가 가득 찼어요' }) });
+    const { page } = o;
+    const names: string[] = [];
+    await page.route('**/api/mine?*', (r) => {
+      const name = new URL(r.request().url()).searchParams.get('name')!;
+      names.push(name);
+      return r.fulfill(MINE(name, { main: name === '손님' ? 11 : 39 }));
+    });
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('#map-pick .map-pick__best')?.textContent === '11');
+    await page.fill('#name-input', '버그헌터');
+    await page.click('#btn-start');
+    await page.waitForFunction(() => document.querySelector('#map-pick .map-pick__best')?.textContent === '39');
+    await settle(1800);
+    assert.equal(await page.textContent('#status-text'), '서버가 가득 찼어요');
+    assert.deepEqual(names, ['손님', '버그헌터']);
+    await o.close();
+    assert.deepEqual(o.errors, []);
+  });
+
+  test('판을 하던 중에 끊기면 다시 들어가려는 것만 묻고, 앞단이 답하면 통신 탓을 하지 않는다. 붙으면 내 최고를 다시 묻는다 (4.3.1)', async () => {
+    const o = await open([360, 740], { clock: true, storage: ME });
+    const { page } = o;
+    let mine = 0;
+    let down = false;
+    await page.route('**/api/mine?*', (r) => (mine++, r.fulfill(down ? LIMITED : MINE('손님', {}, true))));
+    await page.reload();
+    await page.click('#btn-start');
+    await page.waitForFunction(() => document.getElementById('money')!.textContent === '200');
+    await until('저장된 기록을 불러오는 중', () => mine >= 1);
+    await settle(100);
+    down = true;
+    await o.drop();
+    mine = 0;
+    await pass(page, 40);
+    assert.equal(mine, 0);
+    assert.match((await page.textContent('#net-text'))!, /서버가 다시 켜지는 중/);
+    down = false;
+    o.reconnect();
+    await pass(page, 4);
+    await page.waitForSelector('#net-text', { state: 'hidden' });
+    await until('다시 물음', () => mine >= 1);
     await o.close();
     assert.deepEqual(o.errors, []);
   });

@@ -4,7 +4,7 @@
  * 서버가 보낸 값은 protocol.ts 의 모양대로 왔다고 믿지 않고, 화면에 쓰기 전에 main.ts 에서 확인한다.
  */
 import { DEFAULT_DECK, DEFAULT_MAP, PROTOCOL_VERSION, deckIndexOf, type ClientMsg, type MapId, type ServerMsg, type TowerId } from '@code-freeze/shared';
-import { REQUEST_CUT_MS, frontAnswer, retryWait, type Front } from './retry';
+import { REQUEST_CUT_MS, askFront, frontAnswer, retryWait, type Front } from './retry';
 
 const RESUME_KEY = 'cf-resume';
 /** 다시 붙지 않는 오류 (사용자가 새로고침하거나 다른 창에서 하는 중) */
@@ -57,8 +57,12 @@ export class Net {
   /** 새 판의 package.json (3.0.0. 이어 하기에서는 보내지 않는다: 이어 하는 판의 것 그대로) */
   private deck: readonly TowerId[] = DEFAULT_DECK;
 
-  start(name: string, map: MapId = DEFAULT_MAP, deck: readonly TowerId[] = DEFAULT_DECK): void {
+  /** was: 시작을 누르기 전부터 서버의 답을 기다리고 있었으면 언제부터, 앞단은 답했는지 (이어서 센다) */
+  start(name: string, map: MapId = DEFAULT_MAP, deck: readonly TowerId[] = DEFAULT_DECK, was: { from: number; front: Front | null } | null = null): void {
     this.name = name;
+    this.since = was?.from ?? null;
+    this.front = was?.front ?? null;
+    this.retry = 0;
     this.map = map;
     this.deck = [...deck];
     this.stopped = false;
@@ -128,6 +132,7 @@ export class Net {
       if (typeof body.token !== 'string') throw new Error('session');
       token = body.token;
     } catch {
+      if (cut.signal.aborted) front = await askFront(); // 답 없이 멎었다: 서버가 늦은 것인지 통신이 끊긴 것인지
       return this.later(silent, front);
     } finally {
       window.clearTimeout(timer);

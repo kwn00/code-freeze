@@ -1051,12 +1051,13 @@ function startGame(): void {
   }
   store('cf-name', myName);
   nameInput.value = myName;
+  const was = asking; // 타이틀에서 이미 오래 기다렸으면 처음부터 다시 세지 않는다
   connecting = true;
   useMine(myName);
-  setTitleStatus(connectingText(0, navigator.onLine !== false, false));
+  setTitleStatus(connectingText(was ? performance.now() - was.from : 0, navigator.onLine !== false, false, was?.front != null));
   refreshStart();
   picks.start();
-  net.start(myName, picks.map, picks.ready);
+  net.start(myName, picks.map, picks.ready, was);
 }
 
 function refreshSoundBtn(): void {
@@ -1267,7 +1268,7 @@ function paintAsking(): void {
   if (!asking || playing || connecting) return;
   const el = $('status-text');
   if (el.textContent !== asking.said) return;
-  asking.said = titleText(performance.now() - asking.from, asking.front !== null);
+  asking.said = titleText(performance.now() - asking.from, navigator.onLine !== false, asking.front !== null);
   if (el.textContent !== asking.said) el.textContent = asking.said;
 }
 function doneAsking(): void {
@@ -1287,6 +1288,7 @@ async function loadMine(name: string, again = 0): Promise<void> {
   try {
     const res = await askServer(known ? `/api/mine?name=${encodeURIComponent(name)}` : '/healthz', signal, {
       forMs: ASK_FOR_MS,
+      patient: true,
       onWait: (front) => {
         mark.front = front;
         paintAsking();
@@ -1440,11 +1442,13 @@ net.onStatus = (st, why) => {
     return;
   }
   netShown = { st, why };
+  mineAbort?.abort(); // 끊겼으면 판에 다시 들어가려는 것만 묻는다. 내 최고는 들어간 뒤에 다시 (welcome)
   paintNet();
   refreshUi(); // 끊긴 동안은 안내를 멈춘다 (끊김 글이 같은 자리에 뜬다)
   if (!playing) {
     connecting = st === 'connecting';
     refreshStart();
+    if (!connecting && mineOf !== mine.name) void loadMine(mine.name); // 들어가지 못했다: 미뤄 둔 것을 묻는다
   }
 };
 // 잠든 서버를 깨우는 요청은 1분 가까이 답이 없을 수 있다: 그동안에도 글이 시간에 맞게 바뀌게
@@ -1454,9 +1458,13 @@ window.setInterval(() => {
   checkDay();
 }, 5000);
 // 브라우저가 오프라인 · 온라인을 알려 주면 글을 바로 바꾸고, 다시 온라인이면 기다리지 않고 다시 시도한다
-window.addEventListener('offline', () => paintNet());
+window.addEventListener('offline', () => {
+  paintNet();
+  paintAsking();
+});
 window.addEventListener('online', () => {
   paintNet();
+  paintAsking();
   net.nudge();
 });
 

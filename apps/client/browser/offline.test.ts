@@ -143,7 +143,12 @@ describe('서비스 워커', { concurrency: 4 }, () => {
       await settle(7500);
       return s.e.hits.filter((p) => p === '/').length;
     };
-    assert.equal(await asked('429'), 1); // 3초 뒤 한 번, 그다음은 10초 뒤
+    assert.equal(await asked('429'), 0); // 10초 뒤
+    assert.ok((await asked('502')) >= 2); // 3초마다
+    // 기다리다 여러 번 새로 고쳐도 하나만 돈다
+    for (let k = 0; k < 3; k++) await page.goto(s.base, { waitUntil: 'commit' });
+    const n = await asked('502');
+    assert.ok(n >= 2 && n <= 3, `${n}번`);
   });
 
   test('깨어 있으면 늘 서버의 화면이다: 새 버전이 나오면 바로 새 화면, 저장한 것도 바뀐다', async (t) => {

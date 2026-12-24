@@ -66,13 +66,25 @@ async function leave() {
 
 const settle = (res) => (isOurs(res) ? keep(res) : leave());
 
-/** 깰 때까지 다시 본다 (첫 요청에 502 가 나면 그 요청은 서버를 깨우지 못했을 수 있다). 깨면 새 화면을 저장한다 */
-async function wake() {
-  for (let t = 0, wait = WAKE_MS; t < WAKE_FOR_MS; t += wait) {
-    await sleep(wait);
-    const res = await fetchPage().catch(() => null);
-    if (res && isPage(res)) return settle(res);
-    wait = res && res.status === 429 ? LIMITED_MS : WAKE_MS;
+/** 언제까지 다시 보는지. 0 이면 보고 있지 않다 */
+let wakeUntil = 0;
+/**
+ * 깰 때까지 다시 본다 (첫 요청에 502 가 나면 그 요청은 서버를 깨우지 못했을 수 있다). 깨면 새 화면을 저장한다.
+ * 기다리다 새로 고쳐도 하나만 돈다: 시간만 늘린다 (4.3.1. 쌓이면 자는 서버에 요청이 몰린다)
+ */
+async function wake(limited) {
+  const running = wakeUntil > 0;
+  wakeUntil = Date.now() + WAKE_FOR_MS;
+  if (running) return;
+  try {
+    for (let wait = limited ? LIMITED_MS : WAKE_MS; Date.now() < wakeUntil; ) {
+      await sleep(wait);
+      const res = await fetchPage().catch(() => null);
+      if (res && isPage(res)) return await settle(res);
+      wait = res && res.status === 429 ? LIMITED_MS : WAKE_MS;
+    }
+  } finally {
+    wakeUntil = 0;
   }
 }
 
@@ -83,16 +95,18 @@ async function page(ev) {
     ev.waitUntil(wakeNow());
     return fetch(ev.request);
   }
+  let limited = false;
   const answer = fetchPage().then(
     (res) => {
       if (mustShow(res)) return res;
+      limited = res.status === 429;
       if (!isPage(res)) return null;
       ev.waitUntil(settle(res.clone()).catch(() => {}));
       return res;
     },
     () => null,
   );
-  ev.waitUntil(answer.then((res) => (res ? undefined : wake())));
+  ev.waitUntil(answer.then((res) => (res ? undefined : wake(limited))));
   // 기다리는 사이에 새 화면을 저장했을 수 있다: 그것을 보인다
   return (await Promise.race([answer, sleep(WAIT_MS)])) || (await find('/')) || saved;
 }

@@ -18,8 +18,9 @@ export const REQUEST_CUT_MS = 30_000;
 /** 다음 시도까지 기다릴 시간. n: 이어서 실패한 횟수(0부터), waited: 붙지 못한 채 지난 시간, silent: 서버가 아예 답하지 않았다, front: 앞단이 대신 답했으면 그 까닭 */
 export function retryWait(n: number, waited: number, silent: boolean, front: Front | null = null): number {
   const grow = Math.min(MAX_WAIT_MS, 500 * 2 ** Math.min(n, 10));
-  if (!silent || waited >= WAKE_FOR_MS) return grow;
-  return front === 'limited' ? LIMITED_RETRY_MS : Math.min(grow, WAKE_RETRY_MS);
+  if (!silent) return grow;
+  if (front === 'limited') return waited < WAKE_FOR_MS ? LIMITED_RETRY_MS : Math.max(LIMITED_RETRY_MS, grow);
+  return waited < WAKE_FOR_MS ? Math.min(grow, WAKE_RETRY_MS) : grow;
 }
 
 /**
@@ -34,8 +35,51 @@ export function frontAnswer(res: { status: number; headers: { get(name: string):
   return res.status === 429 ? 'limited' : res.status >= 500 ? 'asleep' : null;
 }
 
-/** 서버가 답할 때까지 묻는다: 깨는 중이면 2초마다 다시. forMs 동안 답이 없거나 오프라인이면 오류, 그만두려면 signal. 답하지 않을 때마다 onWait (앞단은 답했으면 그 까닭) */
-export async function askServer(url: string, signal: AbortSignal, { forMs = WAKE_FOR_MS, onWait }: { forMs?: number; onWait?: (front: Front | null) => void } = {}): Promise<Response> {
+/** 앞단이 답하는지 보는 데 이만큼까지 */
+const FRONT_CUT_MS = 5_000;
+/**
+ * 요청이 답 없이 멎었을 때, 통신 탓인지 서버 탓인지 (4.3.1). 서버가 자고 있으면 앞단은 다른 요청을 붙들고만 있을 때가 있다
+ * (운영에서 10분 넘게 그랬다). 그때도 화면을 찾는 요청(text/html)에는 바로 답한다: 답이 오면 통신은 되는 것이다.
+ */
+export async function askFront(): Promise<Front | null> {
+  const cut = new AbortController();
+  const timer = setTimeout(() => cut.abort(), FRONT_CUT_MS);
+  try {
+    return frontAnswer(await fetch('/', { cache: 'no-store', headers: { Accept: 'text/html' }, signal: cut.signal }));
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    cut.abort(); // 머리만 보면 된다: 안내 화면은 받지 않는다
+  }
+}
+
+export interface AskOptions {
+  /** 이만큼 답이 없으면 그만둔다 */
+  forMs?: number;
+  /** 오프라인이어도 그만두지 않고 다시 온라인이 될 때까지 기다린다 */
+  patient?: boolean;
+  /** 답하지 않을 때마다: 앞단은 답했으면 그 까닭 */
+  onWait?: (front: Front | null) => void;
+}
+
+/** ms 를 기다린다. 다시 온라인이 되거나 그만두면 바로 끝난다 */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((done) => {
+    const end = (): void => {
+      window.clearTimeout(timer);
+      window.removeEventListener('online', end);
+      signal.removeEventListener('abort', end);
+      done();
+    };
+    const timer = window.setTimeout(end, ms);
+    window.addEventListener('online', end);
+    signal.addEventListener('abort', end);
+  });
+}
+
+/** 서버가 답할 때까지 묻는다: 깨는 중이면 2초마다 다시. 오래 답이 없거나 오프라인이면 오류, 그만두려면 signal */
+export async function askServer(url: string, signal: AbortSignal, { forMs = WAKE_FOR_MS, patient = false, onWait }: AskOptions = {}): Promise<Response> {
   const from = performance.now();
   for (;;) {
     let res: Response | null = null;
@@ -51,12 +95,13 @@ export async function askServer(url: string, signal: AbortSignal, { forMs = WAKE
       window.clearTimeout(timer);
       signal.removeEventListener('abort', stop);
     }
-    const front = res && frontAnswer(res);
+    const front = res ? frontAnswer(res) : cut.signal.aborted ? await askFront() : null;
     if (res && !front) return res;
+    if (signal.aborted) throw new DOMException('closed', 'AbortError');
     onWait?.(front);
     const waited = performance.now() - from;
-    if (!navigator.onLine || waited >= forMs) throw new Error('서버가 답하지 않아요.');
-    await new Promise((r) => setTimeout(r, waited >= WAKE_FOR_MS ? MAX_WAIT_MS : front === 'limited' ? LIMITED_RETRY_MS : WAKE_RETRY_MS));
+    if ((!navigator.onLine && !patient) || waited >= forMs) throw new Error('서버가 답하지 않아요.');
+    await pause(waited >= WAKE_FOR_MS ? MAX_WAIT_MS : front === 'limited' ? LIMITED_RETRY_MS : WAKE_RETRY_MS, signal);
     if (signal.aborted) throw new DOMException('closed', 'AbortError');
   }
 }
